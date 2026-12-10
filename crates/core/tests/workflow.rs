@@ -1516,6 +1516,134 @@ fn edit_light_and_color_change_views_and_exports_but_not_faces_or_the_file() {
     assert_eq!(tree_state(&root), before, "แต่งแสงสีไม่แตะไฟล์ต้นฉบับ");
 }
 
+/// ส่วนเบี่ยงเบนของความสว่าง และของ แดง−เขียว ในสี่เหลี่ยมกลางภาพ (ครึ่งหนึ่งของแต่ละด้าน)
+fn noise_of(img: &image::RgbImage) -> (f64, f64) {
+    let (w, h) = img.dimensions();
+    let values: Vec<(f64, f64)> = (h / 4..h * 3 / 4)
+        .flat_map(|y| (w / 4..w * 3 / 4).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let [r, g, b] = img.get_pixel(x, y).0.map(f64::from);
+            (0.2126 * r + 0.7152 * g + 0.0722 * b, r - g)
+        })
+        .collect();
+    let n = values.len() as f64;
+    let mean = values.iter().fold((0.0, 0.0), |a, v| (a.0 + v.0 / n, a.1 + v.1 / n));
+    let var =
+        values.iter().fold((0.0, 0.0), |a, v| (a.0 + (v.0 - mean.0).powi(2) / n, a.1 + (v.1 - mean.1).powi(2) / n));
+    (var.0.sqrt(), var.1.sqrt())
+}
+
+#[test]
+fn edit_noise_reduction_cleans_views_and_exports_pastes_with_light_and_comes_with_lightroom_presets() {
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-10 ลดนอยส์");
+    std::fs::create_dir_all(&root).unwrap();
+    // ภาพเทา 1500×1000 มีนอยส์ของความสว่างและจุดสี (สุ่มซ้ำได้) — ขนาดนอยส์ราวภาพ ISO สูงที่ย่อมาเท่านี้
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut gauss = move || {
+        (0..12)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 40) as f64 / (1u64 << 24) as f64
+            })
+            .sum::<f64>()
+            - 6.0
+    };
+    let noisy = image::RgbImage::from_fn(1500, 1000, |_, _| {
+        let shared = gauss() * 2.0;
+        image::Rgb([120.0, 115.0, 110.0].map(|v: f64| (v + shared + gauss() * 3.5).clamp(0.0, 255.0) as u8))
+    });
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 97).encode_image(&noisy).unwrap();
+    std::fs::write(root.join("noisy.jpg"), &bytes).unwrap();
+    std::fs::write(root.join("other.jpg"), jpeg_with_exif(400, 300, 1, "2026:12:10 10:00:00")).unwrap();
+    lib.import(&root, "single_event", |_| true);
+    let before = tree_state(&root);
+    let (id, other) = (lib.photo_id("noisy.jpg"), lib.photo_id("other.jpg"));
+    let view = |kind: &str| {
+        let a = puri_core::api::asset(&lib.app, &format!("{kind}/{id}")).unwrap();
+        image::load_from_memory(&a.bytes).unwrap().to_rgb8()
+    };
+    let (luma_before, color_before) = noise_of(&view("photo"));
+    assert!(luma_before > 2.5 && color_before > 3.0, "ภาพทดสอบต้องมีนอยส์: {luma_before:.1} {color_before:.1}");
+
+    // ค่าเกินช่วงถูกปฏิเสธ
+    for bad in [json!({ "luminance": 150.0 }), json!({ "color": -5.0 }), json!({ "luminance": 10.0, "detail": 101.0 })]
+    {
+        let settings = json!({ "adjust": { "denoise": bad } });
+        assert_eq!(
+            lib.try_call("save_photo_edit", json!({ "photoId": id, "settings": settings })).unwrap_err().code,
+            "INVALID_INPUT"
+        );
+    }
+    // แถบรายละเอียดอย่างเดียว = ไม่ได้แต่ง
+    let details = lib
+        .call("save_photo_edit", json!({ "photoId": id, "settings": { "adjust": { "denoise": { "detail": 80.0 } } } }));
+    assert!(details["edit"].is_null(), "{}", details["edit"]);
+
+    // ลดนอยส์สีอย่างเดียว: จุดสีหาย ความสว่างยังมีเกรนเท่าเดิม
+    let color_only = json!({ "adjust": { "denoise": { "color": 50.0 } } });
+    lib.call("save_photo_edit", json!({ "photoId": id, "settings": color_only }));
+    let (luma, color) = noise_of(&view("photo"));
+    assert!(color < color_before * 0.5, "จุดสี {color_before:.2} → {color:.2}");
+    // (ภาพที่แต่งถูกเข้ารหัส JPEG ใหม่ เกรนจึงลดลงเองเล็กน้อย — เทียบกับตอนลดนอยส์ความสว่างข้างล่าง)
+    assert!(luma > luma_before * 0.75, "ความสว่างไม่ควรถูกแตะ {luma_before:.2} → {luma:.2}");
+    let grain_kept = luma;
+
+    // ลดทั้งสองอย่าง: ภาพที่แสดงเรียบขึ้นทั้งสองแบบ ความสว่างเฉลี่ยเท่าเดิม · ค่าที่ไม่ได้ส่งมา (รายละเอียด) = ค่าเริ่มต้น
+    let both = json!({ "adjust": { "denoise": { "luminance": 100.0, "color": 50.0 } } });
+    let details = lib.call("save_photo_edit", json!({ "photoId": id, "settings": both }));
+    let saved = details["edit"]["settings"]["adjust"]["denoise"].clone();
+    assert_eq!(saved, json!({ "luminance": 100.0, "detail": 50.0, "color": 50.0 }));
+    let shown = view("photo");
+    let (luma, color) = noise_of(&shown);
+    assert!(
+        luma < grain_kept * 0.6 && color < color_before * 0.5,
+        "{luma_before:.2}/{color_before:.2} → {luma:.2}/{color:.2}"
+    );
+    let center = shown.get_pixel(750, 500).0;
+    assert!(center[0].abs_diff(120) <= 12 && center[2].abs_diff(110) <= 12, "{center:?}");
+    let (original_luma, _) = noise_of(&view("original"));
+    assert!(original_luma > luma_before * 0.95, "ต้นฉบับยังเป็นภาพเดิม");
+
+    // สำเนาที่ส่งออก (เต็มขนาด) ลดนอยส์ด้วย
+    let dest = lib.tmp.path().join("ส่งออกลดนอยส์");
+    std::fs::create_dir_all(&dest).unwrap();
+    let plan = lib
+        .call("preview_export", json!({ "selection": { "kind": "explicit", "photoIds": [id] }, "destination": dest }));
+    lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
+    lib.run_jobs();
+    let out = image::load_from_memory(&std::fs::read(dest.join("noisy.jpg")).unwrap()).unwrap().to_rgb8();
+    assert_eq!(out.dimensions(), (1500, 1000));
+    let (luma, color) = noise_of(&out);
+    assert!(luma < luma_before * 0.6 && color < color_before * 0.5, "ส่งออก {luma:.2}/{color:.2}");
+
+    // วางการแต่ง: ลดนอยส์ไปกับส่วน "แสง" ไม่ไปกับ "สี"
+    let copied = details["edit"]["settings"].clone();
+    let to = json!({ "kind": "explicit", "photoIds": [other] });
+    let parts = |light: bool, color: bool| json!({ "geometry": false, "light": light, "color": color });
+    lib.call("apply_photo_edits", json!({ "selection": to, "settings": copied, "parts": parts(false, true) }));
+    assert!(lib.call("get_photo_details", json!({ "photoId": other }))["edit"].is_null());
+    lib.call("apply_photo_edits", json!({ "selection": to, "settings": copied, "parts": parts(true, false) }));
+    let pasted =
+        lib.call("get_photo_details", json!({ "photoId": other }))["edit"]["settings"]["adjust"]["denoise"].clone();
+    assert_eq!(pasted, saved);
+
+    // preset ของ Lightroom ที่ตั้งลดนอยส์: นำเข้าได้ค่าเดียวกัน
+    let xmp = lib.tmp.path().join("Clean.xmp");
+    std::fs::write(
+        &xmp,
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:LuminanceSmoothing="30" crs:LuminanceNoiseReductionDetail="60" crs:ColorNoiseReduction="25"><crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Clean</rdf:li></rdf:Alt></crs:Name></rdf:Description></rdf:RDF></x:xmpmeta>"#,
+    )
+    .unwrap();
+    let imported = lib.call("import_lightroom_preset", json!({ "path": xmp.to_string_lossy() }));
+    assert_eq!(imported["adjust"]["denoise"], json!({ "luminance": 30.0, "detail": 60.0, "color": 25.0 }));
+    assert_eq!(imported["unsupported"], json!([]));
+    assert_eq!(tree_state(&root), before, "ลดนอยส์ไม่แตะไฟล์ต้นฉบับ");
+}
+
 #[test]
 fn edit_paste_to_many_photos_replaces_only_the_chosen_parts() {
     let lib = Lib::new();

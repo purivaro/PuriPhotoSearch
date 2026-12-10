@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NEUTRAL, curveFunction, histogram, isNeutral, sameAdjust, type Adjust } from './adjust';
+import { NEUTRAL, curveFunction, hasDenoise, histogram, isNeutral, sameAdjust, type Adjust } from './adjust';
 
 // สูตรแสงสีอยู่ใน Rust ชุดเดียว (DECISIONS ข้อ 30) — ไฟล์นี้ทดสอบเฉพาะตัวช่วยของ UI
 describe('ตัวช่วยของ UI แต่งภาพ', () => {
@@ -11,6 +11,15 @@ describe('ตัวช่วยของ UI แต่งภาพ', () => {
     expect(isNeutral({ ...NEUTRAL, texture: -10 })).toBe(false);
     expect(isNeutral({ ...NEUTRAL, lum: [0, 20, 0, 0, 0, 0, 0, 0] })).toBe(false);
     expect(isNeutral({ ...NEUTRAL, curve: [[0, 0], [128, 128], [255, 255]] })).toBe(true);
+  });
+
+  it('ลดนอยส์: นับว่าแต่งเมื่อเลื่อนความสว่างหรือสี — แถบรายละเอียดอย่างเดียวไม่นับ และค่าที่บันทึกก่อนมีช่องนี้ถือว่าไม่ได้แต่ง', () => {
+    expect(hasDenoise(NEUTRAL)).toBe(false);
+    expect(hasDenoise({ ...NEUTRAL, denoise: undefined })).toBe(false);
+    expect(isNeutral({ ...NEUTRAL, denoise: { luminance: 0, detail: 90, color: 0 } })).toBe(true);
+    expect(isNeutral({ ...NEUTRAL, denoise: { luminance: 0, detail: 50, color: 25 } })).toBe(false);
+    expect(isNeutral({ ...NEUTRAL, denoise: { luminance: 10, detail: 50, color: 0 } })).toBe(false);
+    expect(sameAdjust(NEUTRAL, { ...NEUTRAL, denoise: { luminance: 0, detail: 50, color: 25 } })).toBe(false);
   });
 
   it('เทียบค่าแสงสีโดยไม่ขึ้นกับลำดับของช่อง', () => {

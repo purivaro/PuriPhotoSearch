@@ -11,7 +11,7 @@ import { errorMessage, formatCount, newRequestId } from '@/lib/format';
 import { call, renderPreview } from '@/lib/ipc/client';
 import type { BrushStroke, CropSuggestion, EditMask, EditSettings, PhotoDetails, PreviewRequest, PreviewSource, RawPairInfo, UnitRect } from '@/lib/ipc/types';
 import { NEUTRAL, histogram, isNeutral, type Adjust, type Histogram } from './adjust';
-import { ColorGradingPanel, HistogramView, HslPanel, LevelsPanel, SharpenPanel, ToneCurvePanel, VignettePanel } from './AdjustControls';
+import { ColorGradingPanel, DenoisePanel, HistogramView, HslPanel, LevelsPanel, SharpenPanel, ToneCurvePanel, VignettePanel } from './AdjustControls';
 import { BrushOverlay } from './BrushOverlay';
 import { BRUSH_DEFAULTS, canAddStroke, resizeBrush, type BrushSettings, type Brushing } from './brushes';
 import { EditPresets } from './EditPresets';
@@ -727,6 +727,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                 <ColorGradingPanel adjust={settings.adjust} onChange={setAdjust} />
                 <VignettePanel adjust={settings.adjust} onChange={setAdjust} />
                 <SharpenPanel adjust={settings.adjust} onChange={setAdjust} />
+                <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
                 <BeforeButton disabled={isNeutral(settings.adjust)} onHold={setBefore} />
               </>
             ) : tab === 'masks' ? (

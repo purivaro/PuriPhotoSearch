@@ -400,6 +400,15 @@ export interface EditAdjust {
   vignette: Vignette;
   /** ความคมแบบ Lightroom (ไม่มีในค่าที่บันทึกก่อนรุ่นนี้ = ไม่ทำ) */
   sharpen?: Sharpen;
+  /** ลดนอยส์ (ไม่มีในค่าที่บันทึกก่อนรุ่นนี้ = ไม่ทำ) */
+  denoise?: Denoise;
+}
+
+/** ลดนอยส์: luminance/color 0–100 (0 = ไม่ทำ) · detail 0–100 (สูง = เก็บลวดลายเล็กมากขึ้น นอยส์เหลือมากขึ้น) */
+export interface Denoise {
+  luminance: number;
+  detail: number;
+  color: number;
 }
 
 /** ความคม: amount 0–150 (0 = ไม่ทำ) · radius 0.5–3 พิกเซลของภาพเต็ม · detail/masking 0–100 */

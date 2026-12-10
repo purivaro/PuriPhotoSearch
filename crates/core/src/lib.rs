@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod compose;
 pub mod cull;
 pub mod db;
+pub mod denoise;
 pub mod edit;
 pub mod error;
 pub mod export;

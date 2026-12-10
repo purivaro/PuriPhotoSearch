@@ -1,0 +1,255 @@
+//! วัดตัวลดนอยส์ (DECISIONS ข้อ 48) กับไฟล์ RAW จริง — ไม่แตะไฟล์ต้นทาง เขียนผลลงโฟลเดอร์ที่ระบุเท่านั้น
+//!
+//! ใช้: `cargo run --release -p puri-core --example denoise_probe -- <ไฟล์ RAW> <โฟลเดอร์ผล> [JPEG จาก Lightroom]`
+//! · `denoise_probe --render <ไฟล์ RAW> <ความสว่าง> <สี>` = เวลาของไฟล์ส่งออกเต็มขนาด (วัดหน่วยความจำด้วย `/usr/bin/time -l`)
+//! · `denoise_probe --preview <ไฟล์ RAW>` = เวลาต่อเฟรมของตัวอย่างสดในหน้าแต่งภาพ มี/ไม่มีลดนอยส์
+//!
+//! พิมพ์ต่อขนาดภาพ (เต็มขนาด และ 2400 ของตัวอย่างสด): นอยส์ของบริเวณเรียบในแต่ละชั้น (ไว้ตั้งเกณฑ์) ·
+//! นอยส์ของบริเวณเรียบและลวดลายของบริเวณที่มีรายละเอียด ก่อน/หลัง ที่ค่าแถบเลื่อนต่าง ๆ · เวลา ·
+//! และบันทึกภาพตัด 100% ก่อน/หลังไว้ดูด้วยตา
+
+use image::{Rgb, RgbImage};
+use puri_core::adjust::Denoise;
+use puri_core::denoise;
+use std::path::Path;
+use std::time::Instant;
+
+const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
+/// ความสว่าง แดง−สว่าง น้ำเงิน−สว่าง (ค่า 0–1)
+fn planes(img: &RgbImage) -> [Vec<f32>; 3] {
+    let mut out = [Vec::new(), Vec::new(), Vec::new()];
+    for p in img.pixels() {
+        let [r, g, b] = p.0.map(|v| v as f32 / 255.0);
+        let y = LUMA[0] * r + LUMA[1] * g + LUMA[2] * b;
+        out[0].push(y);
+        out[1].push(r - y);
+        out[2].push(b - y);
+    }
+    out
+}
+
+/// (ค่าเฉลี่ย, ส่วนเบี่ยงเบน) ของบล็อก `bs`×`bs` ทุกบล็อก
+fn blocks(plane: &[f32], w: usize, h: usize, bs: usize) -> Vec<(f32, f32)> {
+    let mut out = Vec::new();
+    for by in 0..h / bs {
+        for bx in 0..w / bs {
+            let (mut sum, mut sq) = (0f64, 0f64);
+            for y in 0..bs {
+                for x in 0..bs {
+                    let v = plane[(by * bs + y) * w + bx * bs + x] as f64;
+                    sum += v;
+                    sq += v * v;
+                }
+            }
+            let n = (bs * bs) as f64;
+            let mean = sum / n;
+            out.push((mean as f32, (sq / n - mean * mean).max(0.0).sqrt() as f32));
+        }
+    }
+    out
+}
+
+fn pct(values: &mut [f32], p: f64) -> f32 {
+    values.sort_by(|a, b| a.total_cmp(b));
+    values[((values.len() - 1) as f64 * p).round() as usize]
+}
+
+/// ส่วนเบี่ยงเบนของบล็อกที่ตำแหน่ง `p` — เฉพาะบล็อกที่ความสว่างอยู่กลาง ๆ (`keep` จากระนาบความสว่าง)
+fn block_pct(plane: &[f32], keep: &[bool], w: usize, h: usize, bs: usize, p: f64) -> f32 {
+    let mut v: Vec<f32> =
+        blocks(plane, w, h, bs).into_iter().zip(keep).filter(|(_, k)| **k).map(|((_, s), _)| s).collect();
+    pct(&mut v, p)
+}
+
+fn report(label: &str, img: &RgbImage, bs: usize) -> [f32; 4] {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let [y, cr, cb] = planes(img);
+    let keep: Vec<bool> = blocks(&y, w, h, bs).iter().map(|(m, _)| (0.08..0.85).contains(m)).collect();
+    let row = [
+        block_pct(&y, &keep, w, h, bs, 0.10),
+        block_pct(&cr, &keep, w, h, bs, 0.10),
+        block_pct(&cb, &keep, w, h, bs, 0.10),
+        block_pct(&y, &keep, w, h, bs, 0.95),
+    ];
+    println!(
+        "  {label:<28} เรียบ(p10) Y {:.4}  Cr {:.4}  Cb {:.4}   ลวดลาย(p95) Y {:.4}",
+        row[0], row[1], row[2], row[3]
+    );
+    row
+}
+
+/// นอยส์ของบริเวณเรียบในแต่ละชั้น: ส่วนเบี่ยงเบนของชั้นรายละเอียดในบล็อก ที่ p10 / p25 / p50
+fn bands(name: &str, plane: &[f32], keep: &[bool], w: usize, h: usize, bs: usize, levels: &[(usize, f32)]) {
+    let mut current = plane.to_vec();
+    for &(step, threshold) in levels {
+        let smoothed = denoise::smooth(&current, w, h, step, f32::INFINITY);
+        let detail: Vec<f32> = current.iter().zip(&smoothed).map(|(c, s)| c - s).collect();
+        println!(
+            "  {name} ก้าว {step:>2}: p10 {:.4}  p25 {:.4}  p50 {:.4}   (เกณฑ์ที่ 100 = {threshold:.4})",
+            block_pct(&detail, keep, w, h, bs, 0.10),
+            block_pct(&detail, keep, w, h, bs, 0.25),
+            block_pct(&detail, keep, w, h, bs, 0.50),
+        );
+        current = smoothed;
+    }
+}
+
+fn denoised(img: &RgbImage, d: &Denoise) -> (RgbImage, f64) {
+    let mut out = img.clone();
+    let (w, h) = (out.width() as usize, out.height() as usize);
+    let started = Instant::now();
+    denoise::apply(&mut out, w, h, 3, w.max(h) as f64, d);
+    (out, started.elapsed().as_secs_f64() * 1000.0)
+}
+
+/// มุมบนซ้ายของบล็อกที่เรียบที่สุด / มีลวดลายที่สุด ในบล็อกที่ความสว่างกลาง ๆ
+fn pick(img: &RgbImage, bs: usize, flat: bool) -> (u32, u32) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let [y, _, _] = planes(img);
+    let stats = blocks(&y, w, h, bs);
+    let cols = w / bs;
+    let mut order: Vec<usize> = (0..stats.len()).filter(|i| (0.15..0.7).contains(&stats[*i].0)).collect();
+    order.sort_by(|a, b| stats[*a].1.total_cmp(&stats[*b].1));
+    let i = if flat { order[order.len() / 20] } else { order[order.len() * 19 / 20] };
+    (((i % cols) * bs) as u32, ((i / cols) * bs) as u32)
+}
+
+/// แปะภาพตัดเรียงกันซ้ายไปขวา
+fn strip(panels: &[RgbImage]) -> RgbImage {
+    let (w, h) = (panels[0].width(), panels[0].height());
+    let mut out = RgbImage::from_pixel((w + 4) * panels.len() as u32 - 4, h, Rgb([255, 0, 255]));
+    for (i, p) in panels.iter().enumerate() {
+        image::imageops::replace(&mut out, p, (i as u32 * (w + 4)) as i64, 0);
+    }
+    out
+}
+
+/// เวลาของไฟล์ส่งออกเต็มขนาดจาก RAW ที่ค่าลดนอยส์นี้
+fn render(path: &str, luminance: f64, color: f64) {
+    let bytes = std::fs::read(path).expect("อ่านไฟล์ RAW ไม่ได้");
+    let mut s = puri_core::edit::EditSettings { from_raw: true, ..Default::default() };
+    s.adjust.exposure = 0.2;
+    s.adjust.denoise = Denoise { luminance, detail: 50.0, color };
+    let started = Instant::now();
+    let out = puri_core::raw::render(&bytes, &s, u32::MAX).expect("ล้างไฟล์ RAW ไม่ได้");
+    println!(
+        "ไฟล์เต็มขนาด {}×{} ลดนอยส์ {luminance}/{color}: {:.0} ms",
+        out.width(),
+        out.height(),
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+}
+
+/// เวลาต่อเฟรมของตัวอย่างสด (ภาพต้นทาง 2400 วาดที่ canvas ด้านยาว 1500) มี/ไม่มีลดนอยส์
+fn preview(path: &str) {
+    use puri_core::edit::{EditSettings, Rect};
+    use puri_core::preview::{render_image, Request, SourceKind};
+    let bytes = std::fs::read(path).expect("อ่านไฟล์ RAW ไม่ได้");
+    let (src, _) = puri_core::raw::base_image(&bytes, puri_core::preview::SOURCE_EDGE).expect("ล้างไฟล์ RAW ไม่ได้");
+    let scale = 1500.0 / src.width().max(src.height()) as f64;
+    let (w, h) = ((src.width() as f64 * scale).round() as u32, (src.height() as f64 * scale).round() as u32);
+    for (label, denoise) in [
+        ("ไม่ลดนอยส์", Denoise::default()),
+        ("สี 25", Denoise { luminance: 0.0, detail: 50.0, color: 25.0 }),
+        ("สว่าง 50 สี 25", Denoise { luminance: 50.0, detail: 50.0, color: 25.0 }),
+    ] {
+        let mut settings = EditSettings::default();
+        settings.adjust.exposure = 0.2;
+        settings.adjust.vibrance = 10.0;
+        settings.adjust.denoise = denoise;
+        let req = Request {
+            photo_id: String::new(),
+            source: SourceKind::Original,
+            settings,
+            width: w,
+            height: h,
+            view: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
+            whole: true,
+            adjust: true,
+            show: None,
+        };
+        let frames = 20;
+        let _ = render_image(&src, puri_core::adjust::Profile::Raw, &req);
+        let started = Instant::now();
+        for _ in 0..frames {
+            let _ = render_image(&src, puri_core::adjust::Profile::Raw, &req);
+        }
+        println!("ตัวอย่างสด {w}×{h} {label}: {:.1} ms ต่อเฟรม", started.elapsed().as_secs_f64() * 1000.0 / frames as f64);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--render") if args.len() == 4 => {
+            return render(&args[1], args[2].parse().expect("ความสว่าง"), args[3].parse().expect("สี"));
+        }
+        Some("--preview") if args.len() == 2 => return preview(&args[1]),
+        _ => {}
+    }
+    if args.len() < 2 {
+        eprintln!("ใช้: denoise_probe <ไฟล์ RAW> <โฟลเดอร์ผล> [JPEG จาก Lightroom]");
+        std::process::exit(2);
+    }
+    let out = Path::new(&args[1]);
+    std::fs::create_dir_all(out).expect("สร้างโฟลเดอร์ผลไม่ได้");
+    let bytes = std::fs::read(&args[0]).expect("อ่านไฟล์ RAW ไม่ได้");
+    let settings = [
+        ("สี 25", Denoise { luminance: 0.0, detail: 50.0, color: 25.0 }),
+        ("สว่าง 25 สี 25", Denoise { luminance: 25.0, detail: 50.0, color: 25.0 }),
+        ("สว่าง 50 สี 50", Denoise { luminance: 50.0, detail: 50.0, color: 50.0 }),
+        ("สว่าง 50 รายละเอียด 100", Denoise { luminance: 50.0, detail: 100.0, color: 50.0 }),
+        ("สว่าง 100 สี 100", Denoise { luminance: 100.0, detail: 50.0, color: 100.0 }),
+    ];
+
+    for edge in [u32::MAX, 2400] {
+        let (img, info) = puri_core::raw::base_image(&bytes, edge).expect("ล้างไฟล์ RAW ไม่ได้");
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let long = w.max(h) as f64;
+        // บล็อกครอบพื้นที่เท่ากันทุกขนาดภาพ (32 พิกเซลของภาพเต็ม 6000)
+        let bs = ((32.0 * long / 6000.0).round() as usize).max(8);
+        println!("\n== {w}×{h} (ไฟล์ {}×{}) · บล็อก {bs} พิกเซล ==", info.width, info.height);
+        let [y, cr, cb] = planes(&img);
+        let keep: Vec<bool> = blocks(&y, w, h, bs).iter().map(|(m, _)| (0.08..0.85).contains(m)).collect();
+        let chroma = denoise::levels(&denoise::CHROMA_LEVELS, long);
+        bands("สว่าง", &y, &keep, w, h, bs, &denoise::levels(&denoise::LUMA_LEVELS, long));
+        bands("แดง−สว่าง", &cr, &keep, w, h, bs, &chroma);
+        bands("น้ำเงิน−สว่าง", &cb, &keep, w, h, bs, &chroma);
+
+        report("ก่อน", &img, bs);
+        let (cw, ch) = (480.min(img.width()), 360.min(img.height()));
+        let spots = [("flat", pick(&img, bs, true)), ("detail", pick(&img, bs, false))];
+        let crop = |i: &RgbImage, (x, y): (u32, u32)| {
+            let (x, y) = (x.min(i.width() - cw), y.min(i.height() - ch));
+            image::imageops::crop_imm(i, x, y, cw, ch).to_image()
+        };
+        let mut panels: Vec<Vec<RgbImage>> = spots.iter().map(|(_, at)| vec![crop(&img, *at)]).collect();
+        for (label, d) in &settings {
+            let (after, ms) = denoised(&img, d);
+            report(&format!("{label} ({ms:.0} ms)"), &after, bs);
+            for (panel, (_, at)) in panels.iter_mut().zip(&spots) {
+                panel.push(crop(&after, *at));
+            }
+        }
+        for (panel, (name, _)) in panels.iter().zip(&spots) {
+            let file = out
+                .join(format!("{}-{name}.png", if edge == u32::MAX { "full".to_string() } else { edge.to_string() }));
+            strip(panel).save(&file).expect("บันทึกภาพตัดไม่ได้");
+            println!("  ภาพตัด: {} (ซ้าย = ก่อน แล้วตามลำดับค่าข้างบน)", file.display());
+        }
+    }
+
+    if let Some(jpeg) = args.get(2) {
+        let lr = image::open(jpeg).expect("เปิด JPEG ไม่ได้").into_rgb8();
+        let long = lr.width().max(lr.height());
+        let bs = ((32.0 * long as f64 / 6000.0).round() as usize).max(8);
+        println!("\n== JPEG จาก Lightroom {}×{} · บล็อก {bs} ==", lr.width(), lr.height());
+        report("Lightroom", &lr, bs);
+        let (same, _) = puri_core::raw::base_image(&bytes, long).expect("ล้างไฟล์ RAW ไม่ได้");
+        report("ของเราขนาดเดียวกัน (ก่อน)", &same, bs);
+        for (label, d) in &settings {
+            report(label, &denoised(&same, d).0, bs);
+        }
+    }
+}

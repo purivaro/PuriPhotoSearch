@@ -61,6 +61,34 @@ pub struct Adjust {
     pub vignette: Vignette,
     /// ความคมแบบ Lightroom (DECISIONS ข้อ 36) — ทำเป็นขั้นสุดท้าย
     pub sharpen: Sharpen,
+    /// ลดนอยส์ (DECISIONS ข้อ 48) — ทำกับภาพตั้งต้นก่อนปรับแสงสี
+    pub denoise: Denoise,
+}
+
+/// ลดนอยส์: ความสว่าง 0–100 (0 = ไม่ทำ) · รายละเอียด 0–100 (สูง = เก็บลวดลายเล็กมากขึ้น นอยส์เหลือมากขึ้น — ค่าเริ่มต้น 50 แบบ Lightroom)
+/// · สี 0–100 (ลบจุดสีเพี้ยน ไม่แตะความสว่าง)
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Denoise {
+    pub luminance: f64,
+    pub detail: f64,
+    pub color: f64,
+}
+
+impl Default for Denoise {
+    fn default() -> Self {
+        Denoise { luminance: 0.0, detail: 50.0, color: 0.0 }
+    }
+}
+
+impl Denoise {
+    pub fn is_active(&self) -> bool {
+        self.luminance > 0.0 || self.color > 0.0
+    }
+
+    fn is_valid(&self) -> bool {
+        [self.luminance, self.detail, self.color].iter().all(|v| v.is_finite() && (0.0..=100.0).contains(v))
+    }
 }
 
 /// ความคมแบบ Lightroom: Amount 0–150 (0 = ไม่ทำ) · Radius 0.5–3 พิกเซลของภาพเต็ม · Detail 0–100 (ต่ำ = กันขอบเกินมาก
@@ -313,6 +341,7 @@ impl Adjust {
             && !self.grading.is_active()
             && self.vignette.amount == 0.0
             && !self.sharpen.is_active()
+            && !self.denoise.is_active()
     }
 
     fn levels_all(&self) -> [Levels; 4] {
@@ -361,7 +390,8 @@ impl Adjust {
             && self.levels_all().iter().all(Levels::is_valid)
             && self.grading.is_valid()
             && self.vignette.is_valid()
-            && self.sharpen.is_valid();
+            && self.sharpen.is_valid()
+            && self.denoise.is_valid();
         if ok {
             Ok(())
         } else {
@@ -601,6 +631,9 @@ pub fn apply_linear(img: &image::Rgb32FImage, a: &Adjust) -> image::RgbImage {
 /// เหมือน [`apply_linear`] สำหรับภาพที่ตัดแล้ว: `long` = ด้านยาวของกรอบก่อนตัด เป็นพิกเซลของภาพนี้
 /// ([`crate::edit::Geometry::frame_long`]) — รัศมีของ Texture/Clarity/Dehaze คิดจากทั้งกรอบแบบตัวอย่างสด ตัดภาพแล้วผลไม่เปลี่ยน
 pub fn apply_linear_in_frame(img: &image::Rgb32FImage, a: &Adjust, long: f64) -> image::RgbImage {
+    // ลดนอยส์ก่อนทุกขั้น (DECISIONS ข้อ 48)
+    let cleaned = a.denoise.is_active().then(|| crate::denoise::linear(img, long, &a.denoise));
+    let img = cleaned.as_ref().unwrap_or(img);
     let lut = a.linear_lut();
     let vignette = a.vignette.amount != 0.0;
     let per_pixel = a.per_pixel();
@@ -824,6 +857,10 @@ pub fn apply_pixels(raw: &mut [u8], width: usize, height: usize, n: usize, a: &A
     use rayon::prelude::*;
     if a.is_neutral() || width == 0 || raw.len() < width * height * n {
         return;
+    }
+    // ลดนอยส์ก่อนทุกขั้น (DECISIONS ข้อ 48) — ภาพ 8 บิตของ RAW คือโทนตั้งต้น ภาพเดียวกับที่ทางแสงเชิงเส้นลดนอยส์
+    if a.denoise.is_active() {
+        crate::denoise::apply(raw, width, height, n, long, &a.denoise);
     }
     let curves = a.curves_for(profile);
     let vignette = a.vignette.amount != 0.0;

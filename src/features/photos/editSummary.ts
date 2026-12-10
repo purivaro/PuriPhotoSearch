@@ -1,6 +1,6 @@
 import { formatCount } from '@/lib/format';
 import type { PersonPart, EditMask, EditSettings } from '@/lib/ipc/types';
-import { gradingIsActive, hasCurves, hasHsl, hasLevels, hasSharpen, hasVignette, type SliderKey } from './adjust';
+import { gradingIsActive, hasCurves, hasDenoise, hasHsl, hasLevels, hasSharpen, hasVignette, type SliderKey } from './adjust';
 import { isGeometryIdentity } from './editGeometry';
 import { maskIsActive } from './masks';
 import { describeRetouch } from './retouch';
@@ -79,7 +79,7 @@ export function describeEdit(s: EditSettings) {
             .join(', ')})`
         : null,
     retouch: describeRetouch(s.retouch),
-    light: list(s, LIGHT, [hasLevels(s.adjust) && 'Levels', hasCurves(s.adjust) && 'เส้นโค้งโทน', hasVignette(s.adjust) && 'Vignette', hasSharpen(s.adjust) && 'ความคม']),
+    light: list(s, LIGHT, [hasLevels(s.adjust) && 'Levels', hasCurves(s.adjust) && 'เส้นโค้งโทน', hasVignette(s.adjust) && 'Vignette', hasSharpen(s.adjust) && 'ความคม', hasDenoise(s.adjust) && 'ลดนอยส์']),
     color: list(s, COLOR, [hasHsl(s.adjust) && 'สีแยกช่วง (HSL)', gradingIsActive(s.adjust.grading) && 'Color Grading']),
   };
 }
