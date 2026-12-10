@@ -3185,6 +3185,13 @@ fn raw_and_jpeg_of_one_shot_become_one_photo_edited_from_the_raw() {
         lib.call("get_photo_details", json!({ "photoId": lib.photo_id("DSC0002.JPG") }))["rawPairInfo"].clone();
     assert_eq!((camera_info["lightroom"].as_bool(), camera_info["editFromRaw"].as_bool()), (Some(false), Some(true)));
     assert!(camera_info["start"]["adjust"]["exposure"].as_f64().unwrap().abs() < 0.15, "{camera_info}");
+    // คู่ที่จับจากชื่อ: ความคม/ลดนอยส์ตั้งต้นของ RAW แบบไฟล์ RAW เดี่ยว (ข้อ 51) · คู่จาก Lightroom: ค่าใน XMP เท่านั้น (ไม่มี = ไม่คม)
+    let raw_start = serde_json::to_value(puri_core::raw::start_settings().adjust).unwrap();
+    for key in ["sharpen", "denoise"] {
+        assert_eq!(camera_info["start"]["adjust"][key], raw_start[key], "{key}: {camera_info}");
+    }
+    assert_eq!(start["adjust"]["sharpen"]["amount"], 0.0, "{start}");
+    assert_eq!(start["adjust"]["denoise"]["color"], 0.0, "{start}");
     assert!(lib.call("get_photo_details", json!({ "photoId": lib.photo_id("SHOT003.jpg") }))["rawPairInfo"].is_null());
 
     // ต้นทางของหน้าแต่งภาพ: ภาพจาก RAW ในกรอบเดียวกับ JPEG
