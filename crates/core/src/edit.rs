@@ -145,6 +145,8 @@ impl EditSettings {
 /// จุดตั้งต้นของการแต่งของรูป (DECISIONS ข้อ 26)
 /// - รูปที่มีคู่ RAW ใช้ได้และยังไม่แต่ง (หรือแต่งจาก RAW ไว้): แต่งจาก RAW · ค่าที่นับว่า "ไม่ได้แต่ง" คือค่าจาก Lightroom
 /// - การแต่งเดิมที่ทำกับ JPEG ยังเป็นของ JPEG แม้ภายหลังพบคู่ RAW (ค่าเดิมมีความหมายเท่าเดิม)
+/// - รูปที่เป็นไฟล์ RAW เอง (ไม่มี JPEG คู่): ค่าที่นับว่า "ไม่ได้แต่ง" คือค่าตั้งต้นของ RAW แบบ Lightroom
+///   ([`crate::raw::start_settings`] — ข้อ 50) · การแต่งที่บันทึกไว้ก่อนมีข้อนี้คงค่าเดิมทุกตัว
 pub(crate) struct Origin {
     pub from_raw: bool,
     /// บันทึกค่านี้ = ลบการแต่ง (กลับเป็นไฟล์ของรูปตามเดิม) · None = ไม่รู้ตอนนี้ (ไฟล์ RAW ไม่พร้อม) จึงไม่ลบให้
@@ -152,6 +154,9 @@ pub(crate) struct Origin {
 }
 
 pub(crate) fn origin(conn: &Connection, photo_id: &str, stored: Option<&EditSettings>) -> Result<Origin> {
+    if is_raw_photo(conn, photo_id)? {
+        return Ok(Origin { from_raw: false, start: Some(crate::raw::start_settings()) });
+    }
     if stored.is_some_and(|s| !s.from_raw) {
         return Ok(Origin { from_raw: false, start: Some(EditSettings::default()) });
     }
@@ -160,6 +165,14 @@ pub(crate) fn origin(conn: &Connection, photo_id: &str, stored: Option<&EditSett
         (_, Some(_)) => Origin { from_raw: true, start: None },
         (_, None) => Origin { from_raw: false, start: Some(EditSettings::default()) },
     })
+}
+
+/// รูปนี้เป็นไฟล์ RAW เอง (ไม่ใช่ JPEG ที่มี RAW คู่) — ดูจากชื่อไฟล์ของรูป แบบเดียวกับที่คลังบอก UI
+pub(crate) fn is_raw_photo(conn: &Connection, photo_id: &str) -> Result<bool> {
+    let filename: Option<String> = conn
+        .query_row("SELECT filename FROM photo_locations WHERE photo_id = ?1", [photo_id], |r| r.get(0))
+        .optional()?;
+    Ok(filename.is_some_and(|f| crate::raw::is_raw_path(Path::new(&f))))
 }
 
 impl Origin {
@@ -172,7 +185,9 @@ impl Origin {
     pub fn to_store(&self, mut settings: EditSettings) -> Option<EditSettings> {
         settings.from_raw = self.from_raw;
         let unedited = match &self.start {
-            Some(start) if self.from_raw => settings.same_as(start),
+            // จุดตั้งต้นที่ไม่ใช่ "ไม่ปรับอะไรเลย" (RAW คู่ = ค่าจาก Lightroom · ไฟล์ RAW = ค่าตั้งต้นของ RAW):
+            // "ไม่ปรับอะไรเลย" จึงเป็นการแต่งอย่างหนึ่ง (เช่นปิดความคมตั้งต้น) ต้องเก็บไว้
+            Some(start) if self.from_raw || !start.is_identity() => settings.same_as(start),
             Some(_) => settings.is_identity(),
             None => false,
         };
@@ -772,6 +787,38 @@ mod tests {
         crate::local::apply(&mut want, 48, 32, 3, 96.0, &s.adjust);
         assert_eq!(out, want);
         assert_eq!(Geometry::new(96, 32, &s).frame_long(48, 32), 96.0);
+    }
+
+    /// ค่าที่จะเก็บตามจุดตั้งต้นของรูป (DECISIONS ข้อ 26, 50)
+    #[test]
+    fn what_counts_as_unedited_depends_on_where_the_photo_starts() {
+        let identity = EditSettings::default();
+        let brighter = EditSettings {
+            adjust: crate::adjust::Adjust { exposure: 0.5, ..Default::default() },
+            ..Default::default()
+        };
+        // ภาพทั่วไป: ไม่ปรับอะไรเลย = ไม่ได้แต่ง (รวมกรอบตัดเต็มภาพ)
+        let jpeg = Origin { from_raw: false, start: Some(identity.clone()) };
+        assert!(jpeg.to_store(identity.clone()).is_none());
+        assert!(jpeg.to_store(settings(0, 0.0, Some(FULL))).is_none());
+        assert_eq!(jpeg.to_store(brighter.clone()), Some(brighter.clone()));
+        // ไฟล์ RAW: ค่าตั้งต้นของ RAW = ไม่ได้แต่ง · ไม่ปรับอะไรเลย (ปิดความคมตั้งต้น) = การแต่ง ต้องเก็บ
+        let start = crate::raw::start_settings();
+        let raw = Origin { from_raw: false, start: Some(start.clone()) };
+        assert!(raw.to_store(start.clone()).is_none());
+        assert!(raw.to_store(EditSettings { crop: Some(FULL), ..start.clone() }).is_none());
+        assert_eq!(raw.to_store(identity.clone()), Some(identity.clone()));
+        // การแต่งที่เก็บไว้ก่อนมีค่าตั้งต้น (ไม่มีความคม) คงค่าเดิมทุกตัว ทั้งตอนอ่านและตอนบันทึกซ้ำ
+        assert_eq!(raw.current(Some(&brighter)), brighter);
+        assert_eq!(raw.to_store(brighter.clone()), Some(brighter.clone()));
+        assert_eq!(raw.current(None), start);
+        // รูปคู่ RAW: ค่าจาก Lightroom = ไม่ได้แต่ง แม้ค่านั้นจะไม่ปรับอะไรเลย
+        let from_raw = |s: &EditSettings| EditSettings { from_raw: true, ..s.clone() };
+        let pair = Origin { from_raw: true, start: Some(from_raw(&brighter)) };
+        assert!(pair.to_store(brighter.clone()).is_none());
+        assert_eq!(pair.to_store(identity.clone()), Some(from_raw(&identity)));
+        // ไม่รู้จุดตั้งต้น (ไฟล์ RAW คู่ไม่พร้อม): ไม่ลบการแต่งให้
+        assert!(Origin { from_raw: true, start: None }.to_store(identity).is_some());
     }
 
     fn close(a: (f64, f64), b: (f64, f64)) -> bool {

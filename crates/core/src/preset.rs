@@ -672,6 +672,23 @@ mod tests {
         assert!(!parse_lightroom(r#"<x crs:Sharpness="0"/>"#).unwrap().adjust.sharpen.is_active());
     }
 
+    /// ค่าตั้งต้นของ RAW (DECISIONS ข้อ 50) = ค่าที่ Lightroom เขียนให้ RAW ที่ไม่ได้แตะแผง Detail
+    /// (ค่าจริงจาก JPEG ที่ Lightroom ส่งออก: 40 / +1.0 / 25 / 0 และ 0 / 25 / 50 / 50)
+    #[test]
+    fn the_raw_start_equals_what_lightroom_writes_for_an_untouched_raw() {
+        let p = parse_lightroom(
+            r#"<x crs:Sharpness="40" crs:SharpenRadius="+1.0" crs:SharpenDetail="25" crs:SharpenEdgeMasking="0"
+                 crs:LuminanceSmoothing="0" crs:ColorNoiseReduction="25" crs:ColorNoiseReductionDetail="50"
+                 crs:ColorNoiseReductionSmoothness="50"/>"#,
+        )
+        .unwrap();
+        assert!(p.unsupported.is_empty(), "{:?}", p.unsupported);
+        let start = crate::raw::start_settings();
+        assert_eq!(p.adjust, start.adjust);
+        assert!(start.validate().is_ok() && !start.is_identity() && !start.from_raw);
+        assert!(start.is_geometry_identity() && !start.has_masks());
+    }
+
     /// โครงเดียวกับ Mask ที่ Lightroom Classic เขียนลง preset: การปรับหนึ่งชุด + บริเวณของมัน
     fn correction(name: &str, locals: &str, areas: &str) -> String {
         format!(

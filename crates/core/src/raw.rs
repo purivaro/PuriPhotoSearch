@@ -575,14 +575,44 @@ pub fn shrink(img: Linear, max_edge: u32) -> Linear {
 /// โทนตั้งต้นของ RAW (ไม่แต่ง) 8 บิต ด้านยาวไม่เกิน `max_edge` — ภาพย่อ ตัวดูภาพ ตัววิเคราะห์ใบหน้า
 /// และภาพต้นทางของตัวอย่างสดในหน้าแต่งภาพ (ซึ่งถอดกลับเป็นแสงเชิงเส้นด้วย `adjust::raw_tone_inverse`)
 pub fn base_image(bytes: &[u8], max_edge: u32) -> Result<(image::RgbImage, RawInfo)> {
+    let (lin, info) = base_linear(bytes, max_edge)?;
+    Ok((crate::adjust::apply_linear(&lin, &crate::adjust::Adjust::default()), info))
+}
+
+/// ภาพเชิงเส้นของ [`base_image`]: ล้าง ย่อ แล้วแก้เลนส์ตามที่กล้องบันทึกไว้ เหมือน JPEG ที่กล้องสร้าง
+/// (ภาพย่อ ตัวดูภาพ ใบหน้า และการแต่งใช้ภาพเดียวกัน)
+fn base_linear(bytes: &[u8], max_edge: u32) -> Result<(Linear, RawInfo)> {
     let (lin, info) = develop(bytes, max_edge)?;
     let lin = shrink(lin, max_edge);
-    // แก้เลนส์ตามที่กล้องบันทึกไว้ เหมือน JPEG ที่กล้องสร้าง (ภาพย่อ ตัวดูภาพ ใบหน้า และการแต่งใช้ภาพเดียวกัน)
     let lin = match &info.lens {
         Some(lens) => lens.correct(&lin),
         None => lin,
     };
-    Ok((crate::adjust::apply_linear(&lin, &crate::adjust::Adjust::default()), info))
+    Ok((lin, info))
+}
+
+/// ภาพสองแบบจากการล้างครั้งเดียว ด้านยาวไม่เกิน `max_edge`: ภาพตั้งต้น ([`base_image`] — ต้นทางของหน้าแต่งภาพ)
+/// และภาพของรูปที่ยังไม่แต่ง = ภาพตั้งต้น + ค่าตั้งต้นของ RAW ([`start_settings`] — ที่ตัวดูภาพแสดง · DECISIONS ข้อ 50)
+pub fn start_views(bytes: &[u8], max_edge: u32) -> Result<(image::RgbImage, image::RgbImage)> {
+    let (lin, _) = base_linear(bytes, max_edge)?;
+    let base = crate::adjust::apply_linear(&lin, &crate::adjust::Adjust::default());
+    Ok((base, crate::adjust::apply_linear(&lin, &start_settings().adjust)))
+}
+
+/// ค่าตั้งต้นของรูป RAW ที่ไม่มีค่าจาก Lightroom (DECISIONS ข้อ 50) — ค่าที่ Lightroom ใส่ให้ RAW ทุกรูปตอนนำเข้า:
+/// ความคม 40 / 1.0 / 25 / 0 และลดนอยส์สี 25 · เป็น "ค่าที่นับว่าไม่ได้แต่ง" ของรูป RAW ที่ไม่มี JPEG คู่
+/// (หน้าแต่งภาพเริ่มที่ค่านี้ ไฟล์ส่งออกของรูปที่ยังไม่แต่งใช้ค่านี้) · ไม่ได้อบลงในภาพตั้งต้น ([`base_image`])
+/// จึงปิดได้ และภาพย่อ/ใบหน้าที่คิดไว้แล้วไม่เปลี่ยน
+pub fn start_settings() -> crate::edit::EditSettings {
+    use crate::adjust::{Adjust, Denoise, Sharpen};
+    crate::edit::EditSettings {
+        adjust: Adjust {
+            sharpen: Sharpen { amount: 40.0, radius: 1.0, detail: 25.0, masking: 0.0 },
+            denoise: Denoise { luminance: 0.0, detail: 50.0, color: 25.0 },
+            ..Adjust::default()
+        },
+        ..Default::default()
+    }
 }
 
 /// รูป RAW ตามที่แต่ง ด้านยาวไม่เกิน `max_edge` (`u32::MAX` = เต็มขนาด) — ล้างเท่าที่ต้องใช้ ถอดเผื่อส่วนที่ถูกตัดออก

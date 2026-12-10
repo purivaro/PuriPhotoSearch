@@ -603,7 +603,8 @@ impl PhotoTools {
             serde_json::to_value(if reset { &state.unedited } else { &state.current }).map_err(|e| e.to_string())?;
         merge(&mut value, patch);
         let next: EditSettings = serde_json::from_value(value).map_err(|e| format!("Invalid settings: {e}"))?;
-        if next == state.current || (state.stored.is_none() && next.is_identity()) {
+        // ไฟล์ RAW: "ไม่ปรับอะไรเลย" ต่างจากค่าตั้งต้นของ RAW จึงเป็นการแต่ง (DECISIONS ข้อ 50)
+        if next == state.current || (state.stored.is_none() && state.unedited.is_identity() && next.is_identity()) {
             return Ok(next);
         }
         self.turn.remember(photo_id, state.stored);

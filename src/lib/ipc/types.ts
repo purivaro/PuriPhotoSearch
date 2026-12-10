@@ -843,6 +843,8 @@ export interface PhotoDetails extends PhotoResult {
   aiOrigin: AiOrigin | null;
   /** รูปที่มีไฟล์ RAW คู่ */
   rawPairInfo: RawPairInfo | null;
+  /** ไฟล์ RAW (ไม่มี JPEG คู่): ค่าตั้งต้นของ RAW — ค่าที่นับว่า "ไม่ได้แต่ง" (DECISIONS ข้อ 50) */
+  rawStart: EditSettings | null;
 }
 
 /** รูปที่มีไฟล์ RAW คู่ (DECISIONS ข้อ 26) */
