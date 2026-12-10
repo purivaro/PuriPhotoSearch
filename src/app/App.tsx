@@ -14,6 +14,7 @@ import { PeoplePage } from '@/features/people/PeoplePage';
 import { PersonDetailPage } from '@/features/people/PersonDetailPage';
 import { PhotoViewer } from '@/features/photos/PhotoViewer';
 import { ReviewPage } from '@/features/review/ReviewPage';
+import { FaceSearchPage } from '@/features/search/FaceSearchPage';
 import { SearchPage } from '@/features/search/SearchPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { SetupDialog } from '@/features/setup/SetupDialog';
@@ -126,6 +127,7 @@ function AppRoutes() {
         <Route element={<AppShell />}>
           <Route path="/home" element={<HomePage />} />
           <Route path="/search" element={<SearchPage />} />
+          <Route path="/search/face" element={<FaceSearchPage />} />
           <Route path="/people" element={<PeoplePage />} />
           <Route path="/people/:personId" element={<PersonDetailPage />} />
           <Route path="/events" element={<EventsPage />} />

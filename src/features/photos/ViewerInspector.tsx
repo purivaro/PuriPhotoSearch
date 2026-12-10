@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, FolderOpen, Image as ImageIcon, ScanFace, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
+import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, FolderOpen, Image as ImageIcon, ScanFace, ScanSearch, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
 import { LevelBadge } from '@/features/faces/LevelBadge';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -13,6 +13,8 @@ import { cn } from '@/lib/cn';
 import { formatBytes, formatCount, formatTakenAt, formatThaiDate } from '@/lib/format';
 import type { FaceBox, Id, PhotoDetails } from '@/lib/ipc/types';
 import { useViewer } from '@/app/navigation';
+import { faceSearchPath } from '@/features/search/FaceSearchPage';
+import { useCapabilities } from '@/lib/queries';
 import { useFaceMutations } from './useFaceMutations';
 import { FILE_MANAGER } from '@/lib/platform';
 
@@ -213,6 +215,9 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
   const [picking, setPicking] = useState(false);
   const [confirmIgnore, setConfirmIgnore] = useState(false);
   const rowRef = useRef<HTMLLIElement>(null);
+  const navigate = useNavigate();
+  // ค้นรูปที่มีหน้านี้ (S07): แสดงเมื่อมีตัววิเคราะห์ใบหน้าพร้อมใช้เท่านั้น — ไม่มีปุ่มที่กดแล้วใช้ไม่ได้
+  const canSearchByFace = useCapabilities().data?.faceAnalysis.available ?? false;
   const person = face.person;
   // ข้อเสนอของ AI แสดงเฉพาะเมื่อยังไม่มีคนที่ผู้ใช้ยืนยัน
   const suggestion = person ? null : face.suggestion;
@@ -304,6 +309,11 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
               {person && (
                 <MenuItem icon={<ImageIcon />} onSelect={() => setPersonCover.mutate({ personId: person.id, faceId: face.id })}>
                   ใช้เป็นภาพตัวแทนของ {person.displayName}
+                </MenuItem>
+              )}
+              {canSearchByFace && (
+                <MenuItem icon={<ScanSearch />} onSelect={() => navigate(faceSearchPath(face.id))} data-testid="face-search-similar">
+                  ค้นรูปที่มีหน้านี้
                 </MenuItem>
               )}
               <MenuItem tone="danger" icon={<X />} onSelect={() => setConfirmIgnore(true)}>

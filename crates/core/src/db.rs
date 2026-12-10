@@ -42,6 +42,12 @@ fn configure(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS temp.ix_ai_matches_revision ON ai_matches(revision_id, person_id);
          CREATE INDEX IF NOT EXISTS temp.ix_ai_matches_person ON ai_matches(person_id, revision_id);",
     )?;
+    // ผลของ "ค้นด้วยใบหน้า" ครั้งล่าสุด (face_search::run เติม): รูป → ใบหน้าที่คล้ายตัวอย่างที่สุด — อยู่แค่ระหว่างเปิดแอป
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS face_hits (
+           photo_id TEXT PRIMARY KEY, revision_id TEXT NOT NULL, token TEXT NOT NULL,
+           face_id TEXT NOT NULL, score REAL NOT NULL) WITHOUT ROWID;",
+    )?;
     Ok(())
 }
 

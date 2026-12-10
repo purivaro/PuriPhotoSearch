@@ -102,7 +102,7 @@ export function filtersToSearch(filters: SearchFilters): URLSearchParams {
   return out;
 }
 
-export function hasDateFilter(filters: SearchFilters): boolean {
+export function hasDateFilter(filters: Pick<SearchFilters, 'from' | 'to'>): boolean {
   return Boolean(filters.from || filters.to);
 }
 

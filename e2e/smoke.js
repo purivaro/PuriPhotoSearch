@@ -609,6 +609,16 @@
     expect(text(tid('library-summary')).includes(String(summary.photoCount)), 'จำนวนรูปบนหน้าหลักมาจากคลัง');
     await stage('home', { summary });
 
+    // ── S07: เทสต์นี้ปิดตัววิเคราะห์ใบหน้า → ไม่มีทางเข้า “ค้นด้วยใบหน้า” ให้กดแล้วค้าง; เปิดลิงก์ตรงก็บอกเหตุผล (DECISIONS ข้อ 47)
+    expect(!tid('home-face-search'), 'หน้าหลักไม่มีปุ่มค้นด้วยใบหน้าเมื่อยังไม่มีตัววิเคราะห์');
+    await click(tid('nav-search'), 'เมนูค้นหารูป');
+    await see('search-input', 'หน้าค้นหารูป');
+    expect(!tid('search-by-face'), 'หน้าค้นหาไม่มีปุ่มค้นด้วยใบหน้าเมื่อยังไม่มีตัววิเคราะห์');
+    location.hash = '#/search/face';
+    await see('face-search-unavailable', 'หน้าค้นด้วยใบหน้าบอกว่ายังใช้ไม่ได้');
+    expect(!tid('face-search-pick'), 'ไม่มีปุ่มเลือกภาพตัวอย่างเมื่อยังค้นไม่ได้');
+    await stage('face-search-unavailable');
+
     expect(problems.length === 0, `มีปัญหาระหว่างรัน: ${problems.join(' | ')}`);
     await report('done', { summary });
   } catch (error) {

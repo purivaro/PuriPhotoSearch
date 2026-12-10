@@ -18,6 +18,7 @@ pub mod db;
 pub mod edit;
 pub mod error;
 pub mod export;
+pub mod face_search;
 pub mod faces;
 pub mod import;
 pub mod jobs;
@@ -96,6 +97,8 @@ pub struct App {
     pub(crate) match_state: Mutex<Option<review::MatchState>>,
     /// ภาพต้นทางของรูปที่กำลังแต่ง (ตัวอย่างสด — DECISIONS ข้อ 30)
     pub(crate) editor_source: Mutex<Option<Arc<preview::Source>>>,
+    /// ภาพตัวอย่างของ "ค้นด้วยใบหน้า" (อยู่ในหน่วยความจำเท่านั้น — DECISIONS ข้อ 47)
+    pub(crate) face_search: Mutex<face_search::State>,
     /// ผู้ช่วย AI: รอบการคุยที่ยังอ่าน/ย้อนได้ (DECISIONS ข้อ 22)
     pub(crate) assistant: assistant::Assistant,
     /// ตัวเอง (สำหรับงานเบื้องหลังที่ต้องถือ App ไว้ เช่นรอบการคุยกับ AI)
@@ -147,6 +150,7 @@ impl App {
             face_vectors: Mutex::new(HashMap::new()),
             match_state: Mutex::new(None),
             editor_source: Mutex::new(None),
+            face_search: Mutex::new(face_search::State::default()),
             assistant: assistant::Assistant::default(),
             me: me.clone(),
             _lock: lock,

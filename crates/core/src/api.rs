@@ -53,6 +53,15 @@ enum Command {
     },
 
     QueryPhotos(catalog::SearchParams),
+    /// ค้นด้วยใบหน้าตัวอย่าง (DECISIONS ข้อ 47): เตรียมภาพนอกคลัง → เลือกใบหน้า → ค้น
+    PrepareFaceQuery {
+        path: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    GetFaceQuery {
+        query_id: String,
+    },
+    RunFaceSearch(crate::face_search::RunArgs),
     #[serde(rename_all = "camelCase")]
     GetPhotoDetails {
         photo_id: String,
@@ -410,6 +419,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_event_cover",
     "reveal_event_folder",
     "query_photos",
+    "prepare_face_query",
+    "get_face_query",
+    "run_face_search",
     "get_photo_details",
     "reveal_photo",
     "open_photo",
@@ -568,11 +580,14 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         }
 
         QueryPhotos(p) => {
-            if p.include_suggested {
+            if p.include_suggested || p.face_search.is_some() {
                 review::ensure_matches(app)?;
             }
             ok(catalog::query_photos(&app.db(), &p)?)
         }
+        PrepareFaceQuery { path } => ok(crate::face_search::prepare(app, &path)?),
+        GetFaceQuery { query_id } => ok(crate::face_search::get(app, &query_id)?),
+        RunFaceSearch(args) => ok(crate::face_search::run(app, &args)?),
         GetPhotoDetails { photo_id } => ok(catalog::get_photo_details(app, &photo_id)?),
         RevealPhoto { photo_id } => {
             let path = catalog::photo_path(&app.db(), &photo_id)?;
