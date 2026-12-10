@@ -62,21 +62,20 @@ fn block_pct(plane: &[f32], keep: &[bool], w: usize, h: usize, bs: usize, p: f64
     pct(&mut v, p)
 }
 
-fn report(label: &str, img: &RgbImage, bs: usize) -> [f32; 4] {
+fn report(label: &str, img: &RgbImage, bs: usize) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let [y, cr, cb] = planes(img);
     let keep: Vec<bool> = blocks(&y, w, h, bs).iter().map(|(m, _)| (0.08..0.85).contains(m)).collect();
-    let row = [
-        block_pct(&y, &keep, w, h, bs, 0.10),
-        block_pct(&cr, &keep, w, h, bs, 0.10),
-        block_pct(&cb, &keep, w, h, bs, 0.10),
-        block_pct(&y, &keep, w, h, bs, 0.95),
-    ];
+    let at = |plane: &[f32], p: f64| block_pct(plane, &keep, w, h, bs, p);
     println!(
-        "  {label:<28} เรียบ(p10) Y {:.4}  Cr {:.4}  Cb {:.4}   ลวดลาย(p95) Y {:.4}",
-        row[0], row[1], row[2], row[3]
+        "  {label:<28} เรียบ(p10) Y {:.4} Cr {:.4} Cb {:.4}   ลวดลาย(p95) Y {:.4} Cr {:.4} Cb {:.4}",
+        at(&y, 0.10),
+        at(&cr, 0.10),
+        at(&cb, 0.10),
+        at(&y, 0.95),
+        at(&cr, 0.95),
+        at(&cb, 0.95),
     );
-    row
 }
 
 /// นอยส์ของบริเวณเรียบในแต่ละชั้น: ส่วนเบี่ยงเบนของชั้นรายละเอียดในบล็อก ที่ p10 / p25 / p50
@@ -103,11 +102,12 @@ fn denoised(img: &RgbImage, d: &Denoise) -> (RgbImage, f64) {
     (out, started.elapsed().as_secs_f64() * 1000.0)
 }
 
-/// มุมบนซ้ายของบล็อกที่เรียบที่สุด / มีลวดลายที่สุด ในบล็อกที่ความสว่างกลาง ๆ
-fn pick(img: &RgbImage, bs: usize, flat: bool) -> (u32, u32) {
+/// มุมบนซ้ายของบล็อกที่เรียบที่สุด / มีลวดลายที่สุด ในบล็อกที่ความสว่างกลาง ๆ — `plane`: 0 = ความสว่าง, 1 = แดง−สว่าง (ลวดลายของสี)
+fn pick(img: &RgbImage, bs: usize, flat: bool, plane: usize) -> (u32, u32) {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let [y, _, _] = planes(img);
-    let stats = blocks(&y, w, h, bs);
+    let all = planes(img);
+    let means = blocks(&all[0], w, h, bs);
+    let stats: Vec<(f32, f32)> = blocks(&all[plane], w, h, bs).iter().zip(&means).map(|(s, m)| (m.0, s.1)).collect();
     let cols = w / bs;
     let mut order: Vec<usize> = (0..stats.len()).filter(|i| (0.15..0.7).contains(&stats[*i].0)).collect();
     order.sort_by(|a, b| stats[*a].1.total_cmp(&stats[*b].1));
@@ -197,12 +197,15 @@ fn main() {
     let bytes = std::fs::read(&args[0]).expect("อ่านไฟล์ RAW ไม่ได้");
     let settings = [
         ("สี 25", Denoise { luminance: 0.0, detail: 50.0, color: 25.0 }),
+        ("สี 50", Denoise { luminance: 0.0, detail: 50.0, color: 50.0 }),
+        ("สี 100", Denoise { luminance: 0.0, detail: 50.0, color: 100.0 }),
         ("สว่าง 25 สี 25", Denoise { luminance: 25.0, detail: 50.0, color: 25.0 }),
         ("สว่าง 50 สี 50", Denoise { luminance: 50.0, detail: 50.0, color: 50.0 }),
-        ("สว่าง 50 รายละเอียด 100", Denoise { luminance: 50.0, detail: 100.0, color: 50.0 }),
         ("สว่าง 100 สี 100", Denoise { luminance: 100.0, detail: 50.0, color: 100.0 }),
     ];
 
+    // ตำแหน่งของภาพตัดในภาพเต็ม (สัดส่วนของกรอบ) — ไว้ตัดส่วนเดียวกันจาก JPEG ของ Lightroom
+    let mut marks: Vec<(&str, f64, f64)> = Vec::new();
     for edge in [u32::MAX, 2400] {
         let (img, info) = puri_core::raw::base_image(&bytes, edge).expect("ล้างไฟล์ RAW ไม่ได้");
         let (w, h) = (img.width() as usize, img.height() as usize);
@@ -219,11 +222,18 @@ fn main() {
 
         report("ก่อน", &img, bs);
         let (cw, ch) = (480.min(img.width()), 360.min(img.height()));
-        let spots = [("flat", pick(&img, bs, true)), ("detail", pick(&img, bs, false))];
+        let spots = [
+            ("flat", pick(&img, bs, true, 0)),
+            ("detail", pick(&img, bs, false, 0)),
+            ("color", pick(&img, bs, false, 1)),
+        ];
         let crop = |i: &RgbImage, (x, y): (u32, u32)| {
             let (x, y) = (x.min(i.width() - cw), y.min(i.height() - ch));
             image::imageops::crop_imm(i, x, y, cw, ch).to_image()
         };
+        if edge == u32::MAX {
+            marks = spots.iter().map(|(n, (x, y))| (*n, *x as f64 / w as f64, *y as f64 / h as f64)).collect();
+        }
         let mut panels: Vec<Vec<RgbImage>> = spots.iter().map(|(_, at)| vec![crop(&img, *at)]).collect();
         for (label, d) in &settings {
             let (after, ms) = denoised(&img, d);
@@ -246,6 +256,14 @@ fn main() {
         let bs = ((32.0 * long as f64 / 6000.0).round() as usize).max(8);
         println!("\n== JPEG จาก Lightroom {}×{} · บล็อก {bs} ==", lr.width(), lr.height());
         report("Lightroom", &lr, bs);
+        // ส่วนเดียวกันโดยประมาณ (JPEG อาจถูกตัดกรอบ — ตำแหน่งคลาดได้)
+        for (name, fx, fy) in &marks {
+            let (cw, ch) = (480.min(lr.width()), 360.min(lr.height()));
+            let x = ((fx * lr.width() as f64) as u32).min(lr.width() - cw);
+            let y = ((fy * lr.height() as f64) as u32).min(lr.height() - ch);
+            let file = out.join(format!("lightroom-{name}.png"));
+            image::imageops::crop_imm(&lr, x, y, cw, ch).to_image().save(&file).expect("บันทึกภาพตัดไม่ได้");
+        }
         let (same, _) = puri_core::raw::base_image(&bytes, long).expect("ล้างไฟล์ RAW ไม่ได้");
         report("ของเราขนาดเดียวกัน (ก่อน)", &same, bs);
         for (label, d) in &settings {

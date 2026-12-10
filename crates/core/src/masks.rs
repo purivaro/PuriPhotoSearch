@@ -506,6 +506,8 @@ pub fn apply_showing(
                 clarity: 0.0,
                 dehaze: 0.0,
                 vignette: crate::adjust::Vignette::default(),
+                // ลดนอยส์เป็นของทั้งภาพ ทำก่อนปรับแสงสี (DECISIONS ข้อ 48) — ไม่ใช้ในบริเวณ
+                denoise: crate::adjust::Denoise::default(),
                 ..mask.adjust.clone()
             };
             crate::adjust::apply_pixels(&mut crop, rw, rh, 3, &per_pixel, Profile::Display, long);
@@ -829,6 +831,24 @@ mod tests {
         };
         let vignette = crate::adjust::Vignette { amount: -100.0, ..Default::default() };
         assert_eq!(run(Adjust { vignette, ..brighter() }), run(brighter()));
+    }
+
+    #[test]
+    fn a_mask_ignores_noise_reduction_which_is_done_on_the_whole_photo_first() {
+        // ลดนอยส์ทำกับทั้งภาพก่อนปรับแสงสี (DECISIONS ข้อ 48) — ค่าที่หลุดมาในบริเวณ (AI / ค่าที่วาง) ไม่มีผล
+        let (w, h) = (600, 400);
+        let g = Geometry::new(w as u32, h as u32, &EditSettings::default());
+        let run = |adjust: Adjust| {
+            let mut px = crate::local::test_image(w, h);
+            apply(&mut px, w, h, 3, &g, &[face_mask(vec![[0.3, 0.2, 0.35, 0.5]], false, adjust)]);
+            px
+        };
+        let denoise = crate::adjust::Denoise { luminance: 100.0, detail: 0.0, color: 100.0 };
+        assert_eq!(run(Adjust { denoise, ..brighter() }), run(brighter()));
+        // (ภาพทดสอบขนาดนี้ลดนอยส์แล้วเปลี่ยนจริง — เทสต์ข้างบนจึงมีความหมาย)
+        let mut whole = crate::local::test_image(w, h);
+        crate::denoise::apply(&mut whole, w, h, 3, w as f64, &denoise);
+        assert_ne!(whole, crate::local::test_image(w, h));
     }
 
     #[test]
