@@ -9,9 +9,11 @@ import { Tabs } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, newRequestId } from '@/lib/format';
 import { call, renderPreview } from '@/lib/ipc/client';
-import type { CropSuggestion, EditSettings, PhotoDetails, PreviewRequest, PreviewSource, RawPairInfo, UnitRect } from '@/lib/ipc/types';
+import type { BrushStroke, CropSuggestion, EditMask, EditSettings, PhotoDetails, PreviewRequest, PreviewSource, RawPairInfo, UnitRect } from '@/lib/ipc/types';
 import { NEUTRAL, histogram, isNeutral, type Adjust, type Histogram } from './adjust';
 import { ColorGradingPanel, HistogramView, HslPanel, LevelsPanel, SharpenPanel, ToneCurvePanel, VignettePanel } from './AdjustControls';
+import { BrushOverlay } from './BrushOverlay';
+import { BRUSH_DEFAULTS, canAddStroke, resizeBrush, type BrushSettings, type Brushing } from './brushes';
 import { EditPresets } from './EditPresets';
 import { GradientOverlay, type GradientTool } from './GradientOverlay';
 import { isGradient, mapper, type GradientArea } from './gradients';
@@ -146,6 +148,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   const [showArea, setShowArea] = useState<string | null>(null);
   // วาด Mask ไล่ระดับ/วงกลมอันใหม่บนภาพ (DECISIONS ข้อ 45)
   const [gradientTool, setGradientTool] = useState<GradientTool | null>(null);
+  // ระบายด้วยแปรงบน Mask ที่เลือก (DECISIONS ข้อ 46): แปรง และแสดงบริเวณเป็นสีแดงระหว่างระบาย
+  const [brushing, setBrushing] = useState<Brushing | null>(null);
+  const [brush, setBrush] = useState<BrushSettings>(BRUSH_DEFAULTS);
+  const [brushOverlay, setBrushOverlay] = useState(true);
   // Mask ตัวคน (DECISIONS ข้อ 40): Rust หาตัวคนของรูปนี้ครั้งแรกที่ต้องใช้ แล้วตัวอย่างสดวาดใหม่
   // ตัวผอม (ข้อ 41) ใช้ภาพน้ำหนักเดียวกัน + ฉากหลังที่เติมจากภาพต้นทางของตัวอย่างสด
   // ลบคน/สิ่งของ (ข้อ 42): ลากกรอบบนภาพ · ชี้ที่รายการแล้วแสดงกรอบนั้น
@@ -214,13 +220,40 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
         else if (leveling) setLeveling(false);
         else if (drawing) setDrawing(null);
         else if (gradientTool) setGradientTool(null);
+        else if (brushing) setBrushing(null);
         else if (dirty) setConfirmDiscard('close');
         else onClose();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [dirty, confirmDiscard, onClose, picking, leveling, drawing, gradientTool]);
+  }, [dirty, confirmDiscard, onClose, picking, leveling, drawing, gradientTool, brushing]);
+
+  // Mask ที่กำลังระบายถูกลบ (หรือถูกแทนด้วย preset/คืนค่า) = เลิกระบาย — ไม่งั้น Esc ครั้งถัดไปจะดูเหมือนไม่ทำอะไร
+  useEffect(() => {
+    if (brushing && !(settings.masks ?? []).some((m) => m.id === brushing.maskId)) setBrushing(null);
+  }, [brushing, settings.masks]);
+
+  // ระหว่างระบาย: [ ] ย่อ/ขยายแปรง · ⌘Z / Ctrl+Z ย้อนเส้นล่าสุด (แบบ Lightroom)
+  useEffect(() => {
+    if (!brushing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.target as Element | null)?.closest?.('input[type="text"], input[type="number"], textarea, [contenteditable="true"]')) return;
+      // event.code = ตำแหน่งปุ่ม กดได้แม้แป้นเป็นภาษาไทย (เหมือนคีย์ลัดคัดรูป)
+      const bigger = event.code === 'BracketRight' || event.key === ']';
+      if ((bigger || event.code === 'BracketLeft' || event.key === '[') && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        setBrush((b) => ({ ...b, size: resizeBrush(b.size, bigger) }));
+      } else if ((event.metaKey || event.ctrlKey) && !event.shiftKey && (event.code === 'KeyZ' || event.key.toLowerCase() === 'z')) {
+        event.preventDefault();
+        undoStroke(brushing.maskId);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // undoStroke ใช้แค่ setSettings
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brushing]);
 
   const chooseAspect = (a: Aspect, upright = portrait) => {
     setAspect(a);
@@ -313,7 +346,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   };
   // Mask ไล่ระดับ/วงกลมที่เลือกอยู่: แสดงเส้นและจุดจับบนภาพ ลากแล้วแก้ Mask นั้น
   const selectedMask = (settings.masks ?? []).find((m) => m.id === activeMask);
-  const gradientArea = tab === 'masks' && !before && selectedMask && isGradient(selectedMask.area) ? selectedMask.area : null;
+  const gradientArea = tab === 'masks' && !before && !brushing && selectedMask && isGradient(selectedMask.area) ? selectedMask.area : null;
   const changeGradient = (area: GradientArea) =>
     setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === activeMask ? { ...m, area } : m)) }));
   const createGradient = (area: GradientArea) => {
@@ -327,12 +360,48 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   };
   const chooseRemoveTool = (t: RemoveTool | null) => {
     setDrawing(t);
-    if (t) setGradientTool(null);
+    if (t) {
+      setGradientTool(null);
+      setBrushing(null);
+    }
   };
   const chooseGradientTool = (t: GradientTool | null) => {
     setGradientTool(t);
-    if (t) setDrawing(null);
+    if (t) {
+      setDrawing(null);
+      setBrushing(null);
+    }
   };
+  // แปรง (DECISIONS ข้อ 46): ระบายบน Mask ที่เลือก · เลือก Mask อื่น/เปลี่ยนแท็บ = เลิกระบาย
+  const chooseBrushing = (b: Brushing | null) => {
+    setBrushing(b);
+    if (b) {
+      setDrawing(null);
+      setGradientTool(null);
+      setActiveMask(b.maskId);
+    }
+  };
+  const selectMask = (id: string | null) => {
+    setActiveMask(id);
+    if (brushing && brushing.maskId !== id) setBrushing(null);
+  };
+  const withStrokes = (m: EditMask, strokes: BrushStroke[]): EditMask => {
+    const { strokes: _old, ...rest } = m;
+    return strokes.length ? { ...rest, strokes } : rest;
+  };
+  const addStroke = (stroke: BrushStroke) => {
+    const target = brushing && (settings.masks ?? []).find((m) => m.id === brushing.maskId);
+    if (!target) return;
+    if (!canAddStroke(target, stroke)) {
+      toast.info('ระบายใน Mask นี้ครบจำนวนที่เก็บได้แล้ว', { description: 'ย้อนเส้นที่ไม่ต้องการออก หรือเพิ่ม Mask แปรงอีกอัน' });
+      return;
+    }
+    setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === target.id ? withStrokes(m, [...(m.strokes ?? []), stroke]) : m)) }));
+  };
+  const undoStroke = (maskId: string) =>
+    setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === maskId && m.strokes?.length ? withStrokes(m, m.strokes.slice(0, -1)) : m)) }));
+  // ระบายได้เฉพาะในแท็บเฉพาะส่วน บน Mask ที่ยังอยู่
+  const activeBrushing = tab === 'masks' && brushing && (settings.masks ?? []).some((m) => m.id === brushing.maskId) ? brushing : null;
   const addRemoval = (box: UnitRect) => {
     setDrawing(null);
     const rect = viewToSource(W, H, settings, shownView, box);
@@ -400,7 +469,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
           faces={faces}
           onCrop={(next) => setSettings((s) => ({ ...s, crop: next }))}
           onHistogram={setHist}
-          overlay={tab === 'masks' ? showArea : null}
+          overlay={tab === 'masks' ? (showArea ?? (activeBrushing && brushOverlay ? activeBrushing.maskId : null)) : null}
           subjectToken={subject.token + removing.token}
           tool={tab === 'masks' ? drawing : null}
           brushSize={brushSize}
@@ -412,6 +481,9 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
           gradient={gradientArea}
           onGradient={changeGradient}
           onCreateGradient={createGradient}
+          brushing={activeBrushing && !before ? activeBrushing : null}
+          brush={brush}
+          onStroke={addStroke}
           picking={picking}
           onPick={async (fx, fy) => {
             setPicking(false);
@@ -433,6 +505,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
               onChange={(next) => {
                 setPreviewAdjust(null);
                 setPicking(false);
+                setBrushing(null);
                 setTab(next);
                 onTabChange?.(next);
               }}
@@ -686,11 +759,18 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                     masks={settings.masks ?? []}
                     faces={details.faces}
                     selected={activeMask}
-                    onSelect={setActiveMask}
+                    onSelect={selectMask}
                     onChange={(masks) => setSettings((s) => ({ ...s, masks }))}
                     onShowArea={setShowArea}
                     gradientTool={gradientTool}
                     onGradientTool={chooseGradientTool}
+                    brushing={activeBrushing}
+                    onBrushing={chooseBrushing}
+                    brush={brush}
+                    onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+                    brushOverlay={brushOverlay}
+                    onBrushOverlay={setBrushOverlay}
+                    onUndoStroke={undoStroke}
                     subject={subject}
                   />
                 </div>
@@ -798,6 +878,10 @@ interface EditCanvasProps {
   gradient: GradientArea | null;
   onGradient: (area: GradientArea) => void;
   onCreateGradient: (area: GradientArea) => void;
+  /** ระบายด้วยแปรงบน Mask (DECISIONS ข้อ 46) */
+  brushing: Brushing | null;
+  brush: BrushSettings;
+  onStroke: (stroke: BrushStroke) => void;
 }
 
 /** ตัวอย่างภาพที่แต่ง: แท็บตัดและหมุนแสดงทั้งกรอบพร้อมกรอบตัดที่ลากได้ · แท็บแสงและสีแสดงเฉพาะส่วนที่ตัดพร้อมแสงสี */
@@ -831,6 +915,9 @@ function EditCanvas({
   gradient,
   onGradient,
   onCreateGradient,
+  brushing,
+  brush,
+  onStroke,
 }: EditCanvasProps) {
   const drawing = tool !== null;
   // เส้นที่กำลังระบาย และตำแหน่งแปรง (พิกเซลในกรอบภาพ)
@@ -991,6 +1078,9 @@ function EditCanvas({
               tool={gradientTool}
               onCreate={onCreateGradient}
             />
+          )}
+          {brushing && mode !== 'crop' && !picking && !drawing && (
+            <BrushOverlay mapper={mapper(sourceSize.w, sourceSize.h, settings, view, boxW, boxH)} brush={brush} erase={brushing.erase} onStroke={onStroke} />
           )}
           {tool === 'brush' && mode !== 'crop' && (
             <div

@@ -10,6 +10,7 @@ pub mod assets;
 pub mod assistant;
 pub mod backup;
 pub mod body;
+pub mod brush;
 pub mod catalog;
 pub mod compose;
 pub mod cull;

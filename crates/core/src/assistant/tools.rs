@@ -424,6 +424,23 @@ fn merge(base: &mut Value, patch: &Value) {
     }
 }
 
+/// ค่าที่แต่งที่ส่งให้ AI: เส้นที่ระบาย (แปรงของ Mask — DECISIONS ข้อ 46 — และแปรงของลบคน) มีได้หลายหมื่นจุด บอกแค่จำนวน
+fn settings_text(s: &EditSettings) -> String {
+    let mut v = serde_json::to_value(s).unwrap_or_default();
+    for m in v.get_mut("masks").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(strokes) = m.get("strokes").and_then(Value::as_array) {
+            let erasing = strokes.iter().filter(|s| s.get("erase") == Some(&Value::Bool(true))).count();
+            m["strokes"] = json!(format!("{} brush strokes ({erasing} erasing)", strokes.len()));
+        }
+    }
+    for r in v.get_mut("removals").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(n) = r.get("brush").and_then(Value::as_array).map(Vec::len).filter(|n| *n > 0) {
+            r["brush"] = json!(format!("{n} painted points"));
+        }
+    }
+    v.to_string()
+}
+
 fn line_of(p: &catalog::PhotoResult) -> String {
     let people = p.confirmed_people.iter().map(|x| x.display_name.as_str()).collect::<Vec<_>>().join(", ");
     format!(
@@ -533,11 +550,7 @@ impl PhotoTools {
     fn get_photo(&self, args: &Value) -> Result<ToolOutput, String> {
         let id = str_arg(args, "photo_id").ok_or("photo_id is required")?;
         let d = catalog::get_photo_details(&self.app, id).map_err(|e| e.message)?;
-        let edit = d
-            .edit
-            .as_ref()
-            .map(|e| serde_json::to_string(&e.settings).unwrap_or_default())
-            .unwrap_or_else(|| "none (original)".into());
+        let edit = d.edit.as_ref().map(|e| settings_text(&e.settings)).unwrap_or_else(|| "none (original)".into());
         // ใบหน้าในรูป (ให้ AI เลือกคนที่จะลบ) — กรอบเป็นสัดส่วนบนภาพเดิม
         let faces = if d.faces.is_empty() {
             "none found".to_string()
@@ -614,7 +627,7 @@ impl PhotoTools {
         self.turn.push(Event::Changed { photo_ids: vec![id.to_string()] });
         Ok(ToolOutput::text(format!(
             "Saved. Current settings of {id}: {}\nCall view_photo to check the result.",
-            serde_json::to_string(&saved).unwrap_or_default()
+            settings_text(&saved)
         )))
     }
 
@@ -783,7 +796,8 @@ impl PhotoTools {
                     Area::Faces { boxes, skin: area == "skin" }
                 }
             };
-            let mask = Mask { id: id.clone(), area: area_value, adjust: adjust.clone(), amount, invert };
+            let mask =
+                Mask { id: id.clone(), area: area_value, adjust: adjust.clone(), amount, invert, strokes: vec![] };
             mask.validate().map_err(|e| e.message)?;
             let current = edit::state(&self.app, photo).map_err(|e| e.message)?.current;
             let masks = crate::masks::add(&current.masks, &[mask]);
@@ -1045,6 +1059,34 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn brush_points_are_counted_not_sent_to_the_ai() {
+        let stroke = |erase| crate::brush::Stroke {
+            erase,
+            radius: 0.05,
+            feather: 50.0,
+            flow: 100.0,
+            points: vec![[0.5, 0.5]; 500],
+        };
+        let mask = crate::masks::Mask {
+            id: "b".into(),
+            area: crate::masks::Area::Brush {},
+            adjust: Default::default(),
+            amount: 100.0,
+            invert: false,
+            strokes: vec![stroke(false), stroke(true), stroke(false)],
+        };
+        let plain = settings_text(&EditSettings {
+            masks: vec![crate::masks::Mask { strokes: vec![], ..mask.clone() }],
+            ..Default::default()
+        })
+        .len();
+        let text = settings_text(&EditSettings { masks: vec![mask], ..Default::default() });
+        assert!(text.contains("3 brush strokes (1 erasing)"), "{text}");
+        // ยาวขึ้นแค่ข้อความบอกจำนวน ไม่ใช่ 1,500 จุด
+        assert!(text.len() < plain + 60, "{} ตัวอักษร (ไม่มีเส้น {plain})", text.len());
     }
 
     #[test]

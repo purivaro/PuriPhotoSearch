@@ -1773,6 +1773,83 @@ fn edit_face_mask_brightens_only_skin_and_pastes_onto_each_photos_own_faces() {
     assert_eq!(tree_state(&root), before, "ปรับเฉพาะส่วนไม่แตะไฟล์ต้นฉบับ");
 }
 
+#[test]
+fn edit_brush_mask_changes_only_what_is_painted_exports_the_same_and_pastes_in_place() {
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-10 แปรง");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.jpg"), face_scene(200, 100)).unwrap();
+    std::fs::write(root.join("b.jpg"), face_scene(100, 80)).unwrap();
+    lib.import(&root, "single_event", |_| true);
+    let before = tree_state(&root);
+    let (a, b) = (lib.photo_id("a.jpg"), lib.photo_id("b.jpg"));
+    let pixel = |kind: &str, id: &str, (x, y): (u32, u32)| {
+        let a = puri_core::api::asset(&lib.app, &format!("{kind}/{id}")).unwrap();
+        image::load_from_memory(&a.bytes).unwrap().to_rgb8().get_pixel(x, y).0
+    };
+    let same = |p: [u8; 3], q: [u8; 3]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 3);
+    // เส้นแนวนอน x 280–360 ที่ y 210 รัศมี 20 px (ด้านยาว 400) · ลบจุดเดียวที่ (320, 210) รัศมี 12 px
+    let paint = json!({ "radius": 0.05, "feather": 50, "flow": 100, "points": [[0.7, 0.7], [0.9, 0.7]] });
+    let erase = json!({ "erase": true, "radius": 0.03, "feather": 0, "points": [[0.8, 0.7]] });
+    let brush = |strokes: Value| json!({ "id": "b1", "area": { "kind": "brush" }, "adjust": { "exposure": 1.0 }, "amount": 100, "strokes": strokes });
+    let save = |strokes: Value| {
+        lib.try_call("save_photo_edit", json!({ "photoId": a, "settings": { "masks": [brush(strokes)] } }))
+    };
+
+    // เส้นที่รัศมีเกิน หรือไม่มีจุด ถูกปฏิเสธ
+    for bad in [json!({ "radius": 0.8, "points": [[0.5, 0.5]] }), json!({ "radius": 0.05, "points": [] })] {
+        assert_eq!(save(json!([bad])).unwrap_err().code, "INVALID_INPUT");
+    }
+
+    // ระบายแล้ว: บนเส้นสว่างขึ้น · นอกเส้น (ใกล้และไกล) เท่าเดิม
+    let (on, kept, near, far) = ((320, 210), (290, 210), (320, 240), (40, 40));
+    let original = |id: &str, at: (u32, u32)| pixel("original", id, at);
+    save(json!([paint])).unwrap();
+    for spot in [on, kept] {
+        assert!(pixel("photo", &a, spot)[1] > original(&a, spot)[1] + 30, "ที่ระบายสว่างขึ้น {spot:?}");
+    }
+    for spot in [near, far] {
+        assert!(same(pixel("photo", &a, spot), original(&a, spot)), "ที่ไม่ได้ระบายเท่าเดิม {spot:?}");
+    }
+
+    // ลบด้วยแปรง: จุดที่ลบกลับเป็นเดิม ส่วนที่เหลือของเส้นยังสว่าง
+    save(json!([paint, erase])).unwrap();
+    assert!(same(pixel("photo", &a, on), original(&a, on)), "ที่ลบกลับเป็นเดิม");
+    let shown = pixel("photo", &a, kept);
+    assert!(shown[1] > original(&a, kept)[1] + 30, "ส่วนที่ไม่ได้ลบยังสว่าง {shown:?}");
+    let settings = lib.call("get_photo_details", json!({ "photoId": a }))["edit"]["settings"].clone();
+    assert_eq!(settings["masks"][0]["strokes"].as_array().map(Vec::len), Some(2));
+    assert_eq!(settings["masks"][0]["strokes"][1]["erase"], true);
+
+    // สำเนาที่ส่งออกเหมือนที่แสดง
+    let dest = lib.tmp.path().join("ส่งออกแปรง");
+    std::fs::create_dir_all(&dest).unwrap();
+    let plan = lib
+        .call("preview_export", json!({ "selection": { "kind": "explicit", "photoIds": [a] }, "destination": dest }));
+    lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
+    lib.run_jobs();
+    let out = image::load_from_memory(&std::fs::read(dest.join("a.jpg")).unwrap()).unwrap().to_rgb8();
+    for spot in [on, kept, near, far] {
+        let (p, q) = (out.get_pixel(spot.0, spot.1).0, pixel("photo", &a, spot));
+        assert!(p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 4), "{spot:?} ส่งออก {p:?} แสดง {q:?}");
+    }
+
+    // วางให้อีกรูป: แปรงล้วนตามไปที่เดิมบนภาพ · เส้นที่แก้บริเวณใบหน้า (ของรูปต้นทาง) ไม่ตามไป
+    let mut both = settings.clone();
+    let on_face = json!({ "id": "f1", "area": { "kind": "faces", "boxes": [[0.425, 0.2, 0.15, 0.2667]], "skin": true }, "adjust": { "exposure": 0.5 }, "amount": 100, "strokes": [erase] });
+    both["masks"].as_array_mut().unwrap().push(on_face);
+    let parts = json!({ "geometry": false, "light": false, "color": false, "masks": true });
+    let to_b = json!({ "kind": "explicit", "photoIds": [b] });
+    let r = lib.call("apply_photo_edits", json!({ "selection": to_b, "settings": both, "parts": parts }));
+    assert_eq!(r["updated"].as_i64(), Some(1));
+    let eb = lib.call("get_photo_details", json!({ "photoId": b }))["edit"]["settings"].clone();
+    assert_eq!(eb["masks"][0]["strokes"], settings["masks"][0]["strokes"]);
+    assert!(eb["masks"][1].get("strokes").is_none(), "{}", eb["masks"][1]);
+    assert!(pixel("photo", &b, kept)[1] > original(&b, kept)[1] + 30, "รูป b สว่างที่เดียวกัน");
+    assert!(same(pixel("photo", &b, on), original(&b, on)) && same(pixel("photo", &b, far), original(&b, far)));
+    assert_eq!(tree_state(&root), before, "แปรงไม่แตะไฟล์ต้นฉบับ");
+}
+
 /// preset .xmp แบบที่ Lightroom Classic ส่งออก (ย่อ) — สมดุลแสงขาวแบบเพิ่ม/ลด HSL เส้นโค้ง และส่วนที่เรายังทำไม่ได้
 const LIGHTROOM_XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0-c000">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">

@@ -412,6 +412,54 @@
     await waitFor(() => !tids('mask-item').some((b) => text(b).includes('ไล่ระดับ')), 'Mask ไล่ระดับหายจากรายการ');
     await stage('editor-gradient', { top: [back1, top].map((s) => s.map(Math.round)) });
 
+    // แปรง (DECISIONS ข้อ 46): Mask แปรงอันใหม่ → ระบายแถบสั้นมุมซ้ายบน → ค่าแสง −1 มืดลงเฉพาะตรงนั้น ·
+    // ⌘Z ย้อนเส้น = กลับเท่าเดิม แล้วลบ Mask นี้
+    const spot0 = canvasAt(0.08, 0.08);
+    await click(tid('mask-add-brush'), 'เพิ่ม Mask แปรง');
+    const bsurface = await see('mask-brush-surface', 'พื้นระบายของแปรง');
+    const br = bsurface.getBoundingClientRect();
+    const bp = (kind, fx, fy) =>
+      bsurface.dispatchEvent(
+        new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: br.left + br.width * fx, clientY: br.top + br.height * fy, pointerId: 9, button: 0, pointerType: 'mouse' }),
+      );
+    bp('pointerdown', 0.02, 0.08);
+    for (const fx of [0.05, 0.08, 0.11, 0.14]) {
+      await sleep(40);
+      bp('pointermove', fx, 0.08);
+    }
+    await sleep(40);
+    bp('pointerup', 0.14, 0.08);
+    await waitFor(() => text(tid('mask-brush-hint')).includes('1 เส้น'), 'นับเส้นที่ระบาย');
+    await click(await see('mask-brush-done'), 'ระบายเสร็จ');
+    await type(await see('mask-exposure'), '-1');
+    let painted = spot0;
+    await waitFor(
+      () => {
+        painted = canvasAt(0.08, 0.08);
+        return painted[1] < spot0[1] - 15 ? painted : null;
+      },
+      { toString: () => `ตรงที่ระบายมืดลง (ก่อน ${spot0.map(Math.round)} · ล่าสุด ${painted.map(Math.round)})` },
+    );
+    const low2 = canvasAt(0.5, 0.95);
+    expect(low2.every((v, k) => Math.abs(v - low0[k]) <= 1), `ส่วนที่ไม่ได้ระบายเท่าเดิม ${low0} → ${low2}`);
+    expect(text(tids('mask-item').find((b) => text(b).includes('แปรง'))).includes('ความแรง'), 'Mask แปรงในรายการ');
+    await click(await see('mask-brush-start'), 'ระบายต่อ');
+    // แป้นภาษาไทย: key เป็นตัวอักษรไทย แต่ code ยังเป็น KeyZ
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ผ', code: 'KeyZ', metaKey: true, bubbles: true }));
+    await waitFor(() => tid('mask-brush-undo')?.disabled && !/\d เส้น$/.test(text(tid('mask-brush-hint'))), 'ย้อนเส้นล่าสุด');
+    let undone = painted;
+    await waitFor(
+      () => {
+        undone = canvasAt(0.08, 0.08);
+        return undone.every((v, k) => Math.abs(v - spot0[k]) <= 1) ? undone : null;
+      },
+      { toString: () => `ย้อนแล้วกลับเท่าเดิม (ก่อน ${spot0.map(Math.round)} · ล่าสุด ${undone.map(Math.round)})` },
+    );
+    const bi = tids('mask-item').findIndex((b) => text(b).includes('แปรง'));
+    await click(tids('mask-delete')[bi], 'ลบ Mask แปรง');
+    await waitFor(() => !tids('mask-item').some((b) => text(b).includes('แปรง')), 'Mask แปรงหายจากรายการ');
+    await stage('editor-brush', { painted: [spot0, painted].map((s) => s.map(Math.round)) });
+
     // รีทัชใบหน้า (DECISIONS ข้อ 31): หน้าผอม "มาก" ดัดเฉพาะขอบหน้า — ภาพรอบขอบหน้าเปลี่ยน กลางหน้าเท่าเดิม
     const snap = () => {
       const c = tid('editor-preview');

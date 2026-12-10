@@ -10,7 +10,9 @@ import { describeRetouch } from './retouch';
 export const PART_LABELS: Record<PersonPart, string> = { hair: 'ผม', faceSkin: 'ผิวหน้า', bodySkin: 'ผิวตัว', clothes: 'เสื้อผ้า' };
 
 export function maskName(m: EditMask): string {
-  const invert = m.invert ? ' · กลับด้าน' : '';
+  // แก้ด้วยแปรง (DECISIONS ข้อ 46): บอกต่อท้ายบริเวณอื่น · Mask แปรงล้วนชื่อ "แปรง"
+  const invert = (m.invert ? ' · กลับด้าน' : '') + (m.area.kind !== 'brush' && m.strokes?.length ? ' · แก้ด้วยแปรง' : '');
+  if (m.area.kind === 'brush') return `แปรง${invert}`;
   if (m.area.kind === 'subject') return `ตัวคน (AI)${invert}`;
   if (m.area.kind === 'people') return `${m.area.parts.map((p) => PART_LABELS[p]).join(' + ')} (AI)${invert}`;
   if (m.area.kind === 'sky') return `ท้องฟ้า (AI)${invert}`;
@@ -68,7 +70,9 @@ export function describeEdit(s: EditSettings) {
                       ? 'ไล่ระดับ'
                       : m.area.kind === 'radial'
                         ? 'วงกลม'
-                        : m.area.skin
+                        : m.area.kind === 'brush'
+                          ? 'แปรง'
+                          : m.area.skin
                     ? 'ผิวหน้า'
                     : 'ใบหน้า',
             )

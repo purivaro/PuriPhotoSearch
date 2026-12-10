@@ -426,6 +426,7 @@ pub(crate) fn lightroom_masks(text: &str) -> (Vec<crate::masks::Mask>, Vec<Strin
             adjust,
             amount: (num(head, "CorrectionAmount").unwrap_or(1.0) * 100.0).clamp(0.0, 100.0),
             invert,
+            strokes: vec![],
         });
     }
     masks.truncate(crate::masks::MAX_MASKS);

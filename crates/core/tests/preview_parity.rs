@@ -10,6 +10,7 @@
 
 use image::{DynamicImage, Rgb, RgbImage};
 use puri_core::adjust::{Adjust, Grading, Levels, Profile, Sharpen, Vignette, Wheel};
+use puri_core::brush::Stroke;
 use puri_core::edit::{EditSettings, Geometry, Rect};
 use puri_core::masks::{Area, Mask};
 use puri_core::preview::{render_image, Request, SourceKind};
@@ -221,6 +222,7 @@ fn masks(rng: &mut Rng) -> Vec<Mask> {
                 adjust: mask_adjust(rng),
                 amount: if rng.chance(0.6) { 100.0 } else { rng.int(0, 100) as f64 },
                 invert: rng.chance(0.25),
+                strokes: vec![],
             }
         })
         .collect()
@@ -239,7 +241,8 @@ fn retouch(rng: &mut Rng, masks: &[Mask]) -> Option<Retouch> {
             | Area::People { .. }
             | Area::Sky { .. }
             | Area::Linear { .. }
-            | Area::Radial { .. } => vec![],
+            | Area::Radial { .. }
+            | Area::Brush {} => vec![],
         })
         .collect();
     if faces.is_empty() || rng.chance(0.3) {
@@ -292,6 +295,7 @@ fn people_mask(rng: &mut Rng, s: &mut EditSettings) {
         adjust: mask_adjust(rng),
         amount: if rng.chance(0.6) { 100.0 } else { rng.int(0, 100) as f64 },
         invert: rng.chance(0.25),
+        strokes: vec![],
     });
 }
 
@@ -313,6 +317,7 @@ fn sky_mask(rng: &mut Rng, s: &mut EditSettings) {
         adjust: mask_adjust(rng),
         amount: if rng.chance(0.6) { 100.0 } else { rng.int(0, 100) as f64 },
         invert: rng.chance(0.25),
+        strokes: vec![],
     });
 }
 
@@ -339,6 +344,48 @@ fn gradient_mask(rng: &mut Rng, s: &mut EditSettings) {
         adjust: mask_adjust(rng),
         amount: if rng.chance(0.6) { 100.0 } else { rng.int(0, 100) as f64 },
         invert: rng.chance(0.25),
+        strokes: vec![],
+    });
+}
+
+/// แปรง (DECISIONS ข้อ 46): Mask แปรงล้วน หรือเส้นระบายเพิ่ม/ลบบน Mask ที่มีอยู่ · ตำแหน่ง ขนาด ขอบนุ่ม ความเข้มสุ่ม (บางทีเลยขอบภาพ)
+fn brush_mask(rng: &mut Rng, s: &mut EditSettings) {
+    if !rng.chance(0.3) {
+        return;
+    }
+    let strokes: Vec<Stroke> = (0..rng.int(1, 4))
+        .map(|_| {
+            let mut p = [rng.range(-0.1, 1.1), rng.range(-0.1, 1.1)];
+            let points = (0..rng.int(1, 12))
+                .map(|_| {
+                    p = [p[0] + rng.range(-0.15, 0.15), p[1] + rng.range(-0.15, 0.15)];
+                    p
+                })
+                .collect();
+            Stroke {
+                erase: rng.chance(0.3),
+                radius: rng.range(0.01, 0.2),
+                feather: if rng.chance(0.2) { 0.0 } else { rng.range(0.0, 100.0) },
+                flow: if rng.chance(0.5) { 100.0 } else { rng.range(1.0, 100.0) },
+                points,
+            }
+        })
+        .collect();
+    if !s.masks.is_empty() && rng.chance(0.5) {
+        let i = rng.int(0, s.masks.len() as u32 - 1) as usize;
+        s.masks[i].strokes = strokes;
+        return;
+    }
+    if s.masks.len() >= puri_core::masks::MAX_MASKS {
+        return;
+    }
+    s.masks.push(Mask {
+        id: "brush".into(),
+        area: Area::Brush {},
+        adjust: mask_adjust(rng),
+        amount: if rng.chance(0.6) { 100.0 } else { rng.int(0, 100) as f64 },
+        invert: rng.chance(0.25),
+        strokes,
     });
 }
 
@@ -511,6 +558,9 @@ fn features(s: &EditSettings, profile: Profile) -> Vec<&'static str> {
     if s.masks.iter().any(Mask::is_active) {
         f.push("masks");
     }
+    if s.masks.iter().any(|m| m.is_active() && !m.strokes.is_empty()) {
+        f.push("brush");
+    }
     if s.retouch.as_ref().is_some_and(|r| r.body > 0.0) {
         f.push("body");
     }
@@ -547,6 +597,8 @@ fn live_preview_matches_the_saved_image_pixel_for_pixel() {
         sky_mask(&mut rs, &mut s);
         let mut rg = Rng(SEED ^ 0x6EAD_1E27_u64.wrapping_add(id.wrapping_mul(86_028_121)));
         gradient_mask(&mut rg, &mut s);
+        let mut rbr = Rng(SEED ^ 0xB2D5_4A1E_u64.wrapping_add(id.wrapping_mul(122_949_829)));
+        brush_mask(&mut rbr, &mut s);
         let profile = if rng.chance(0.2) { Profile::Raw } else { Profile::Display };
         let (w, h) = (rng.int(16, 64), rng.int(16, 48));
         // ใบหน้าบนภาพต้นทาง (พิกเซล) ตรงกับกรอบของ Mask
@@ -559,7 +611,8 @@ fn live_preview_matches_the_saved_image_pixel_for_pixel() {
                 | Area::People { .. }
                 | Area::Sky { .. }
                 | Area::Linear { .. }
-                | Area::Radial { .. } => vec![],
+                | Area::Radial { .. }
+                | Area::Brush {} => vec![],
             })
             .map(|b| {
                 (
