@@ -338,6 +338,8 @@ pub struct SearchParams {
     pub edit_filter: Option<String>,
     /// การคัด (DECISIONS ข้อ 33): any = ทั้งหมด, picked = เลือกไว้, unflagged = ยังไม่คัด, rejected = ไม่เอา
     pub flag_filter: Option<String>,
+    /// เฉพาะรูปในผล "ค้นด้วยใบหน้า" ของ token นี้ (DECISIONS ข้อ 47) — token ที่ไม่ใช่ผลล่าสุดได้ผลว่าง
+    pub face_search: Option<String>,
 }
 
 /// บุคคลที่อยู่ในรูปตามที่ AI จัดให้ พร้อมใบหน้าที่เป็นเหตุ (ใช้แจ้งว่า "ไม่ใช่คนนี้")
@@ -378,6 +380,9 @@ pub struct PhotoResult {
     /// การคัดนี้ AI ทำ (DECISIONS ข้อ 37) พร้อมเหตุผล — None = ผู้ใช้คัดเองหรือยังไม่คัด
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flag_ai: Option<AiFlag>,
+    /// ใบหน้าในรูปนี้ที่คล้ายใบหน้าตัวอย่าง (มีเมื่อค้นด้วย `faceSearch`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_match: Option<crate::face_search::FaceMatch>,
 }
 
 /// เหตุผลที่ AI คัดรูปนี้ (DECISIONS ข้อ 37)
@@ -499,12 +504,15 @@ fn photo_from_row(r: &rusqlite::Row) -> rusqlite::Result<PhotoResult> {
             (Some("ai"), Some(reason)) => Some(AiFlag { reason, of: r.get(20)? }),
             _ => None,
         },
+        face_match: None,
     })
 }
 
 struct Filter {
     sql: String,
     args: Vec<Value>,
+    /// ตัวแทน (`?N`) ของ token ผลค้นด้วยใบหน้า เมื่อกรองด้วย `faceSearch` — การเรียงตามความคล้ายใช้ตัวเดียวกัน
+    face_hits_arg: Option<String>,
 }
 
 impl Filter {
@@ -526,7 +534,7 @@ fn dedup(ids: &[String]) -> Vec<String> {
 
 /// แปลงตัวกรองเป็น SQL: ตัวกรองต่างประเภทใช้ AND; หลายกิจกรรมใช้ OR ภายในชุด (Blueprint 11.3)
 fn build_filter(p: &SearchParams) -> Result<Filter> {
-    let mut f = Filter { sql: String::new(), args: vec![] };
+    let mut f = Filter { sql: String::new(), args: vec![], face_hits_arg: None };
 
     if let Some(text) = p.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         // ข้อความดิบค้นแบบ substring จากชื่อไฟล์ ชื่อกิจกรรม และชื่อ/ชื่ออื่นของคนที่ยืนยันแล้ว — ไม่ตีความเป็นคำสั่ง
@@ -613,6 +621,17 @@ fn build_filter(p: &SearchParams) -> Result<Filter> {
         f.sql.push_str(&format!(" AND EXISTS (SELECT 1 {REJECTED_ON_PHOTO} AND x.person_id = {arg})"));
     }
 
+    if let Some(token) = &p.face_search {
+        // token ที่ไม่มีแถว (ผลถูกแทนไปแล้ว/เปิดแอปใหม่) = ไม่มีรูปใดผ่าน ไม่ใช่ "ไม่กรอง":
+        // เลือกทั้งหมดแล้วส่งออก/ย่อ/วางการแต่ง ต้องไม่ลามไปทั้งคลัง
+        let arg = f.arg(token.clone());
+        f.sql.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM temp.face_hits h
+                          WHERE h.token = {arg} AND h.photo_id = p.id AND h.revision_id = r.id)"
+        ));
+        f.face_hits_arg = Some(arg);
+    }
+
     match p.face_filter.as_deref().unwrap_or("any") {
         "any" => {}
         "has_faces" => f
@@ -644,14 +663,23 @@ fn progress_filter_sql(p: &SearchParams) -> Result<String> {
     Ok(format!("{edits}{flags}"))
 }
 
-fn order_sql(sort: Option<&str>) -> Result<&'static str> {
-    Ok(match sort.unwrap_or("taken_desc") {
+fn order_sql(p: &SearchParams, f: &Filter) -> Result<String> {
+    Ok(match p.sort.as_deref().unwrap_or("taken_desc") {
+        // คล้ายตัวอย่างมากมาก่อน (เฉพาะผลค้นด้วยใบหน้า); คะแนนเท่ากันเรียงตาม id ลำดับจึงคงที่
+        "similarity" => {
+            let token =
+                f.face_hits_arg.as_deref().ok_or_else(|| AppError::invalid("เรียงตามความคล้ายได้เฉพาะผลค้นด้วยใบหน้า"))?;
+            return Ok(format!(
+                "(SELECT h.score FROM temp.face_hits h WHERE h.token = {token} AND h.photo_id = p.id) DESC, p.id"
+            ));
+        }
         "taken_desc" => "r.taken_at_local IS NULL, r.taken_at_local DESC, l.filename_key, p.id",
         "taken_asc" => "r.taken_at_local IS NULL, r.taken_at_local ASC, l.filename_key, p.id",
         "added_desc" => "p.created_at DESC, p.id DESC",
         "filename" => "l.filename_key, p.id",
         _ => return Err(AppError::invalid("วิธีเรียงไม่ถูกต้อง")),
-    })
+    }
+    .to_string())
 }
 
 fn attach_people(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> {
@@ -711,7 +739,7 @@ fn attach_suggested(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> 
 pub fn query_photos(conn: &Connection, p: &SearchParams) -> Result<PhotoPage> {
     let f = build_filter(p)?;
     let progress = progress_filter_sql(p)?;
-    let order = order_sql(p.sort.as_deref())?;
+    let order = order_sql(p, &f)?;
     let limit = p.limit.unwrap_or(100).clamp(1, 200);
     let offset: i64 = p.cursor.as_deref().and_then(|c| c.parse().ok()).filter(|o| *o >= 0).unwrap_or(0);
 
@@ -753,6 +781,13 @@ pub fn query_photos(conn: &Connection, p: &SearchParams) -> Result<PhotoPage> {
     attach_people(conn, &mut items)?;
     if p.include_suggested {
         attach_suggested(conn, &mut items)?;
+    }
+    if let Some(token) = &p.face_search {
+        let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+        let mut found = crate::face_search::matches_for(conn, token, &ids)?;
+        for item in &mut items {
+            item.face_match = found.remove(&item.id);
+        }
     }
     if let Some(person) = &p.rejected_person_id {
         let mut stmt = conn.prepare(
@@ -796,12 +831,12 @@ pub struct SelectionSnapshot {
 /// "เลือกผลค้นหาทั้งหมด": แช่แข็ง photo ID + revision ของผลทั้งหมด ณ ตอนนี้ (Blueprint 11.5)
 /// รูปที่สแกนเพิ่มภายหลังจะไม่เข้าชุดนี้เอง
 pub fn create_selection(app: &App, p: &SearchParams) -> Result<SelectionSnapshot> {
-    if p.include_suggested {
+    if p.include_suggested || p.face_search.is_some() {
         crate::review::ensure_matches(app)?;
     }
     let f = build_filter(p)?;
     let progress = progress_filter_sql(p)?;
-    let order = order_sql(p.sort.as_deref())?;
+    let order = order_sql(p, &f)?;
     let mut conn = app.db();
     let tx = conn.transaction()?;
     let token = util::new_id();

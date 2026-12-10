@@ -51,6 +51,7 @@ pub fn resolve(app: &App, request_path: &str) -> Result<Asset> {
                 .ok_or_else(|| AppError::not_found("ใบหน้าตัวอย่าง"))?;
             Ok(jpeg(bytes))
         }
+        ("facequery", None) => Ok(jpeg(crate::face_search::preview(app, id)?)),
         ("draft", Some(draft_id)) => {
             let session = app
                 .previews

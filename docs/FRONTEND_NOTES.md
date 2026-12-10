@@ -66,6 +66,8 @@ UI ยังคง retry สองครั้งและปุ่ม `review-r
 
 **S06 ค้นหา** — `search-input` · `search-add-person` · `search-person-chip` (`data-person-id`) · `search-person-mode-all` `search-person-mode-any` (แท็บ `aria-selected`) · `search-add-event` `search-event-chip` · `search-date` · `search-clear` `search-switch-any` · `search-total` · `search-coverage`
 
+**S07 ค้นด้วยใบหน้า** — ทางเข้า `home-face-search` `search-by-face` `face-search-similar` (เมนูของใบหน้าในตัวดูภาพ) · `face-search-unavailable` · `face-search-start` `face-search-pick` `face-search-prepare-error` · `face-search-sample` `face-search-hint` `face-search-box` (ปุ่มเลือกใบหน้า `aria-checked`) · `face-search-findings` `face-search-people` `face-search-people-scope` (มีเมื่อกรองอยู่) `face-search-confirmed` `face-search-suggested` `face-search-coverage` `face-search-again` · `face-search-clear-scope` · `face-search-total` · บนภาพย่อ `photo-card-face-match` (`data-level` = `close|check`, `data-naming`)
+
 **S18 ส่งออก** — `export-button` (ในแถบเลือก) / `viewer-export` · `export-pick-destination` · `export-plan` · `export-confirm` · `export-progress` · `export-report` · `export-done`
 
 **S04/S19 งาน** — `activity-tab-current|history` · `job-list` · `job-card` (`data-job-id`, `data-job-state`) → `job-pause` `job-resume` `job-retry` `job-cancel` · `job-errors` · `job-strip` `job-strip-open`
@@ -78,4 +80,4 @@ UI ยังคง retry สองครั้งและปุ่ม `review-r
 
 ## 5. ยังไม่ได้ทำใน UI (ไม่มีปุ่มลวงสำหรับรายการเหล่านี้)
 
-S07 ค้นด้วยใบหน้าตัวอย่าง · S11 จัดกลุ่มบุคคล (หน้าเต็ม) · S14 แหล่งรูป/relink · S16 เฉพาะส่วน "อาจเป็นคนเดียวกัน", "รายการที่ข้ามไว้", ข้าม/เลิกทำ และแถวตัวอย่างที่ยืนยันแล้ว (ดูหมวด 1) · S17 รวม/แยกบุคคล · S20 สำรอง/กู้คืน (นำเข้ารายชื่อบุคคลจากรุ่นเดิมทำแล้ว — `import_legacy_people`; รูป/กิจกรรมเดิมไม่ย้าย) · S21 ตั้งค่าโมเดลขั้นสูง (มีเฉพาะติดตั้ง/สถานะ) · S22 วิธีใช้/diagnostics · virtualization ของ grid (ตอนนี้โหลดทีละ 100 รูปด้วย cursor + lazy image) · การจัดลำดับ pin ด้วยการลาก
+S07 เฉพาะ "บันทึกเป็นตัวอย่างของบุคคล" ลากภาพมาวาง และตั้งชื่อหลายรูปจากผลค้น (DECISIONS ข้อ 47) · S11 จัดกลุ่มบุคคล (หน้าเต็ม) · S14 แหล่งรูป/relink · S16 เฉพาะส่วน "อาจเป็นคนเดียวกัน", "รายการที่ข้ามไว้", ข้าม/เลิกทำ และแถวตัวอย่างที่ยืนยันแล้ว (ดูหมวด 1) · S17 รวม/แยกบุคคล · S20 สำรอง/กู้คืน (นำเข้ารายชื่อบุคคลจากรุ่นเดิมทำแล้ว — `import_legacy_people`; รูป/กิจกรรมเดิมไม่ย้าย) · S21 ตั้งค่าโมเดลขั้นสูง (มีเฉพาะติดตั้ง/สถานะ) · S22 วิธีใช้/diagnostics · virtualization ของ grid (ตอนนี้โหลดทีละ 100 รูปด้วย cursor + lazy image) · การจัดลำดับ pin ด้วยการลาก

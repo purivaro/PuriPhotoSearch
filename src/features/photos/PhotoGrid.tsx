@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { Check, CloudOff, SlidersHorizontal, Sparkles, Users } from 'lucide-react';
+import { Check, CircleCheck, CircleHelp, CloudOff, ScanFace, SlidersHorizontal, Sparkles, Users } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Feedback';
+import { levelLabel } from '@/features/review/reviewModel';
 import { cn } from '@/lib/cn';
 import { formatCount } from '@/lib/format';
 import type { PhotoFlag, PhotoResult } from '@/lib/ipc/types';
@@ -27,6 +28,31 @@ function PeopleBadge({ photo }: { photo: PhotoResult }) {
     >
       {byAi.length > 0 ? <Sparkles className="size-3 shrink-0 text-brand" aria-label="AI จัดให้" /> : <Users className="size-3 shrink-0" aria-hidden />}
       <span className="truncate">{names.length === 1 ? names[0] : `${names.length} คน`}</span>
+    </span>
+  );
+}
+
+/** ป้ายของผลค้นด้วยใบหน้า: ระดับความใกล้เคียง (ไม่ใช่ร้อยละ) และชื่อของใบหน้าที่ตรง — ยืนยันแล้วกับที่ AI เสนอใช้ป้ายต่างกัน */
+function FaceMatchBadge({ match }: { match: NonNullable<PhotoResult['faceMatch']> }) {
+  const close = match.level === 'close';
+  const name = match.person?.displayName ?? match.suggested?.displayName ?? null;
+  const naming = match.person ? `ยืนยันแล้ว: ${match.person.displayName}` : match.suggested ? `AI เสนอ (ยังไม่มีคนตรวจ): ${match.suggested.displayName}` : 'ใบหน้านี้ยังไม่มีชื่อ';
+  return (
+    <span
+      title={`${levelLabel(match.level)} — ระดับความใกล้เคียงกับใบหน้าตัวอย่าง ไม่ใช่โอกาสที่จะเป็นคนเดียวกัน · ${naming}`}
+      data-testid="photo-card-face-match"
+      data-level={match.level}
+      data-naming={match.person ? 'confirmed' : match.suggested ? 'suggested' : 'unknown'}
+      className="absolute bottom-1.5 left-1.5 inline-flex max-w-[92%] items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[11.5px] font-medium text-white"
+    >
+      {close ? <ScanFace className="size-3 shrink-0 text-brand" aria-hidden /> : <CircleHelp className="size-3 shrink-0 text-amber-300" aria-hidden />}
+      <span className="shrink-0 font-semibold">{levelLabel(match.level)}</span>
+      {name && (
+        <span className="flex min-w-0 items-center gap-0.5 border-l border-white/30 pl-1">
+          {match.person ? <CircleCheck className="size-3 shrink-0" aria-label="ยืนยันแล้ว" /> : <Sparkles className="size-3 shrink-0 text-brand" aria-label="AI เสนอ" />}
+          <span className="truncate">{name}</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -128,7 +154,7 @@ export function PhotoGrid({ items, label, selection, onSelectionChange, onOpen, 
                     <CloudOff className="size-3" aria-hidden /> ต้นฉบับไม่พร้อม
                   </span>
                 )}
-                <PeopleBadge photo={photo} />
+                {photo.faceMatch ? <FaceMatchBadge match={photo.faceMatch} /> : <PeopleBadge photo={photo} />}
                 {(photo.flag || photo.editId || photo.raw || photo.rawPair) && (
                   <span className="absolute top-1.5 right-1.5 flex items-center gap-1">
                     {photo.flag && <FlagBadge flag={photo.flag} compact={compact} ai={photo.flagAi} />}

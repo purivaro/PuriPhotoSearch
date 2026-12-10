@@ -27,6 +27,10 @@ export type ErrorCode =
   | 'NOT_FOUND'
   | 'INVALID_INPUT'
   | 'DESTINATION_INSIDE_SOURCE'
+  /** ค้นด้วยใบหน้า: ไม่พบ/อ่านใบหน้าในภาพตัวอย่างไม่ได้ */
+  | 'NO_FACE'
+  /** ค้นด้วยใบหน้า: ภาพตัวอย่างไม่อยู่ในหน่วยความจำแล้ว (เลือกภาพใหม่/เปิดแอปใหม่) */
+  | 'QUERY_EXPIRED'
   | 'INTERNAL';
 
 export interface AppError {
@@ -248,7 +252,8 @@ export interface SearchParams {
   };
   /** any = ทั้งหมด, has_faces = มีใบหน้าที่ระบุไว้, no_person = ยังไม่มีชื่อบุคคลในรูป */
   faceFilter: 'any' | 'has_faces' | 'no_person';
-  sort: 'taken_desc' | 'taken_asc' | 'added_desc' | 'filename';
+  /** similarity = คล้ายตัวอย่างมากมาก่อน ใช้ได้เฉพาะคู่กับ `faceSearch` */
+  sort: 'taken_desc' | 'taken_asc' | 'added_desc' | 'filename' | 'similarity';
   cursor?: string;
   /** ค่าเริ่มต้น 100, เพดานฝั่ง Rust 200 */
   limit: number;
@@ -260,6 +265,47 @@ export interface SearchParams {
   editFilter?: EditFilter;
   /** การคัด (DECISIONS ข้อ 33): any = ทั้งหมด, picked = เลือกไว้, unflagged = ยังไม่คัด, rejected = ไม่เอา */
   flagFilter?: FlagFilter;
+  /** เฉพาะรูปในผล "ค้นด้วยใบหน้า" ของ token นี้ (จาก `run_face_search`); token ที่ไม่ใช่ผลล่าสุดได้ผลว่าง */
+  faceSearch?: string;
+}
+
+/** ป้ายของรูปในผลค้นด้วยใบหน้า: ใบหน้าที่คล้ายตัวอย่าง + ชื่อของใบหน้านั้น (ยืนยันแล้ว / AI เสนอ) */
+export interface FaceMatch {
+  faceId: Id;
+  /** close = ใกล้เคียงมาก · check = ควรตรวจสอบ (ไม่ใช่โอกาสถูกเป็นร้อยละ) */
+  level: 'close' | 'check';
+  person: PersonRef | null;
+  suggested: PersonRef | null;
+}
+
+/** ภาพตัวอย่างนอกคลังที่เตรียมไว้ค้น (อยู่ในหน่วยความจำของแอปเท่านั้น) */
+export interface FaceQuery {
+  queryId: string;
+  filename: string;
+  /** path ของ asset สำหรับ `assetPath()` */
+  previewAsset: string;
+  width: number;
+  height: number;
+  faces: { index: number; bbox: UnitRect; /** เล็กหรือไม่ชัด ผลอาจคลาดเคลื่อน */ weak: boolean }[];
+}
+
+export type FaceSearchSource =
+  | { kind: 'external_reference'; queryId: string; filename: string; previewAsset: string; faceIndex: number; bbox: UnitRect }
+  | { kind: 'catalog_face'; faceId: Id; photoId: Id; filename: string; person: PersonRef | null };
+
+/** ผลของ `run_face_search` (DECISIONS ข้อ 47) */
+export interface FaceSearch {
+  /** ใส่ใน `SearchParams.faceSearch` */
+  token: string;
+  source: FaceSearchSource;
+  weakQuery: boolean;
+  photos: number;
+  closePhotos: number;
+  /** ชื่อของใบหน้าที่พบ: `confirmed` = ผู้ใช้ยืนยันแล้ว, ไม่ใช่ = AI เสนอ */
+  people: { person: PersonRef; photos: number; confirmed: boolean }[];
+  unnamedPhotos: number;
+  coverage: { searchedFaces: number; pendingPhotos: number; incompatibleFaces: number };
+  dataRevision: number;
 }
 
 export type EditFilter = 'any' | 'edited' | 'unedited';
@@ -350,6 +396,8 @@ export interface PhotoResult {
   flag: PhotoFlag | null;
   /** การคัดนี้ AI ทำ (DECISIONS ข้อ 37) — ไม่มี = ผู้ใช้คัดเองหรือยังไม่คัด */
   flagAi?: AiFlag;
+  /** มีเมื่อค้นด้วย `faceSearch` */
+  faceMatch?: FaceMatch;
 }
 
 /** สี่เหลี่ยมเป็นสัดส่วน 0–1 */
@@ -1280,6 +1328,9 @@ export interface Commands {
   reveal_event_folder: [{ eventId: Id }, null];
 
   query_photos: [SearchParams, PhotoPage];
+  prepare_face_query: [{ path: string }, FaceQuery];
+  get_face_query: [{ queryId: string }, FaceQuery];
+  run_face_search: [{ queryId: string; faceIndex: number } | { faceId: Id }, FaceSearch];
   get_photo_details: [{ photoId: Id }, PhotoDetails];
   reveal_photo: [{ photoId: Id }, null];
   open_photo: [{ photoId: Id }, null];
@@ -1423,7 +1474,7 @@ export type CommandName = keyof Commands;
  *   draft/{previewId}/{draftId} รูปตัวอย่างในหน้าตรวจรายการก่อนเพิ่ม
  *   sample/{sampleId}          ครอปใบหน้าตัวอย่างของบุคคลที่นำเข้าจากรุ่นเดิม
  */
-export type AssetKind = 'thumb' | 'photo' | 'original' | 'rawframe' | 'face' | 'draft' | 'sample' | 'watermark';
+export type AssetKind = 'thumb' | 'photo' | 'original' | 'rawframe' | 'face' | 'draft' | 'sample' | 'watermark' | 'facequery';
 
 /** Event ที่ Rust ส่งหลัง commit สำเร็จ (ในแอป Tauri); UI ต้องทำงานได้แม้ไม่ได้รับ (ใช้ polling) */
 export interface DataChangedEvent {

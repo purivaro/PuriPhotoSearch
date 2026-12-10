@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { FolderPlus, HardDrive, Pin, ScanFace, Users } from 'lucide-react';
+import { FolderPlus, HardDrive, Pin, ScanFace, ScanSearch, Users } from 'lucide-react';
 import { AddFolderButton, JobIndicator, Page, SearchTrigger, SectionTitle, useDocumentTitle } from '@/app/PageLayout';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
@@ -49,6 +49,16 @@ export function HomePage() {
         {capabilities.data?.faceAnalysis.available && (
           <Link to="/review" className="inline-flex h-12 shrink-0 items-center gap-2 rounded-control border border-line-strong bg-surface px-4 text-[15px] font-semibold text-ink shadow-card hover:bg-sunken">
             <ScanFace className="size-5" aria-hidden /> ตรวจสอบใบหน้า
+          </Link>
+        )}
+        {capabilities.data?.faceAnalysis.available && (
+          <Link
+            to="/search/face"
+            title="หารูปจากใบหน้าในภาพตัวอย่าง เมื่อยังไม่รู้ชื่อหรือยังไม่ได้ตั้งชื่อบุคคล"
+            className="inline-flex h-12 shrink-0 items-center gap-2 rounded-control border border-line-strong bg-surface px-4 text-[15px] font-semibold text-ink shadow-card hover:bg-sunken"
+            data-testid="home-face-search"
+          >
+            <ScanSearch className="size-5" aria-hidden /> ค้นด้วยใบหน้า
           </Link>
         )}
         <JobIndicator />
