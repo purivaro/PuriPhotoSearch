@@ -330,6 +330,8 @@ fn main() {
         ("สี 100", Denoise { luminance: 0.0, detail: 50.0, color: 100.0 }),
         ("สว่าง 25 สี 25", Denoise { luminance: 25.0, detail: 50.0, color: 25.0 }),
         ("สว่าง 50 สี 50", Denoise { luminance: 50.0, detail: 50.0, color: 50.0 }),
+        // ค่าที่ใช้แทน Denoise แบบ AI ของ Lightroom ในรูปคู่ (DECISIONS ข้อ 51)
+        ("สว่าง 50 สี 75", Denoise { luminance: 50.0, detail: 50.0, color: 75.0 }),
         ("สว่าง 100 สี 100", Denoise { luminance: 100.0, detail: 50.0, color: 100.0 }),
     ];
 

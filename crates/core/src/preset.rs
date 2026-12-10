@@ -209,6 +209,9 @@ fn curve(text: &str, key: &str) -> Vec<[f64; 2]> {
     points
 }
 
+/// ชื่อในรายการ "ทำตามไม่ได้" เมื่อ Lightroom ใช้ Denoise แบบ AI — รูปคู่ RAW แทนด้วยแถบลดนอยส์ (`pair::Lightroom::from_xmp` · DECISIONS ข้อ 51)
+pub(crate) const AI_DENOISE: &str = "Denoise (AI)";
+
 /// แปลง preset `.xmp` ของ Lightroom เป็นค่าแสงและสีของเรา
 pub fn parse_lightroom(text: &str) -> Result<Parsed> {
     if !text.contains("crs:") {
@@ -330,7 +333,7 @@ pub fn parse_lightroom(text: &str) -> Result<Parsed> {
     }
     // ฟิลเตอร์ AI ของ Lightroom (Denoise / Raw Details / Super Resolution)
     if text.contains("<crs:Filters>") {
-        unsupported.push(if text.contains("Filter/Title/Denoise") { "Denoise (AI)" } else { "Enhance (AI)" }.into());
+        unsupported.push(if text.contains("Filter/Title/Denoise") { AI_DENOISE } else { "Enhance (AI)" }.into());
     }
     // Mask: ตัวคน (Select Subject) ทำได้ (DECISIONS ข้อ 40) ที่เหลือบอกชื่อไว้
     let (masks, skipped) = lightroom_masks(text);

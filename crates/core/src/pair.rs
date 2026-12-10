@@ -229,6 +229,10 @@ fn unorient(o: u8, x: f64, y: f64) -> (f64, f64) {
     }
 }
 
+/// แถบลดนอยส์ที่ใช้แทน Denoise แบบ AI ของ Lightroom (DECISIONS ข้อ 51): ใกล้ JPEG ที่ Lightroom ส่งออกจาก ARW ISO 5000
+/// ในบริเวณเรียบ (วัดในข้อ 48) · ค่าที่ Lightroom ตั้งเองสูงกว่านี้ใช้ค่านั้น
+const AI_DENOISE: crate::adjust::Denoise = crate::adjust::Denoise { luminance: 50.0, detail: 50.0, color: 75.0 };
+
 /// สิ่งที่ Lightroom บันทึกไว้ใน JPEG ที่ส่งออกจาก RAW
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -262,7 +266,14 @@ impl Lightroom {
         if num(xmp, "IncrementalTemperature").is_none() {
             (adjust.temperature, adjust.tint) = (0.0, 0.0);
         }
-        let unsupported = parsed.unsupported.into_iter().filter(|u| !u.starts_with("อุณหภูมิสี")).collect();
+        let mut unsupported: Vec<String> =
+            parsed.unsupported.into_iter().filter(|u| !u.starts_with("อุณหภูมิสี")).collect();
+        // Denoise แบบ AI (DECISIONS ข้อ 51): แทนด้วยแถบลดนอยส์ที่ใกล้ผลของ Lightroom ในบริเวณเรียบ — ยังบอกไว้ เพราะรายละเอียดเก็บได้ไม่เท่า AI
+        if let Some(item) = unsupported.iter_mut().find(|u| *u == crate::preset::AI_DENOISE) {
+            adjust.denoise.luminance = adjust.denoise.luminance.max(AI_DENOISE.luminance);
+            adjust.denoise.color = adjust.denoise.color.max(AI_DENOISE.color);
+            *item = format!("{} (ใช้แถบลดนอยส์แทน)", crate::preset::AI_DENOISE);
+        }
         let lens = attr(xmp, "LensProfileEnable") == Some("1");
         Some(Lightroom { frame: Frame::from_xmp(xmp), adjust, white_balance, unsupported, lens, masks: parsed.masks })
     }
@@ -417,7 +428,8 @@ pub struct Pair {
 /// · 6 = รวม Mask ส่วนของคน (ผม ผิวหน้า ผิวตัว เสื้อผ้า) และ Select Background ของ Lightroom (DECISIONS ข้อ 43)
 /// · 7 = รวม Mask ท้องฟ้า (Select Sky) ของ Lightroom (DECISIONS ข้อ 44)
 /// · 8 = รวม Linear/Radial Gradient ของ Lightroom (DECISIONS ข้อ 45)
-const START_VERSION: u32 = 8;
+/// · 9 = คู่ที่จับจากชื่อเริ่มที่ความคม/ลดนอยส์ตั้งต้นของ RAW · Denoise แบบ AI ของ Lightroom แทนด้วยแถบลดนอยส์ (DECISIONS ข้อ 51)
+const START_VERSION: u32 = 9;
 
 /// ค่าเริ่มต้นเมื่อแต่งจาก RAW (คิดจากไฟล์ RAW ครั้งแรกที่ต้องใช้ แล้วเก็บไว้)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -630,7 +642,12 @@ fn compute_start(
     if let Err(e) = check_frame(&frame, &info, jpeg) {
         return problem(e.message);
     }
-    let mut adjust = lightroom.map(|l| l.adjust.clone()).unwrap_or_default();
+    let mut adjust = lightroom.map(|l| l.adjust.clone()).unwrap_or_else(|| {
+        // คู่ที่จับจากชื่อ (JPEG ของกล้อง ไม่มีค่าของ Lightroom): เริ่มที่ความคมและลดนอยส์ตั้งต้นของ RAW แบบเดียวกับไฟล์ RAW เดี่ยว
+        // (DECISIONS ข้อ 50–51) — สองอย่างนี้ไม่เปลี่ยนค่าเฉลี่ยของภาพ การเทียบแสงสีกับ JPEG ข้างล่างจึงได้ค่าเท่าเดิม
+        let start = raw::start_settings().adjust;
+        Adjust { sharpen: start.sharpen, denoise: start.denoise, ..Adjust::default() }
+    });
     if let (Some(target), Some(white)) = (lightroom.and_then(|l| l.white_balance), info.white_xy) {
         (adjust.temperature, adjust.tint) = white_balance_sliders(white, target);
     }
@@ -970,6 +987,35 @@ mod tests {
         assert_eq!(Frame::from_xmp(r#"crs:HasCrop="False" crs:CropLeft="0.2""#), Frame::FULL);
         assert_eq!(jpeg_xmp(&jpeg_with_xmp("")[..0]), None);
         assert!(raw_file_name(r#"crs:RawFileName="MOT03115.jpg""#).is_none(), "แต่ง JPEG ใน Lightroom ไม่ใช่ RAW");
+    }
+
+    #[test]
+    fn lightroom_ai_denoise_becomes_the_noise_sliders_for_the_raw_pair_only() {
+        use crate::adjust::Denoise;
+        // แบบที่ Lightroom เขียนเมื่อใช้ Denoise แบบ AI: แถบลดนอยส์เป็น 0 ค่าของ AI อยู่ในฟิลเตอร์ (ความแรงถูกเข้ารหัส อ่านไม่ได้)
+        let ai = |noise: &str| {
+            format!(
+                r#"<x crs:RawFileName="MOT03115.ARW" {noise}><crs:FilterList><crs:Filters><rdf:Seq><rdf:li><rdf:Description
+                 crs:Name="Enhance" crs:Title="$$$/CRaw/Filter/Title/Denoise=Denoise" crs:CompressedSettings="BACB"/>
+                 </rdf:li></rdf:Seq></crs:Filters></crs:FilterList></x>"#
+            )
+        };
+        let lr = Lightroom::from_xmp(&ai(r#"crs:LuminanceSmoothing="0" crs:ColorNoiseReduction="0""#)).unwrap();
+        assert_eq!(lr.adjust.denoise, Denoise { luminance: 50.0, detail: 50.0, color: 75.0 });
+        assert_eq!(lr.unsupported, ["Denoise (AI) (ใช้แถบลดนอยส์แทน)"], "ยังบอกว่าไม่ใช่ AI");
+        // ค่าที่ตั้งเองใน Lightroom สูงกว่า = ใช้ค่านั้น
+        let lr = Lightroom::from_xmp(&ai(
+            r#"crs:LuminanceSmoothing="60" crs:LuminanceNoiseReductionDetail="30" crs:ColorNoiseReduction="25""#,
+        ))
+        .unwrap();
+        assert_eq!(lr.adjust.denoise, Denoise { luminance: 60.0, detail: 30.0, color: 75.0 });
+        // ไม่ใช้ AI = ค่าเดิมของ Lightroom ไม่ถูกแตะ
+        let lr = Lightroom::from_xmp(r#"<x crs:ColorNoiseReduction="25"/>"#).unwrap();
+        assert_eq!(lr.adjust.denoise, Denoise { luminance: 0.0, detail: 50.0, color: 25.0 });
+        // preset: ไม่ใส่ค่าแทน (ใช้กับหลายรูป) — บอกว่านำเข้าไม่ได้ตามเดิม
+        let preset = crate::preset::parse_lightroom(&ai(r#"crs:LuminanceSmoothing="0""#)).unwrap();
+        assert!(!preset.adjust.denoise.is_active());
+        assert_eq!(preset.unsupported, ["Denoise (AI)"]);
     }
 
     #[test]
