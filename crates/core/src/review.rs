@@ -17,12 +17,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// cosine ต่ำสุดที่จะเสนอชื่อ และเกณฑ์ของป้าย "ใกล้เคียงมาก"
-const SUGGEST_MIN: f32 = 0.45;
-const CLOSE_MIN: f32 = 0.60;
+pub(crate) const SUGGEST_MIN: f32 = 0.45;
+pub(crate) const CLOSE_MIN: f32 = 0.60;
 const CLUSTER_MIN: f32 = 0.50;
 /// คะแนนต่ำสุดของตัวตรวจใบหน้าที่จะนำใบนั้นมาเสนอชื่อหรือจัดกลุ่ม ใบที่ต่ำกว่านี้ (ท้ายทอย ภาพเบลอ สิ่งที่ไม่ใช่หน้า)
 /// ยังมีกรอบในตัวดูภาพและตั้งชื่อเองได้ แต่ AI ไม่เดาให้ — เจ้าของผลิตภัณฑ์ตัดสิน 18 พ.ย. 2569 (DECISIONS ข้อ 9)
-const MIN_DETECTION_SCORE: f64 = 0.6;
+pub(crate) const MIN_DETECTION_SCORE: f64 = 0.6;
 const REFS_PER_PERSON: usize = 12;
 /// เพดานจำนวนใบหน้าไม่ทราบชื่อที่นำมาจัดกลุ่มต่อครั้ง (ใบหน้าคุณภาพดีกว่ามาก่อน) — การจับคู่กับบุคคลทำครบทุกใบ ไม่มีเพดาน
 const MAX_REVIEW_FACES: usize = 12_000;
@@ -31,7 +31,7 @@ const MATCH_REFRESH: Duration = Duration::from_secs(20);
 const MAX_CLUSTERS: usize = 200;
 const MAX_GROUP_FACES: usize = 500;
 
-fn normalize(mut v: Vec<f32>) -> Vec<f32> {
+pub(crate) fn normalize(mut v: Vec<f32>) -> Vec<f32> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 0.0 {
         v.iter_mut().for_each(|x| *x /= norm);
@@ -40,7 +40,7 @@ fn normalize(mut v: Vec<f32>) -> Vec<f32> {
 }
 
 /// ผลคูณจุดแบบสะสมแปดช่อง ให้คอมไพเลอร์แปลงเป็น SIMD ได้
-fn dot(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut acc = [0f32; 8];
     for (ca, cb) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
         for i in 0..8 {
@@ -50,7 +50,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     acc.iter().sum()
 }
 
-fn level(score: f32) -> &'static str {
+pub(crate) fn level(score: f32) -> &'static str {
     if score >= CLOSE_MIN {
         "close"
     } else {

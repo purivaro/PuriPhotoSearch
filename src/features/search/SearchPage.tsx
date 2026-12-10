@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { Calendar, Folder, Search, SearchX, UserPlus, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router';
+import { Calendar, Folder, ScanSearch, Search, SearchX, UserPlus, X } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, Spinner } from '@/components/ui/Feedback';
@@ -14,7 +14,7 @@ import { PhotoResults } from '@/features/photos/PhotoResults';
 import { cn } from '@/lib/cn';
 import { formatCount, formatThaiDate } from '@/lib/format';
 import type { PersonMode, SearchParams } from '@/lib/ipc/types';
-import { PHOTO_PAGE_SIZE, useEvents, usePeople } from '@/lib/queries';
+import { PHOTO_PAGE_SIZE, useCapabilities, useEvents, usePeople } from '@/lib/queries';
 import { DEFAULT_FILTERS, filterIdentity, filtersToQuery, filtersToSearch, hasActiveFilters, hasDateFilter, parseFilters, type SearchFilters } from './searchParams';
 
 const CHIP = 'inline-flex h-9 items-center gap-1.5 rounded-full border border-brand-line bg-brand-soft pr-1 text-sm font-semibold text-action';
@@ -26,7 +26,7 @@ export function SearchPage() {
   const filters = useMemo(() => parseFilters(params), [params]);
   const [text, setText] = useState(filters.text);
   const people = usePeople({ includeArchived: true });
-  const events = useEvents('');
+  const capabilities = useCapabilities();
   const [personOpen, setPersonOpen] = useState(false);
 
   const update = (patch: Partial<SearchFilters>) => setParams(filtersToSearch({ ...filters, ...patch }), { replace: true });
@@ -43,7 +43,6 @@ export function SearchPage() {
 
   const query = useMemo(() => filtersToQuery(filters, PHOTO_PAGE_SIZE), [filters]);
   const personById = useMemo(() => new Map((people.data ?? []).map((p) => [p.id, p])), [people.data]);
-  const eventById = useMemo(() => new Map((events.data ?? []).map((e) => [e.id, e])), [events.data]);
   const active = hasActiveFilters(filters);
   const dateActive = hasDateFilter(filters);
   const clearAll = () => {
@@ -51,16 +50,15 @@ export function SearchPage() {
     setParams(filtersToSearch({ ...DEFAULT_FILTERS, sort: filters.sort }), { replace: true });
   };
 
-  const dateLabel = dateActive
-    ? `${filters.dateField === 'event_date' ? 'วันกิจกรรม' : 'วันถ่าย'} ${formatThaiDate(filters.from) ?? '…'} – ${formatThaiDate(filters.to) ?? '…'}${filters.includeUnknownDate ? ' + ไม่ทราบวันที่' : ''}`
-    : 'ช่วงวันที่';
+  const dateLabel = dateFilterLabel(filters);
 
   return (
     <Page>
       <PageHeader title="ค้นหารูป" subtitle="ค้นจากชื่อคน กิจกรรม วันที่ และชื่อไฟล์ที่อยู่ในคลัง" />
 
       <div className="mb-3 rounded-card border border-line bg-surface p-4 shadow-card">
-        <div className="relative">
+        <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted" aria-hidden />
           <TextInput
             data-page-search
@@ -75,6 +73,17 @@ export function SearchPage() {
             placeholder="พิมพ์ชื่อคน ชื่อกิจกรรม หรือชื่อไฟล์"
             className="h-12 pl-11 text-[15px]"
           />
+        </div>
+          {capabilities.data?.faceAnalysis.available && (
+            <Link
+              to="/search/face"
+              title="หารูปจากใบหน้าในภาพตัวอย่าง เมื่อยังไม่รู้ชื่อหรือยังไม่ได้ตั้งชื่อบุคคล"
+              className="inline-flex h-12 shrink-0 items-center gap-2 rounded-control border border-line-strong bg-surface px-4 text-[15px] font-semibold text-ink hover:bg-sunken"
+              data-testid="search-by-face"
+            >
+              <ScanSearch className="size-5" aria-hidden /> ค้นด้วยใบหน้า
+            </Link>
+          )}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="ตัวกรอง">
@@ -131,54 +140,10 @@ export function SearchPage() {
 
           <span className="mx-1 h-6 w-px bg-line" aria-hidden />
 
-          {filters.eventIds.map((id) => (
-            <span key={id} className={cn(CHIP, 'pl-3')} data-testid="search-event-chip">
-              <Folder className="size-3.5" aria-hidden />
-              <span className="max-w-[180px] truncate">{eventById.get(id)?.title ?? (events.isPending ? 'กำลังโหลด…' : 'กิจกรรมที่ไม่พบในคลัง')}</span>
-              <button type="button" aria-label="เอากิจกรรมนี้ออกจากตัวกรอง" onClick={() => update({ eventIds: filters.eventIds.filter((e) => e !== id) })} className="flex size-7 items-center justify-center rounded-full hover:bg-brand-line/50">
-                <X className="size-3.5" aria-hidden />
-              </button>
-            </span>
-          ))}
+          <EventChips selected={filters.eventIds} onChange={(eventIds) => update({ eventIds })} />
           <EventFilter selected={filters.eventIds} onChange={(eventIds) => update({ eventIds })} />
 
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button size="sm" icon={<Calendar className="size-4" aria-hidden />} className={cn('h-9 rounded-full', dateActive && 'border-brand-line bg-brand-soft text-action')} data-testid="search-date">
-                {dateLabel}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-[300px] space-y-3 p-4" aria-label="กรองตามช่วงวันที่">
-              <Tabs<SearchFilters['dateField']>
-                label="ชนิดวันที่"
-                variant="pill"
-                value={filters.dateField}
-                onChange={(dateField) => update({ dateField })}
-                items={[
-                  { value: 'photo_taken', label: 'วันถ่าย' },
-                  { value: 'event_date', label: 'วันกิจกรรม' },
-                ]}
-              />
-              <label className="block text-sm font-semibold text-ink">
-                ตั้งแต่
-                <TextInput type="date" className="mt-1" value={filters.from} max={filters.to || undefined} onChange={(e) => update({ from: e.target.value })} />
-              </label>
-              <label className="block text-sm font-semibold text-ink">
-                ถึง
-                <TextInput type="date" className="mt-1" value={filters.to} min={filters.from || undefined} onChange={(e) => update({ to: e.target.value })} />
-              </label>
-              <label className={cn('flex items-center gap-2 text-sm', dateActive ? 'cursor-pointer text-ink' : 'text-faint')}>
-                <input type="checkbox" className="size-4 accent-[var(--action)]" disabled={!dateActive} checked={filters.includeUnknownDate} onChange={(e) => update({ includeUnknownDate: e.target.checked })} />
-                รวมรูปที่ไม่ทราบ{filters.dateField === 'event_date' ? 'วันกิจกรรม' : 'วันถ่าย'}
-              </label>
-              <p className="text-[12.5px] text-muted">{filters.dateField === 'photo_taken' ? 'วันถ่ายมาจากข้อมูลในไฟล์ (EXIF) ไม่ใช้วันแก้ไขไฟล์แทน' : 'วันกิจกรรมคือวันที่ตั้งไว้ให้กิจกรรมในแอป'}</p>
-              {dateActive && (
-                <Button size="sm" variant="ghost" onClick={() => update({ from: '', to: '', includeUnknownDate: false })}>
-                  ล้างช่วงวันที่
-                </Button>
-              )}
-            </PopoverContent>
-          </Popover>
+          <DateFilter filters={filters} onChange={update} />
 
           <Select value={filters.faceFilter} onChange={(e) => update({ faceFilter: e.target.value as SearchParams['faceFilter'] })} aria-label="กรองตามสถานะใบหน้า" className="[&>select]:h-9 [&>select]:rounded-full">
             <option value="any">ทุกสถานะใบหน้า</option>
@@ -282,7 +247,79 @@ export function SearchPage() {
   );
 }
 
-function EventFilter({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+type DateFields = Pick<SearchFilters, 'dateField' | 'from' | 'to' | 'includeUnknownDate'>;
+
+/** ข้อความของตัวกรองช่วงวันที่ ("ช่วงวันที่" เมื่อยังไม่ได้กรอง) */
+export function dateFilterLabel(filters: DateFields): string {
+  return hasDateFilter(filters)
+    ? `${filters.dateField === 'event_date' ? 'วันกิจกรรม' : 'วันถ่าย'} ${formatThaiDate(filters.from) ?? '…'} – ${formatThaiDate(filters.to) ?? '…'}${filters.includeUnknownDate ? ' + ไม่ทราบวันที่' : ''}`
+    : 'ช่วงวันที่';
+}
+
+/** ตัวกรองช่วงวันที่ (วันถ่าย / วันกิจกรรม) — ใช้ร่วมกับหน้าค้นด้วยใบหน้า */
+export function DateFilter({ filters, onChange }: { filters: DateFields; onChange: (patch: Partial<DateFields>) => void }) {
+  const dateActive = hasDateFilter(filters);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="sm" icon={<Calendar className="size-4" aria-hidden />} className={cn('h-9 rounded-full', dateActive && 'border-brand-line bg-brand-soft text-action')} data-testid="search-date">
+          {dateFilterLabel(filters)}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[300px] space-y-3 p-4" aria-label="กรองตามช่วงวันที่">
+        <Tabs<SearchFilters['dateField']>
+          label="ชนิดวันที่"
+          variant="pill"
+          value={filters.dateField}
+          onChange={(dateField) => onChange({ dateField })}
+          items={[
+            { value: 'photo_taken', label: 'วันถ่าย' },
+            { value: 'event_date', label: 'วันกิจกรรม' },
+          ]}
+        />
+        <label className="block text-sm font-semibold text-ink">
+          ตั้งแต่
+          <TextInput type="date" className="mt-1" value={filters.from} max={filters.to || undefined} onChange={(e) => onChange({ from: e.target.value })} />
+        </label>
+        <label className="block text-sm font-semibold text-ink">
+          ถึง
+          <TextInput type="date" className="mt-1" value={filters.to} min={filters.from || undefined} onChange={(e) => onChange({ to: e.target.value })} />
+        </label>
+        <label className={cn('flex items-center gap-2 text-sm', dateActive ? 'cursor-pointer text-ink' : 'text-faint')}>
+          <input type="checkbox" className="size-4 accent-[var(--action)]" disabled={!dateActive} checked={filters.includeUnknownDate} onChange={(e) => onChange({ includeUnknownDate: e.target.checked })} />
+          รวมรูปที่ไม่ทราบ{filters.dateField === 'event_date' ? 'วันกิจกรรม' : 'วันถ่าย'}
+        </label>
+        <p className="text-[12.5px] text-muted">{filters.dateField === 'photo_taken' ? 'วันถ่ายมาจากข้อมูลในไฟล์ (EXIF) ไม่ใช้วันแก้ไขไฟล์แทน' : 'วันกิจกรรมคือวันที่ตั้งไว้ให้กิจกรรมในแอป'}</p>
+        {dateActive && (
+          <Button size="sm" variant="ghost" onClick={() => onChange({ from: '', to: '', includeUnknownDate: false })}>
+            ล้างช่วงวันที่
+          </Button>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** กิจกรรมที่เลือกเป็นตัวกรอง แต่ละอันเอาออกได้ */
+export function EventChips({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+  const events = useEvents('');
+  const eventById = useMemo(() => new Map((events.data ?? []).map((e) => [e.id, e])), [events.data]);
+  return (
+    <>
+      {selected.map((id) => (
+        <span key={id} className={cn(CHIP, 'pl-3')} data-testid="search-event-chip">
+          <Folder className="size-3.5" aria-hidden />
+          <span className="max-w-[180px] truncate">{eventById.get(id)?.title ?? (events.isPending ? 'กำลังโหลด…' : 'กิจกรรมที่ไม่พบในคลัง')}</span>
+          <button type="button" aria-label="เอากิจกรรมนี้ออกจากตัวกรอง" onClick={() => onChange(selected.filter((e) => e !== id))} className="flex size-7 items-center justify-center rounded-full hover:bg-brand-line/50">
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </span>
+      ))}
+    </>
+  );
+}
+
+export function EventFilter({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
   const [text, setText] = useState('');
   const events = useEvents('');
   const term = text.trim().toLocaleLowerCase();

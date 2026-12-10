@@ -163,8 +163,27 @@ fn fake_face(image_bytes: &[u8]) -> Option<(Vec<f32>, f32)> {
     Some((v, if red - person as f32 * 20.0 >= 4.0 { 0.55 } else { 0.9 }))
 }
 
+/// ภาพกว้าง 4 เท่าของสูงพอดี = ภาพหมู่สองคน: คนซ้ายคือค่าสีแดงของครึ่งซ้าย คนขวาคือของครึ่งขวา
+/// (ใช้กับภาพตัวอย่างของ "ค้นด้วยใบหน้า" — รูปทดสอบอื่นไม่มีสัดส่วนนี้ พฤติกรรมเดิมจึงไม่เปลี่ยน)
+fn fake_pair(image_bytes: &[u8]) -> Option<Vec<DetectedFace>> {
+    let img = image::load_from_memory(image_bytes).ok()?.to_rgb8();
+    if img.width() != img.height() * 4 {
+        return None;
+    }
+    let face = |x: u32, left: f64| {
+        let person = (img.get_pixel(x, img.height() / 2)[0] as f32 / 20.0).round() as usize;
+        let mut v = vec![0.0f32; 512];
+        v[person % 512] = 3.0;
+        DetectedFace { bbox: BBox { x: left, y: 0.2, w: 0.2, h: 0.6 }, score: 0.9, embedding: v }
+    };
+    Some(vec![face(img.width() / 4, 0.15), face(img.width() * 3 / 4, 0.65)])
+}
+
 impl FaceAnalyzer for FakeAnalyzer {
     fn analyze(&self, image_bytes: &[u8]) -> Result<Vec<DetectedFace>, AppError> {
+        if let Some(pair) = fake_pair(image_bytes) {
+            return Ok(pair);
+        }
         Ok(fake_face(image_bytes)
             .map(|(embedding, score)| DetectedFace { bbox: BBox { x: 0.3, y: 0.2, w: 0.25, h: 0.4 }, score, embedding })
             .into_iter()
@@ -449,6 +468,15 @@ pub fn jpeg_bytes(w: u32, h: u32, seed: u8) -> Vec<u8> {
 pub fn write_jpeg(path: &Path, seed: u8) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, jpeg_bytes(64, 48, seed)).unwrap();
+}
+
+/// ภาพหมู่สองคนของตัววิเคราะห์จำลอง (กว้าง 4 เท่าของสูง): ครึ่งซ้าย seed `left` ครึ่งขวา seed `right`
+pub fn write_pair_jpeg(path: &Path, left: u8, right: u8) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let img = image::RgbImage::from_fn(160, 40, |x, _| image::Rgb([if x < 80 { left } else { right }, 90, 90]));
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&img).unwrap();
+    std::fs::write(path, out).unwrap();
 }
 
 pub fn write_png(path: &Path) {
