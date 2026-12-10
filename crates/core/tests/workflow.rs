@@ -1644,19 +1644,6 @@ fn edit_noise_reduction_cleans_views_and_exports_pastes_with_light_and_comes_wit
     assert_eq!(tree_state(&root), before, "ลดนอยส์ไม่แตะไฟล์ต้นฉบับ");
 }
 
-/// ภาพในช่องขยาย มุมซ้ายบนของช่องในภาพเต็มขนาด และขนาดของภาพเต็มขนาด
-type LoupeShown = (image::RgbImage, (u32, u32), (u32, u32));
-
-/// ช่องขยาย 100% ผ่าน API
-fn loupe_of(lib: &Lib, args: Value) -> Result<LoupeShown, puri_core::AppError> {
-    let bytes = puri_core::api::render_loupe(&lib.app, args)?;
-    let n = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-    let (w, h) = (n(0), n(1));
-    assert_eq!(bytes.len(), 24 + (w * h * 4) as usize, "หัว 24 ไบต์ + RGBA");
-    let rgb = bytes[24..].as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-    Ok((image::RgbImage::from_raw(w, h, rgb).unwrap(), (n(2), n(3)), (n(4), n(5))))
-}
-
 /// ต่างเฉลี่ยต่อช่องสีระหว่างภาพในช่องขยายกับส่วนของ `whole` ที่มุมซ้ายบน `at`
 fn patch_diff(patch: &image::RgbImage, whole: &image::RgbImage, at: (u32, u32)) -> f64 {
     let (w, h) = patch.dimensions();

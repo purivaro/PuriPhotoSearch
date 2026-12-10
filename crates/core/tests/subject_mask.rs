@@ -76,6 +76,13 @@ fn subject_mask_brightens_only_the_person_in_views_previews_and_exports() {
     let preview = image::DynamicImage::ImageRgba8(preview).to_rgb8();
     let (left, right) = sides(&preview);
     assert!(left.abs_diff(90) <= 3 && right > 120, "ตัวอย่างสด: {left} {right}");
+    // ช่องขยาย 100% (ภาพเล็กกว่าช่อง = ได้ทั้งภาพเต็มขนาด): ผลเดียวกัน
+    let ask = json!({ "photoId": id, "source": "original", "settings": { "masks": [subject_mask(1.0)] }, "x": 0.5, "y": 0.5,
+                      "width": 2048, "height": 2048 });
+    let (full, _, size) = loupe_of(&lib, ask).unwrap();
+    assert_eq!(full.dimensions(), size);
+    let (left, right) = sides(&full);
+    assert!(left.abs_diff(90) <= 3 && right > 120, "ช่องขยาย 100%: {left} {right}");
 
     // สำเนาที่ส่งออก: ผลเดียวกัน · ต้นฉบับไม่ถูกแตะ
     let dest = lib.tmp.path().join("ส่งออกตัวคน");

@@ -512,3 +512,16 @@ pub fn tree_state(dir: &Path) -> BTreeMap<PathBuf, (String, std::time::SystemTim
     }
     out
 }
+
+/// ภาพในช่องขยาย มุมซ้ายบนของช่องในภาพเต็มขนาด และขนาดของภาพเต็มขนาด
+pub type LoupeShown = (image::RgbImage, (u32, u32), (u32, u32));
+
+/// ช่องขยาย 100% ผ่าน API
+pub fn loupe_of(lib: &Lib, args: Value) -> Result<LoupeShown, AppError> {
+    let bytes = puri_core::api::render_loupe(&lib.app, args)?;
+    let n = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+    let (w, h) = (n(0), n(1));
+    assert_eq!(bytes.len(), 24 + (w * h * 4) as usize, "หัว 24 ไบต์ + RGBA");
+    let rgb = bytes[24..].as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    Ok((image::RgbImage::from_raw(w, h, rgb).unwrap(), (n(2), n(3)), (n(4), n(5))))
+}
