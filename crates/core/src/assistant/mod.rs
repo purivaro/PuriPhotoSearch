@@ -668,10 +668,6 @@ fn describe(provider: Provider, raw: &str) -> String {
         || lower.contains("login")
         || lower.contains("oauth")
     {
-        if provider == Provider::Gemini && detect::gemini_can_sign_in() {
-            detect::mark_login_needed();
-            return format!("{GEMINI_SIGN_IN} ({raw})");
-        }
         return format!(
             "ยังไม่ได้ล็อกอิน {} — เปิด Terminal แล้วพิมพ์ `{}` ก่อน ({raw})",
             provider.binary(),
