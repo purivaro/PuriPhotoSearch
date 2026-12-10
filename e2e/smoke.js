@@ -554,8 +554,26 @@
     await waitFor(() => editing() === 'IMG_0249.jpg', 'หน้าแต่งภาพเปิดรูปแรกที่ยังไม่แต่งเอง');
     expect(text(tid('editor-position')).includes('อีก 4 รูป'), `บอกจำนวนที่เหลือ (ได้ "${text(tid('editor-position'))}")`);
     await click(tid('editor-rotate-right'), 'หมุนขวา');
-    await click(tid('editor-save-next'), 'บันทึก แล้วไปรูปถัดไป');
-    await waitFor(() => editing() === 'IMG_0250.jpg', 'หน้าแต่งภาพเปิดรูปถัดไปต่อเอง');
+    // แอปแจ้ง "รูปเปลี่ยน" ก่อนคืนผลการบันทึก: บนเครื่องช้ารายการ "ยังไม่แต่ง" อาจโหลดใหม่เสร็จก่อน (รูปที่เพิ่งบันทึกหลุดจากชุด)
+    // — เดิมหน้าแต่งภาพปิดแทนที่จะไปรูปถัดไป (Windows ของ CI ล้มเป็นครั้งคราว) · หน่วงผลการบันทึกไว้จนรายการโหลดใหม่ ให้เกิดทุกครั้ง
+    // (`__TAURI_INTERNALS__.invoke` เขียนทับไม่ได้ แต่ IPC ของ Tauri ส่งคำสั่งด้วย `fetch` ของหน้าต่าง โดยมีชื่อคำสั่งใน URL)
+    const realFetch = window.fetch;
+    let delayed = 0;
+    window.fetch = async (input, init) => {
+      const response = await realFetch(input, init);
+      if (String(input?.url ?? input).includes('save_photo_edit')) {
+        delayed += 1;
+        await waitFor(() => !photoCard('IMG_0249.jpg'), 'รายการที่ยังไม่แต่งโหลดใหม่ก่อนผลการบันทึกมาถึง');
+      }
+      return response;
+    };
+    try {
+      await click(tid('editor-save-next'), 'บันทึก แล้วไปรูปถัดไป');
+      await waitFor(() => editing() === 'IMG_0250.jpg', 'หน้าแต่งภาพเปิดรูปถัดไปต่อเอง');
+    } finally {
+      window.fetch = realFetch;
+    }
+    expect(delayed === 1, `หน่วงผลการบันทึกได้จริง (${delayed} ครั้ง)`);
     expect((await rpc('get_photo_details', { photoId: savedId })).edit?.settings.rotate === 90, 'รูปแรกถูกบันทึกก่อนไปต่อ');
     await click(tid('editor-skip'), 'ข้าม');
     await waitFor(() => editing() === 'DSC_0101.jpg', 'ข้ามไปรูปถัดไป');
