@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowUp, Check, ChevronRight, Copy, ImageIcon, Palette, RotateCcw, Sparkles, Square, SquarePen, TriangleAlert, Wrench, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, Copy, ImageIcon, LogIn, Palette, RotateCcw, Sparkles, Square, SquarePen, TriangleAlert, Wrench, X } from 'lucide-react';
 import { useRealLocation, useViewer } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
@@ -191,6 +191,7 @@ export function AssistantPanel() {
 
 function CliLine({ cli, product, loading, onRecheck, rechecking }: { cli: AiCliStatus | undefined; product: string; loading: boolean; onRecheck: () => void; rechecking: boolean }) {
   const [copied, setCopied] = useState(false);
+  const signingIn = useAssistant((s) => Boolean(cli && s.signingIn?.provider === cli.provider));
   if (loading) {
     return (
       <p className="flex items-center gap-2 text-[12.5px] text-muted">
@@ -209,9 +210,10 @@ function CliLine({ cli, product, loading, onRecheck, rechecking }: { cli: AiCliS
   return (
     <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
       <span className="block font-semibold">{cli?.installed ? `ยังไม่ได้ล็อกอิน ${product}` : `ไม่พบ ${product} ในเครื่องนี้`}</span>
-      {cli?.installed ? (
+      {cli?.installed && cli.canSignIn && <SignIn provider={cli.provider} />}
+      {signingIn ? null : cli?.installed ? (
         <span className="mt-1 flex flex-wrap items-center gap-1.5">
-          เปิด Terminal แล้วพิมพ์
+          {cli.canSignIn ? 'หรือเปิด Terminal แล้วพิมพ์' : 'เปิด Terminal แล้วพิมพ์'}
           <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink">{command}</code>
           <button
             type="button"
@@ -233,10 +235,55 @@ function CliLine({ cli, product, loading, onRecheck, rechecking }: { cli: AiCliS
       ) : (
         <span className="mt-1 block">ติดตั้งและล็อกอินด้วยบัญชีที่สมัครไว้ก่อน แอปใช้บัญชีนั้นโดยตรง ไม่ต้องใส่ API key</span>
       )}
-      <button type="button" onClick={onRecheck} className="mt-1.5 text-[12.5px] font-semibold text-action hover:underline" disabled={rechecking}>
-        {rechecking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
-      </button>
+      {!signingIn && (
+        <button type="button" onClick={onRecheck} className="mt-1.5 text-[12.5px] font-semibold text-action hover:underline" disabled={rechecking}>
+          {rechecking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
+        </button>
+      )}
     </InlineNotice>
+  );
+}
+
+/** ล็อกอินในเบราว์เซอร์จากแอป (Gemini CLI กับบัญชี Google — DECISIONS ข้อ 52) */
+function SignIn({ provider }: { provider: AiProvider }) {
+  const qc = useQueryClient();
+  const { signingIn, signInError, signIn, cancelSignIn } = useAssistant();
+  const waiting = signingIn?.provider === provider;
+  if (waiting) {
+    return (
+      <span className="mt-1.5 block space-y-1.5" data-testid="assistant-signing-in">
+        <span className="flex items-start gap-2">
+          <Spinner className="mt-0.5 size-3.5 shrink-0" />
+          <span>เปิดหน้าล็อกอินของ Google ในเบราว์เซอร์แล้ว ล็อกอินให้เสร็จแล้วกลับมาที่นี่ (รอได้ถึง 5 นาที)</span>
+        </span>
+        <Button size="sm" variant="ghost" onClick={cancelSignIn} disabled={!signingIn?.turnId} data-testid="assistant-sign-in-cancel">
+          ยกเลิก
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <span className="mt-1.5 block space-y-1.5">
+      <Button
+        size="sm"
+        variant="primary"
+        icon={<LogIn className="size-4" aria-hidden />}
+        disabled={Boolean(signingIn)}
+        onClick={() =>
+          void signIn(provider, qc).then((ok) => {
+            if (ok) toast.success('ล็อกอิน Gemini แล้ว เริ่มคุยได้เลย');
+          })
+        }
+        data-testid="assistant-sign-in"
+      >
+        ล็อกอินด้วย Google
+      </Button>
+      {signInError && (
+        <span className="block text-[12.5px] text-danger" role="alert" data-testid="assistant-sign-in-error">
+          {signInError}
+        </span>
+      )}
+    </span>
   );
 }
 

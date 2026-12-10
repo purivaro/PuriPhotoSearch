@@ -525,6 +525,8 @@ export interface AiCliStatus {
   signedIn: boolean | null;
   loginCommand: string;
   canGenerateImages: boolean;
+  /** ล็อกอินจากในแอปได้ด้วย `ai_login` (Gemini CLI กับบัญชี Google) */
+  canSignIn: boolean;
 }
 
 export interface AiStartArgs {
@@ -1395,6 +1397,8 @@ export interface Commands {
   delete_edit_preset: [{ id: Id }, EditPreset[]];
   import_lightroom_preset: [{ path: string }, EditPreset];
   ai_status: [Record<string, never>, AiCliStatus[]];
+  /** เปิดหน้าล็อกอินในเบราว์เซอร์และรอจนเสร็จ — ผลอยู่ในเหตุการณ์ `finished` ของ `ai_events` · หยุดด้วย `ai_cancel` */
+  ai_login: [{ provider: AiProvider }, { turnId: Id }];
   ai_start: [AiStartArgs, { turnId: Id }];
   ai_events: [{ turnId: Id; after: number }, { events: AiEvent[]; done: boolean }];
   ai_cancel: [{ turnId: Id }, null];

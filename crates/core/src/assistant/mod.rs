@@ -8,6 +8,7 @@
 
 pub mod detect;
 pub mod generate;
+pub mod login;
 pub mod look;
 pub mod mcp;
 mod stream;
@@ -27,6 +28,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Gemini CLI ที่ token ใช้ไม่ได้แล้ว (และถูกห้ามเปิดเบราว์เซอร์) พิมพ์บรรทัดนี้แล้วรอรหัสจากหน้าเว็บ
+const GEMINI_CODE_PROMPT: &str = "Please visit the following URL to authorize";
+const GEMINI_SIGN_IN: &str = "ยังไม่ได้ล็อกอิน Gemini หรือการล็อกอินหมดอายุ กดปุ่ม “ล็อกอินด้วย Google” ที่หัวแผงผู้ช่วย AI แล้วลองใหม่";
 const MAX_TRANSCRIPT_CHARS: usize = 60_000;
 /// เก็บรอบล่าสุดไว้ให้ UI อ่าน/ย้อนได้ (รอบเก่ากว่านี้ทิ้ง)
 const KEEP_TURNS: usize = 40;
@@ -531,8 +535,12 @@ pub(crate) fn execute(
 ) -> std::result::Result<stream::StreamParser, String> {
     let mut cmd = detect::command(path);
     cmd.args(argv).current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // ไม่ให้ Gemini เปิดเบราว์เซอร์เองเมื่อยังไม่ได้ล็อกอิน
+    // ไม่ให้ Gemini เปิดเบราว์เซอร์เองกลางรอบคุย (ล็อกอินด้วยปุ่มของแอป: `login.rs`)
     cmd.env("NO_BROWSER", "true");
+    if provider == Provider::Gemini && detect::gemini_needs_google_env() {
+        // ล็อกอินจากแอปไม่ได้เขียนวิธีล็อกอินลงค่าตั้งของ CLI
+        cmd.env("GOOGLE_GENAI_USE_GCA", "true");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -590,6 +598,11 @@ pub(crate) fn execute(
         }
         match rx.recv_timeout(Duration::from_millis(150)) {
             Ok(line) => {
+                if provider == Provider::Gemini && line.contains(GEMINI_CODE_PROMPT) {
+                    kill(&mut child);
+                    detect::mark_login_needed();
+                    return Err(GEMINI_SIGN_IN.into());
+                }
                 if parser.line(&line) && answer {
                     turn.push(Event::Answer { text: parser.text.clone() });
                 }
@@ -733,5 +746,22 @@ mod tests {
         let gemini = arguments(Provider::Gemini, Some("gemini-2.5-pro"), scratch, Some(&launch), INSTRUCTIONS);
         assert_eq!(at(&gemini, "--allowed-mcp-server-names").as_deref(), Some("puriphoto"));
         assert!(validate_model("--dangerous").is_err() && validate_model("gpt-6.1-sol").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gemini_cli_that_asks_for_an_authorization_code_stops_and_points_to_the_login_button() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("gemini");
+        // token ใช้ไม่ได้แล้ว + ห้ามเปิดเบราว์เซอร์: CLI ล้างจอ พิมพ์ลิงก์ แล้วรอรหัสจากหน้าเว็บ (oauth2.js `authWithUserCode`)
+        let script = "#!/bin/sh\nprintf '\\033[2J\\033[HPlease visit the following URL to authorize the application:\\n\\nhttps://accounts.google.com/o/oauth2/v2/auth\\n\\nEnter the authorization code: '\nsleep 60\n";
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let turn = Turn::new();
+        let started = Instant::now();
+        let err = execute(Provider::Gemini, &cli, &[], "prompt".into(), dir.path(), &turn, None, true).err();
+        assert_eq!(err.as_deref(), Some(GEMINI_SIGN_IN));
+        assert!(started.elapsed() < Duration::from_secs(10), "หยุดทันที ไม่รอ 15 นาที: {:?}", started.elapsed());
     }
 }
