@@ -4,6 +4,8 @@
 //! · `denoise_probe --render <ไฟล์ RAW> <ความสว่าง> <สี> [จำนวนรูปพร้อมกัน]` = เวลาของไฟล์ส่งออกเต็มขนาด
 //!   (วัดหน่วยความจำด้วย `/usr/bin/time -l` · งานส่งออกทำพร้อมกันได้ถึง 4 รูป)
 //! · `denoise_probe --preview <ไฟล์ RAW>` = เวลาต่อเฟรมของตัวอย่างสดในหน้าแต่งภาพ มี/ไม่มีลดนอยส์
+//! · `denoise_probe --start <ไฟล์ RAW> <โฟลเดอร์ผล> [จำนวนรูปพร้อมกัน]` = ค่าตั้งต้นของ RAW (DECISIONS ข้อ 50): ผลต่างจากภาพที่ไม่ปรับ
+//!   ที่ขนาดภาพย่อ/ตัวดูภาพ · เวลาของไฟล์เต็มขนาด · นอยส์/ลวดลายของสีก่อน-หลัง · ภาพตัด 100% (ไม่ปรับ | ค่าตั้งต้น)
 //! · `denoise_probe --loupe <ไฟล์ RAW หรือ JPEG>` = เวลาของช่องขยาย 100% (DECISIONS ข้อ 49): เปิดภาพเต็มขนาด และวาดแต่ละครั้ง
 //!
 //! พิมพ์ต่อขนาดภาพ (เต็มขนาด และ 2400 ของตัวอย่างสด): นอยส์ของบริเวณเรียบในแต่ละชั้น (ไว้ตั้งเกณฑ์) ·
@@ -151,6 +153,73 @@ fn render(path: &str, luminance: f64, color: f64, together: usize) {
     );
 }
 
+/// ค่าตั้งต้นของ RAW (DECISIONS ข้อ 50) กับไฟล์จริง
+fn start(path: &str, out: &str, together: usize) {
+    let out = Path::new(out);
+    std::fs::create_dir_all(out).expect("สร้างโฟลเดอร์ผลไม่ได้");
+    let bytes = std::fs::read(path).expect("อ่านไฟล์ RAW ไม่ได้");
+    let name = Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let plain = puri_core::edit::EditSettings::default();
+    let start = puri_core::raw::start_settings();
+    let render = |s: &puri_core::edit::EditSettings, edge: u32| {
+        puri_core::raw::render(&bytes, s, edge).expect("ล้างไฟล์ RAW ไม่ได้")
+    };
+    // ภาพย่อ (512) และภาพของตัวดูภาพ (2560) ที่คลังเก็บไว้ไม่มีค่าตั้งต้น — ต่างจากภาพที่มีค่าตั้งต้นแค่ไหน
+    for edge in [512, 2560] {
+        let (a, b) = (render(&plain, edge), render(&start, edge));
+        let diffs: Vec<u8> = a.as_raw().iter().zip(b.as_raw()).map(|(x, y)| x.abs_diff(*y)).collect();
+        let mean = diffs.iter().map(|d| *d as f64).sum::<f64>() / diffs.len() as f64;
+        let over = |n: u8| diffs.iter().filter(|d| **d > n).count() as f64 * 100.0 / diffs.len() as f64;
+        println!(
+            "ด้านยาว {edge}: ต่างเฉลี่ย {mean:.3} ระดับ · ต่างเกิน 2 ระดับ {:.2}% · เกิน 8 ระดับ {:.3}% · มากสุด {}",
+            over(2),
+            over(8),
+            diffs.iter().max().unwrap()
+        );
+    }
+    // เปิดรูปครั้งแรกในตัวดูภาพ: ภาพตั้งต้นอย่างเดียว (เดิม) เทียบกับภาพตั้งต้น + ภาพที่ค่าตั้งต้น จากการล้างครั้งเดียว
+    let started = Instant::now();
+    puri_core::raw::base_image(&bytes, 2560).expect("ล้างไฟล์ RAW ไม่ได้");
+    let base_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = Instant::now();
+    puri_core::raw::start_views(&bytes, 2560).expect("ล้างไฟล์ RAW ไม่ได้");
+    println!(
+        "ภาพของตัวดูภาพ (2560): ภาพตั้งต้น {base_ms:.0} ms · สองภาพ {:.0} ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    // เวลาของไฟล์เต็มขนาด (งานส่งออกทำพร้อมกันได้ถึง 4 รูป)
+    let sharpen_only = {
+        let mut s = start.clone();
+        s.adjust.denoise = Denoise::default();
+        s
+    };
+    for (label, s) in [("ไม่ปรับ", &plain), ("ความคมอย่างเดียว", &sharpen_only), ("ค่าตั้งต้น", &start)]
+    {
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..together {
+                scope.spawn(|| render(s, u32::MAX));
+            }
+        });
+        println!("ไฟล์เต็มขนาด {label} พร้อมกัน {together} รูป: {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let (a, b) = (render(&plain, u32::MAX), render(&start, u32::MAX));
+    let bs = ((32.0 * a.width().max(a.height()) as f64 / 6000.0).round() as usize).max(8);
+    println!("{}×{} · บล็อก {bs} พิกเซล", a.width(), a.height());
+    report("ไม่ปรับ", &a, bs);
+    report("ค่าตั้งต้น", &b, bs);
+    let (cw, ch) = (480.min(a.width()), 360.min(a.height()));
+    for (label, flat, plane) in [("เรียบ", true, 0), ("ลวดลาย", false, 0), ("ลวดลายสี", false, 1)]
+    {
+        let (x, y) = pick(&a, bs, flat, plane);
+        let (x, y) = (x.min(a.width() - cw), y.min(a.height() - ch));
+        let cut = |img: &RgbImage| image::imageops::crop_imm(img, x, y, cw, ch).to_image();
+        let file = out.join(format!("{name}-start-{label}.png"));
+        strip(&[cut(&a), cut(&b)]).save(&file).expect("บันทึกภาพตัดไม่ได้");
+        println!("ภาพตัด {label} ที่ ({x}, {y}): {}", file.display());
+    }
+}
+
 /// เวลาต่อเฟรมของตัวอย่างสด (ภาพต้นทาง 2400 วาดที่ canvas ด้านยาว 1500) มี/ไม่มีลดนอยส์
 fn preview(path: &str) {
     use puri_core::edit::{EditSettings, Rect};
@@ -243,6 +312,9 @@ fn main() {
         }
         Some("--preview") if args.len() == 2 => return preview(&args[1]),
         Some("--loupe") if args.len() == 2 => return loupe(&args[1]),
+        Some("--start") if args.len() == 3 || args.len() == 4 => {
+            return start(&args[1], &args[2], args.get(3).map_or(1, |n| n.parse().expect("จำนวนรูปพร้อมกัน")));
+        }
         _ => {}
     }
     if args.len() < 2 {

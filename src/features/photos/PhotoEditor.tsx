@@ -121,7 +121,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   // รูปที่มีไฟล์ RAW คู่: แต่งจาก RAW — ค่าที่นับว่าไม่ได้แต่งคือค่าเริ่มต้นจาก Lightroom (DECISIONS ข้อ 26)
   const pair = details.rawPairInfo;
   const fromRaw = pair?.editFromRaw ?? false;
-  const unedited = (fromRaw ? pair?.start : null) ?? IDENTITY;
+  // ไฟล์ RAW ที่ไม่มีคู่: ค่าที่นับว่าไม่ได้แต่งคือค่าตั้งต้นของ RAW — ความคมและลดนอยส์สีแบบ Lightroom (ข้อ 50)
+  const unedited = (fromRaw ? pair?.start : details.rawStart) ?? IDENTITY;
+  // จุดตั้งต้นไม่ใช่ "ไม่ปรับอะไรเลย": เทียบกับค่าตั้งต้น และกลับค่าเดิม = กลับไปค่าตั้งต้น
+  const hasStart = fromRaw || details.rawStart != null;
   const saved = details.edit?.settings ?? unedited;
   const [settings, setSettings] = useState<EditSettings>(saved);
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -182,8 +185,8 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   // ภาพแรกขึ้นแล้ว (ปุ่มที่ต้องใช้ภาพต้นทางกดได้)
   const [ready, setReady] = useState(false);
   const dirty = !sameSettings(settings, saved);
-  const atStart = fromRaw ? sameSettings(settings, unedited) : isIdentity(settings);
-  const lightAtStart = fromRaw ? JSON.stringify(settings.adjust) === JSON.stringify(unedited.adjust) : isNeutral(settings.adjust);
+  const atStart = hasStart ? sameSettings(settings, unedited) : isIdentity(settings);
+  const lightAtStart = hasStart ? JSON.stringify(settings.adjust) === JSON.stringify(unedited.adjust) : isNeutral(settings.adjust);
 
   const W = details.width;
   const H = details.height;
@@ -533,6 +536,14 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
           </div>
           <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
             {pair && <RawPairNotice pair={pair} fromRaw={fromRaw} />}
+            {details.rawStart && !details.edit && (
+              <InlineNotice tone="brand" icon={<Aperture aria-hidden />}>
+                <span data-testid="editor-raw-start">
+                  ไฟล์ RAW เริ่มที่ความคม {details.rawStart.adjust.sharpen?.amount ?? 0} และลดนอยส์สี {details.rawStart.adjust.denoise?.color ?? 0}{' '}
+                  แบบที่ Lightroom ใส่ให้ RAW ทุกรูป — ปรับหรือปิดได้ที่ “ความคม” และ “ลดนอยส์” ในแท็บแสงและสี
+                </span>
+              </InlineNotice>
+            )}
             <SubjectProgress subject={subject} />
             {tab === 'crop' ? (
               <>
@@ -707,7 +718,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                   <Button size="sm" icon={<Wand2 className="size-4" aria-hidden />} onClick={() => void auto()} disabled={!ready} className="flex-1" data-testid="editor-auto">
                     ปรับอัตโนมัติ
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={lightAtStart} onClick={() => setAdjust(fromRaw ? unedited.adjust : NEUTRAL)} data-testid="editor-reset-light">
+                  <Button size="sm" variant="ghost" disabled={lightAtStart} onClick={() => setAdjust(hasStart ? unedited.adjust : NEUTRAL)} data-testid="editor-reset-light">
                     รีเซ็ต
                   </Button>
                 </div>

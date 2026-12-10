@@ -2855,6 +2855,192 @@ fn raw_files_are_imported_on_request_developed_edited_and_exported_as_jpeg() {
     assert_eq!(tree_state(&root), before, "ไฟล์ RAW และ JPEG ต้นฉบับไม่ถูกแตะ");
 }
 
+/// ค่าตั้งต้นของ RAW แบบ Lightroom (DECISIONS ข้อ 50): ไฟล์ RAW ที่ไม่มี JPEG คู่เริ่มที่ความคม 40 / 1.0 / 25 / 0
+/// และลดนอยส์สี 25 — เป็นค่าที่นับว่า "ไม่ได้แต่ง" · ไฟล์ส่งออกของรูปที่ยังไม่แต่งได้ค่านี้ · ปิดได้ (เป็นการแต่งอย่างหนึ่ง)
+/// · การแต่งครั้งแรกทางอื่น (วางการแต่ง) ไม่ทำให้ค่าตั้งต้นหาย · JPEG ไม่เกี่ยว
+#[test]
+fn a_raw_file_starts_from_lightroom_like_sharpening_and_colour_noise_reduction() {
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-10 ค่าตั้งต้นของ RAW");
+    std::fs::create_dir_all(&root).unwrap();
+    write_jpeg(&root.join("J001.jpg"), 60);
+    // ครึ่งซ้าย: เทาเรียบมีจุดสีเป็นหย่อม 3 พิกเซล (นอยส์สีแบบ ISO สูง) · ครึ่งขวา: แถบขอบคมทุก 16 พิกเซล
+    const W: u32 = 2400;
+    const H: u32 = 1600;
+    let noise = |x: u32, y: u32, salt: u32| {
+        let h = ((x / 3).wrapping_mul(7919) ^ (y / 3).wrapping_mul(104_729) ^ salt).wrapping_mul(2_654_435_761);
+        ((h >> 16) & 0xff) as f32 / 255.0 - 0.5
+    };
+    let scene = puri_core::raw::Linear::from_fn(W, H, |x, y| {
+        if x < W / 2 {
+            image::Rgb([0.18 + 0.03 * noise(x, y, 1), 0.18, 0.18 + 0.03 * noise(x, y, 2)])
+        } else {
+            let v = if (x / 16) % 2 == 0 { 0.08 } else { 0.35 };
+            image::Rgb([v, v, v])
+        }
+    });
+    std::fs::write(root.join("R001.dng"), puri_core::raw::test_dng(&scene, 1, "2026:12:10 09:00:00")).unwrap();
+    let before = tree_state(&root);
+    let preview = lib.preview(&root);
+    let drafts = drafts_of(&preview, "single_event", |_| true);
+    lib.call(
+        "commit_import",
+        json!({ "previewId": preview["previewId"], "requestId": new_id(), "mode": "single_event", "drafts": drafts,
+                "analyzeFaces": false, "watch": false, "includeRaw": true }),
+    );
+    lib.run_jobs();
+    let raw_id = lib.photo_id("R001.dng");
+    let details = |id: &str| lib.call("get_photo_details", json!({ "photoId": id }));
+
+    // ค่าตั้งต้น: ตรงกับที่ Lightroom ใส่ให้ RAW · รูปยังนับว่าไม่ได้แต่ง · JPEG ไม่มีค่าตั้งต้น
+    let d = details(&raw_id);
+    let start = d["rawStart"].clone();
+    assert_eq!(
+        start["adjust"]["sharpen"],
+        json!({ "amount": 40.0, "radius": 1.0, "detail": 25.0, "masking": 0.0 }),
+        "{d}"
+    );
+    assert_eq!(start["adjust"]["denoise"], json!({ "luminance": 0.0, "detail": 50.0, "color": 25.0 }));
+    assert!(d["edit"].is_null() && d["editId"].is_null(), "ค่าตั้งต้นไม่ใช่การแต่ง: {d}");
+    assert!(details(&lib.photo_id("J001.jpg"))["rawStart"].is_null());
+
+    // วัดจากไฟล์ส่งออกเต็มขนาด: จุดสีของบริเวณเรียบ (ส่วนเบี่ยงเบนของ แดง−เขียว) และความชันที่ขอบของแถบ
+    let export = |name: &str| {
+        let dest = lib.tmp.path().join(name);
+        std::fs::create_dir_all(&dest).unwrap();
+        let plan = lib.call(
+            "preview_export",
+            json!({ "selection": { "kind": "explicit", "photoIds": [raw_id] }, "destination": dest, "resize": { "mode": "original" } }),
+        );
+        let job = lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
+        lib.run_jobs();
+        assert_eq!(lib.call("get_export_report", json!({ "jobId": job["id"] }))["copied"], 1);
+        let img = image::load_from_memory(&std::fs::read(dest.join("R001.jpg")).unwrap()).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (W, H));
+        img
+    };
+    let chroma = |img: &image::RgbImage| {
+        let v: Vec<f64> = (200..1400)
+            .flat_map(|y| (100..1100).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let p = img.get_pixel(x, y).0;
+                p[0] as f64 - p[1] as f64
+            })
+            .collect();
+        let mean = v.iter().sum::<f64>() / v.len() as f64;
+        (v.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+    };
+    let edges = |img: &image::RgbImage| {
+        let mut sum = 0.0;
+        for y in 200..1400 {
+            for x in 1300..2300 {
+                sum += (img.get_pixel(x + 1, y).0[1] as f64 - img.get_pixel(x, y).0[1] as f64).abs();
+            }
+        }
+        sum / (1200.0 * 1000.0)
+    };
+    let unedited = export("ยังไม่แต่ง");
+
+    // ช่องขยาย 100% ที่ค่าตั้งต้น = พิกเซลของไฟล์ส่งออกของรูปที่ยังไม่แต่ง
+    let ask = |settings: &Value, x: f64| json!({ "photoId": raw_id, "source": "original", "settings": settings, "x": x, "y": 0.5, "width": 400, "height": 300 });
+    for x in [0.25, 0.75] {
+        let (patch, at, full) = loupe_of(&lib, ask(&start, x)).unwrap();
+        assert_eq!(full, (W, H));
+        let same = patch_diff(&patch, &unedited, at);
+        assert!(same < 1.0, "ช่องขยายที่ค่าตั้งต้นต่างจากไฟล์ส่งออกเฉลี่ย {same:.2} (x = {x})");
+        // ครึ่งที่มีจุดสี: ช่องขยายที่ปิดค่าตั้งต้นต้องต่างจากไฟล์ชัดเจน — เกณฑ์ข้างบนจึงแยกสองแบบออกจากกันได้จริง
+        // (ครึ่งที่เป็นแถบ ความคมต่างกันน้อยเกินจะใช้แยก)
+        if x < 0.5 {
+            let (plain, at, _) = loupe_of(&lib, ask(&json!({}), x)).unwrap();
+            let other = patch_diff(&plain, &unedited, at);
+            assert!(other > same * 1.5, "ช่องขยายที่ปิดค่าตั้งต้น {other:.2} ควรต่างจากไฟล์มากกว่าที่ค่าตั้งต้น {same:.2}");
+        }
+    }
+
+    // ตัวดูภาพของรูปที่ยังไม่แต่ง = ภาพที่ค่าตั้งต้น (ใกล้ไฟล์ส่งออก) · "ต้นฉบับ" ซึ่งเป็นต้นทางของหน้าแต่งภาพยังเป็นภาพที่ไม่ปรับ
+    // และไม่เปลี่ยนเมื่อขอภาพของตัวดูภาพ (ล้างไฟล์ครั้งเดียวได้ทั้งสองภาพ ไม่เขียนทับของเดิม)
+    let asset = |kind: &str| puri_core::api::asset(&lib.app, &format!("{kind}/{raw_id}")).unwrap().bytes;
+    let decoded = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().to_rgb8();
+    let base_before = asset("original");
+    let shown = decoded(&asset("photo"));
+    assert_eq!(shown.dimensions(), (W, H), "ภาพเล็กกว่าขนาดของตัวดูภาพ จึงได้เต็มขนาด");
+    assert!(asset("original") == base_before, "ภาพต้นทางของหน้าแต่งภาพไม่ถูกเขียนทับ");
+    let (near, far) = (patch_diff(&shown, &unedited, (0, 0)), patch_diff(&decoded(&base_before), &unedited, (0, 0)));
+    assert!(near < 1.0 && far > near * 1.3, "ตัวดูภาพต่างจากไฟล์ส่งออก {near:.2} · ภาพที่ไม่ปรับต่าง {far:.2}");
+    // รูปที่เคยเปิดดูก่อนมีค่าตั้งต้น (cache มีแต่ภาพตั้งต้น) แล้วไดรฟ์ไม่ได้ต่ออยู่: ตัวดูภาพยังแสดงภาพจาก cache ได้เหมือนเดิม
+    // ไม่ขึ้นว่าไม่พบต้นฉบับ และไม่เก็บภาพนั้นเป็นภาพที่ค่าตั้งต้น — ต่อไดรฟ์แล้วได้ภาพจริง
+    let start_file = || {
+        std::fs::read_dir(lib.app.cache_dir.join("raw"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .find(|p| p.to_string_lossy().ends_with("-start.jpg"))
+    };
+    let start_bytes = asset("photo");
+    std::fs::remove_file(start_file().expect("มีภาพที่ค่าตั้งต้นใน cache")).unwrap();
+    let away = root.with_file_name("ไดรฟ์ไม่ได้ต่อ.dng");
+    std::fs::rename(root.join("R001.dng"), &away).unwrap();
+    assert!(asset("photo") == base_before, "ต้นฉบับไม่พร้อม: แสดงภาพตั้งต้นที่เก็บไว้");
+    assert!(start_file().is_none(), "ไม่เก็บภาพตั้งต้นเป็นภาพที่ค่าตั้งต้น");
+    std::fs::rename(&away, root.join("R001.dng")).unwrap();
+    assert!(asset("photo") == start_bytes, "ต่อไดรฟ์แล้วได้ภาพที่ค่าตั้งต้นเหมือนเดิมทุก byte");
+    assert!(asset("original") == base_before);
+
+    // ปิดค่าตั้งต้น (ไม่ปรับอะไรเลย) = การแต่งอย่างหนึ่ง: ถูกเก็บ เปิดใหม่ยังปิดอยู่ และไฟล์ส่งออกไม่คม ไม่ลดจุดสี
+    let off = lib.call("save_photo_edit", json!({ "photoId": raw_id, "settings": {} }));
+    assert_eq!(off["edit"]["settings"]["adjust"]["sharpen"]["amount"], 0.0, "{off}");
+    assert_eq!(off["edit"]["settings"]["adjust"]["denoise"]["color"], 0.0);
+    assert_eq!(details(&raw_id)["edit"]["settings"], off["edit"]["settings"], "เปิดใหม่ได้ค่าที่ปิดไว้");
+    let plain = export("ปิดค่าตั้งต้น");
+    let (c_start, c_plain) = (chroma(&unedited), chroma(&plain));
+    assert!(c_start < c_plain * 0.6, "ลดนอยส์สีตั้งต้นลดจุดสี: {c_plain:.2} → {c_start:.2}");
+    let (e_start, e_plain) = (edges(&unedited), edges(&plain));
+    assert!(e_start > e_plain * 1.02, "ความคมตั้งต้นทำให้ขอบชันขึ้น: {e_plain:.3} → {e_start:.3}");
+
+    // การแต่งที่เก็บไว้โดยไม่มีค่าความคม/ลดนอยส์ (การแต่งก่อนมีค่าตั้งต้น) คงความหมายเดิม: ไม่คม ไม่ลดนอยส์
+    let old = lib.call("save_photo_edit", json!({ "photoId": raw_id, "settings": { "adjust": { "exposure": 0.5 } } }));
+    assert_eq!(old["edit"]["settings"]["adjust"]["sharpen"]["amount"], 0.0);
+    assert_eq!(old["edit"]["settings"]["adjust"]["denoise"]["color"], 0.0);
+
+    // บันทึกค่าตั้งต้น = ไม่ได้แต่ง (ลบการแต่ง) · ไฟล์ส่งออกกลับเป็นแบบแรกทุกพิกเซล
+    let back = lib.call("save_photo_edit", json!({ "photoId": raw_id, "settings": start }));
+    assert!(back["edit"].is_null() && back["editId"].is_null(), "{back}");
+    assert!(export("กลับค่าตั้งต้น").as_raw() == unedited.as_raw());
+
+    // วางการแต่งเฉพาะ "สี" ให้ RAW ที่ยังไม่แต่ง: เริ่มจากค่าตั้งต้น ความคมและลดนอยส์สีจึงยังอยู่
+    let pasted = lib.call(
+        "apply_photo_edits",
+        json!({ "selection": { "kind": "explicit", "photoIds": [raw_id] }, "settings": { "adjust": { "saturation": 20.0 } },
+                "parts": { "geometry": false, "light": false, "color": true } }),
+    );
+    assert_eq!(pasted["updated"], 1, "{pasted}");
+    let d = details(&raw_id);
+    assert_eq!(d["edit"]["settings"]["adjust"]["saturation"], 20.0, "{d}");
+    assert_eq!(d["edit"]["settings"]["adjust"]["sharpen"], start["adjust"]["sharpen"]);
+    assert_eq!(d["edit"]["settings"]["adjust"]["denoise"], start["adjust"]["denoise"]);
+
+    // กลับเป็นต้นฉบับ = กลับไปค่าตั้งต้น
+    let reset = lib.call("reset_photo_edit", json!({ "photoId": raw_id }));
+    assert!(reset["edit"].is_null());
+
+    // ผู้ช่วย AI แต่ง RAW ที่ยังไม่แต่ง: ต่อจากค่าตั้งต้น (ความคมไม่หาย) · สั่งปิดความคมและลดนอยส์ = การแต่ง ไม่ถูกมองว่าไม่ได้ทำอะไร
+    let (tools, _turn) = puri_core::assistant::test_tools(&lib.app).unwrap();
+    assert!(!tools.call("edit_photo", json!({ "photo_id": raw_id, "adjust": { "exposure": 0.3 } })).is_error);
+    let d = details(&raw_id);
+    assert_eq!(d["edit"]["settings"]["adjust"]["exposure"], 0.3, "{d}");
+    assert_eq!(d["edit"]["settings"]["adjust"]["sharpen"], start["adjust"]["sharpen"]);
+    assert_eq!(d["edit"]["settings"]["adjust"]["denoise"], start["adjust"]["denoise"]);
+    assert!(lib.call("reset_photo_edit", json!({ "photoId": raw_id }))["edit"].is_null());
+    let off = json!({ "photo_id": raw_id, "adjust": { "sharpen": { "amount": 0 }, "denoise": { "color": 0 } } });
+    assert!(!tools.call("edit_photo", off).is_error);
+    let d = details(&raw_id);
+    assert_eq!(d["edit"]["settings"]["adjust"]["sharpen"]["amount"], 0.0, "ปิดค่าตั้งต้นแล้วต้องถูกเก็บ: {d}");
+    assert_eq!(d["edit"]["settings"]["adjust"]["denoise"]["color"], 0.0);
+    // สั่ง reset ผ่านผู้ช่วย = กลับไปค่าตั้งต้น (ไม่มีการแต่งเหลือ)
+    assert!(!tools.call("edit_photo", json!({ "photo_id": raw_id, "reset": true })).is_error);
+    assert!(details(&raw_id)["edit"].is_null());
+    assert_eq!(tree_state(&root), before, "ไฟล์ RAW ไม่ถูกแตะ");
+}
+
 /// ไฟล์ RAW เสียหรือกล้องที่ตัวถอดรหัสไม่รู้จัก: ล้มเฉพาะไฟล์นั้นพร้อมเหตุผล ไม่ขวางไฟล์อื่น (เหมือน JPEG เสีย — T07)
 #[test]
 fn a_broken_raw_file_fails_alone_with_a_reason() {

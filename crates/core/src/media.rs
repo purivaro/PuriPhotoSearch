@@ -422,8 +422,9 @@ pub fn export_jpeg(
     let pair = edit.and_then(|e| e.raw);
     // RAW: ล้างภาพเสมอ (แต่งหรือไม่ก็ตาม) · EXIF สร้างใหม่จากข้อมูลในไฟล์ RAW
     let raw = if pair.is_none() && crate::raw::is_raw_bytes(bytes) { Some(crate::raw::info(bytes)?) } else { None };
-    let plain = crate::edit::EditSettings::default();
-    let edit = edit.map(|e| e.settings).or(raw.as_ref().map(|_| &plain));
+    // RAW ที่ยังไม่แต่ง = ค่าตั้งต้นของ RAW (ความคมและลดนอยส์สีแบบ Lightroom — DECISIONS ข้อ 50)
+    let start = crate::raw::start_settings();
+    let edit = edit.map(|e| e.settings).or(raw.as_ref().map(|_| &start));
     let orientation = if edit.is_some() { 1 } else { read_exif(bytes).orientation };
     let mut meta = match (&raw, pair) {
         (Some(info), _) => vec![info.exif_app1()],

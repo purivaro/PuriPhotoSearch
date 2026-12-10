@@ -33,7 +33,7 @@ pub fn resolve(app: &App, request_path: &str) -> Result<Asset> {
             let stored = crate::edit::load(&app.db(), id)?;
             match stored {
                 Some(stored) => edited(app, id, &stored, "view"),
-                None => original(app, id),
+                None => unedited(app, id),
             }
         }
         ("original", None) => original(app, id),
@@ -67,27 +67,67 @@ pub fn resolve(app: &App, request_path: &str) -> Result<Asset> {
 }
 
 fn original(app: &App, photo_id: &str) -> Result<Asset> {
+    file_or_raw(app, photo_id, RawView::Base)
+}
+
+/// รูปที่ยังไม่แต่งตามที่ตัวดูภาพแสดง: ไฟล์ของรูป · ไฟล์ RAW = ภาพที่ค่าตั้งต้นของ RAW (ความคมและลดนอยส์สี — DECISIONS ข้อ 50)
+/// แบบเดียวกับไฟล์ที่จะส่งออก
+fn unedited(app: &App, photo_id: &str) -> Result<Asset> {
+    file_or_raw(app, photo_id, RawView::Start)
+}
+
+fn file_or_raw(app: &App, photo_id: &str, view: RawView) -> Result<Asset> {
     let path = PathBuf::from(crate::catalog::photo_path(&app.db(), photo_id)?);
     if crate::raw::is_raw_path(&path) {
-        return raw_view(app, photo_id, &path);
+        return raw_view(app, photo_id, &path, view);
     }
     Ok(Asset { bytes: std::fs::read(&path)?, mime: media::mime_for(&path) })
 }
 
-/// "ต้นฉบับ" ของรูป RAW สำหรับ UI: โทนตั้งต้น JPEG ด้านยาว [`crate::edit::VIEW_EDGE`] (WebView เปิดไฟล์ RAW ไม่ได้)
-/// — ตัวดูภาพใช้แสดง และหน้าแต่งภาพใช้เป็นต้นทางของตัวอย่างสด (DECISIONS ข้อ 25) · เก็บใน cache ตาม revision
-fn raw_view(app: &App, photo_id: &str, path: &Path) -> Result<Asset> {
+/// ภาพของรูป RAW สำหรับ UI
+#[derive(Clone, Copy, PartialEq)]
+enum RawView {
+    /// โทนตั้งต้น ไม่ปรับอะไร — "ต้นฉบับ" และต้นทางของตัวอย่างสดในหน้าแต่งภาพ (ค่าที่แต่งทำทับบนภาพนี้)
+    Base,
+    /// โทนตั้งต้น + ค่าตั้งต้นของ RAW — รูปที่ยังไม่แต่งในตัวดูภาพ
+    Start,
+}
+
+/// ภาพของรูป RAW สำหรับ UI: JPEG ด้านยาว [`crate::edit::VIEW_EDGE`] (WebView เปิดไฟล์ RAW ไม่ได้) — ภาพตั้งต้นเป็น "ต้นฉบับ"
+/// และต้นทางของตัวอย่างสดในหน้าแต่งภาพ (DECISIONS ข้อ 25) · ภาพที่ค่าตั้งต้นของ RAW เป็นภาพที่ตัวดูภาพแสดงเมื่อยังไม่แต่ง (ข้อ 50)
+/// · เก็บใน cache ตาม revision · ล้างไฟล์ครั้งเดียวได้ทั้งสองภาพ
+fn raw_view(app: &App, photo_id: &str, path: &Path, view: RawView) -> Result<Asset> {
     let revision_id: String =
         app.db().query_row("SELECT current_revision_id FROM photos WHERE id = ?1", [photo_id], |r| r.get(0))?;
-    let cached = app.cache_dir.join("raw").join(format!("{revision_id}-view.jpg"));
-    if let Ok(bytes) = std::fs::read(&cached) {
+    let file = |view: RawView| {
+        let name = if view == RawView::Base { "view" } else { "start" };
+        app.cache_dir.join("raw").join(format!("{revision_id}-{name}.jpg"))
+    };
+    if let Ok(bytes) = std::fs::read(file(view)) {
         return Ok(jpeg(bytes));
     }
-    let original = media::read_file(path).map_err(|_| AppError::source_unavailable())?;
-    let (img, _) = crate::raw::base_image(&original, crate::edit::VIEW_EDGE)?;
-    let bytes = media::encode_jpeg(&image::DynamicImage::ImageRgb8(img), 92)?;
-    let _ = media::write_cache_file(&cached, &bytes);
-    Ok(jpeg(bytes))
+    let original = match media::read_file(path) {
+        Ok(bytes) => bytes,
+        // ต้นฉบับไม่พร้อม (ไดรฟ์ไม่ได้ต่อ): รูปที่เคยเปิดดูก่อนมีค่าตั้งต้น (ข้อ 50) มีแต่ภาพตั้งต้นใน cache —
+        // แสดงภาพนั้นแทนเหมือนที่เคยแสดง (ไม่เก็บเป็นภาพที่ค่าตั้งต้น ต่อไดรฟ์แล้วจึงสร้างของจริง)
+        Err(_) => {
+            return std::fs::read(file(RawView::Base)).map(jpeg).map_err(|_| AppError::source_unavailable());
+        }
+    };
+    let (base, start) = crate::raw::start_views(&original, crate::edit::VIEW_EDGE)?;
+    let mut wanted = None;
+    for (kind, img) in [(RawView::Base, base), (RawView::Start, start)] {
+        // ภาพตั้งต้นที่เก็บไว้แล้วไม่เขียนทับ (ตัวอย่างสดของหน้าแต่งภาพที่เปิดอยู่ใช้ไฟล์นั้น)
+        if kind != view && file(kind).is_file() {
+            continue;
+        }
+        let bytes = media::encode_jpeg(&image::DynamicImage::ImageRgb8(img), 92)?;
+        let _ = media::write_cache_file(&file(kind), &bytes);
+        if kind == view {
+            wanted = Some(bytes);
+        }
+    }
+    wanted.map(jpeg).ok_or_else(|| AppError::internal("ไม่ได้ภาพของรูป RAW"))
 }
 
 /// ต้นทางของหน้าแต่งภาพเมื่อแต่งจาก RAW คู่: ภาพจาก RAW ในกรอบของ JPEG โทนตั้งต้น ด้านยาว [`crate::edit::VIEW_EDGE`]

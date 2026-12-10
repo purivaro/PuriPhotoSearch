@@ -463,6 +463,8 @@ pub struct PhotoDetails {
     /// ภาพที่ผู้ช่วย AI สร้างจากรูปในคลัง: ที่มา (DECISIONS ข้อ 23)
     pub ai_origin: Option<crate::assistant::generate::AiOrigin>,
     pub raw_pair_info: Option<RawPairInfo>,
+    /// ไฟล์ RAW (ไม่มี JPEG คู่): ค่าตั้งต้นของ RAW — ค่าที่นับว่า "ไม่ได้แต่ง" ของรูปนี้ (DECISIONS ข้อ 50)
+    pub raw_start: Option<crate::edit::EditSettings>,
 }
 
 const PHOTO_FROM: &str = "FROM photos p
@@ -901,6 +903,7 @@ pub fn get_photo_details(app: &App, photo_id: &str) -> Result<PhotoDetails> {
         Some(filename) => Some(raw_pair_info(conn, &photo.id, filename, edit.as_ref().map(|e| &e.settings))?),
         None => None,
     };
+    let raw_start = photo.raw.then(crate::raw::start_settings);
     Ok(PhotoDetails {
         photo,
         path,
@@ -912,6 +915,7 @@ pub fn get_photo_details(app: &App, photo_id: &str) -> Result<PhotoDetails> {
         edit,
         ai_origin,
         raw_pair_info,
+        raw_start,
     })
 }
 
