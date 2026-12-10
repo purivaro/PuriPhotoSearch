@@ -53,6 +53,9 @@ pub struct Mask {
     /// กลับด้าน: ปรับทุกส่วนยกเว้นบริเวณนี้
     #[serde(default)]
     pub invert: bool,
+    /// เส้นที่ระบายด้วยแปรง (DECISIONS ข้อ 46): ระบายเพิ่ม/ลบ ต่อจากบริเวณ (หลังกลับด้าน) ตามลำดับ
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strokes: Vec<crate::brush::Stroke>,
 }
 
 fn full() -> f64 {
@@ -94,6 +97,8 @@ pub enum Area {
         #[serde(default = "half")]
         feather: f64,
     },
+    /// แปรงล้วน (DECISIONS ข้อ 46): บริเวณว่าง — มีแค่ส่วนที่ระบาย ([`Mask::strokes`])
+    Brush {},
 }
 
 fn half() -> f64 {
@@ -116,6 +121,7 @@ impl PartialEq for Area {
                 Area::Radial { center: a, radius: b, angle: c, feather: d },
                 Area::Radial { center: e, radius: f, angle: g, feather: h },
             ) => a == e && b == f && c == g && d == h,
+            (Area::Brush {}, Area::Brush {}) => true,
             _ => false,
         }
     }
@@ -128,16 +134,18 @@ impl Mask {
     }
 
     /// Mask เดียวกันสำหรับรูปอื่น (วางการแต่ง): บริเวณใบหน้าใช้ใบหน้าที่แอปพบในรูปนั้น `faces` แทนของรูปต้นทาง
+    /// · เส้นที่ระบายแก้บริเวณที่หาจากภาพ (ใบหน้า ตัวคน ท้องฟ้า) เป็นของรูปต้นทาง ไม่ตามไป · ไล่ระดับ วงกลม แปรงล้วน ตามไปที่เดิมบนภาพ
     pub fn on_faces(&self, faces: &[[f64; 4]]) -> Mask {
-        let area = match &self.area {
-            Area::Faces { skin, .. } => Area::Faces { boxes: faces.to_vec(), skin: *skin },
+        let (area, keep) = match &self.area {
+            Area::Faces { skin, .. } => (Area::Faces { boxes: faces.to_vec(), skin: *skin }, false),
             // ตัวคนของรูปนั้นแนบตอนสร้างภาพของรูปนั้นเอง
-            Area::Subject { .. } => Area::Subject { map: None },
-            Area::People { parts, .. } => Area::People { parts: parts.clone(), map: None },
-            Area::Sky { .. } => Area::Sky { map: None },
-            Area::Linear { .. } | Area::Radial { .. } => self.area.clone(),
+            Area::Subject { .. } => (Area::Subject { map: None }, false),
+            Area::People { parts, .. } => (Area::People { parts: parts.clone(), map: None }, false),
+            Area::Sky { .. } => (Area::Sky { map: None }, false),
+            Area::Linear { .. } | Area::Radial { .. } | Area::Brush {} => (self.area.clone(), true),
         };
-        Mask { area, ..self.clone() }
+        let strokes = if keep { self.strokes.clone() } else { vec![] };
+        Mask { area, strokes, ..self.clone() }
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -174,7 +182,9 @@ impl Mask {
                     && feather.is_finite()
                     && (0.0..=100.0).contains(feather)
             }
+            Area::Brush {} => true,
         };
+        crate::brush::validate(&self.strokes)?;
         if ok_id && ok_amount && ok_area {
             Ok(())
         } else {
@@ -278,6 +288,7 @@ pub fn area_weight(area: &Area, tones: &[Option<[f64; 2]>], u: f64, v: f64, rgb:
         Area::Sky { map } => map.as_ref().map_or(0.0, |m| m.weight(u, v)),
         Area::Linear { full, zero } => linear_weight(full, zero, u, v, size),
         Area::Radial { center, radius, angle, feather } => radial_weight(center, radius, *angle, *feather, u, v, size),
+        Area::Brush {} => 0.0,
     }
 }
 
@@ -420,12 +431,33 @@ pub(crate) fn bounds(area: &Area, g: &Geometry, w: usize, h: usize, long: f64) -
                 (x0, y0, x1, y1) = (x0.min(a), y0.min(b), x1.max(a), y1.max(b));
             }
         }
+        Area::Brush {} => return None,
     }
     let margin = MARGIN * long;
     let px = |v: f64, n: usize, extra: f64| (v * n as f64 + extra).clamp(0.0, n as f64);
     let (ax, ay) = (px(x0, w, -margin).floor() as usize, px(y0, h, -margin).floor() as usize);
     let (bx, by) = (px(x1, w, margin).ceil() as usize, px(y1, h, margin).ceil() as usize);
     (bx > ax && by > ay).then_some((ax, ay, bx, by))
+}
+
+/// กรอบของ Mask บนภาพที่แต่ง: บริเวณรวมกับส่วนที่ระบายเพิ่ม (ไม่กลับด้าน)
+fn region(mask: &Mask, g: &Geometry, w: usize, h: usize, long: f64) -> Option<(usize, usize, usize, usize)> {
+    let base = bounds(&mask.area, g, w, h, long);
+    let Some([u0, v0, u1, v1]) = crate::brush::add_bounds(&mask.strokes, g.source_size()) else { return base };
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
+        let (a, b) = g.forward(u, v);
+        (x0, y0, x1, y1) = (x0.min(a), y0.min(b), x1.max(a), y1.max(b));
+    }
+    let margin = MARGIN * long;
+    let px = |v: f64, n: usize, extra: f64| (v * n as f64 + extra).clamp(0.0, n as f64);
+    let (ax, ay) = (px(x0, w, -margin).floor() as usize, px(y0, h, -margin).floor() as usize);
+    let (bx, by) = (px(x1, w, margin).ceil() as usize, px(y1, h, margin).ceil() as usize);
+    let painted = (bx > ax && by > ay).then_some((ax, ay, bx, by));
+    match (base, painted) {
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))),
+        (a, b) => a.or(b),
+    }
 }
 
 /// ปรับเฉพาะส่วนในที่ · `px` ภาพที่แต่งแล้วทั้งกรอบ ขนาด w×h พิกเซลละ `stride` ไบต์ (3 หรือ 4) · `g` แปลงพิกัดของภาพนี้กลับไปภาพเดิม
@@ -455,7 +487,8 @@ pub fn apply_showing(
         if !showing && !mask.is_active() {
             continue;
         }
-        let region = if mask.invert { Some((0, 0, w, h)) } else { bounds(&mask.area, g, w, h, long) };
+        let brushed = crate::brush::brushed(&mask.strokes, g.source_size(), long);
+        let region = if mask.invert { Some((0, 0, w, h)) } else { region(mask, g, w, h, long) };
         let Some((x0, y0, x1, y1)) = region else { continue };
         let (rw, rh) = (x1 - x0, y1 - y0);
         // ส่วนที่ครอบบริเวณ → ปรับด้วยค่าของ Mask (Texture/Clarity คิดรัศมีจากด้านยาวของทั้งกรอบ)
@@ -492,6 +525,9 @@ pub fn apply_showing(
                 let mut t = area_weight(&mask.area, &tones, u, v, rgb, size);
                 if mask.invert {
                     t = 1.0 - t;
+                }
+                if let Some(b) = &brushed {
+                    t = b.apply(u, v, t);
                 }
                 let Some(adjusted) = &adjusted else {
                     // บริเวณที่เลือก: แดงโปร่งตามน้ำหนัก
@@ -533,7 +569,14 @@ mod tests {
     use image::RgbImage;
 
     fn face_mask(boxes: Vec<[f64; 4]>, skin: bool, adjust: Adjust) -> Mask {
-        Mask { id: "m1".into(), area: Area::Faces { boxes, skin }, adjust, amount: 100.0, invert: false }
+        Mask {
+            id: "m1".into(),
+            area: Area::Faces { boxes, skin },
+            adjust,
+            amount: 100.0,
+            invert: false,
+            strokes: vec![],
+        }
     }
 
     fn brighter() -> Adjust {
@@ -668,10 +711,80 @@ mod tests {
             adjust: brighter(),
             amount: 100.0,
             invert: false,
+            strokes: vec![],
         };
         apply(&mut out, h, w, 3, &g, &[mask]);
         assert!(out.get_pixel(31, 9).0[1] > 125, "มุมขวาบน (+1 EV: 100 → ราว 138): {:?}", out.get_pixel(31, 9));
         assert_eq!(out.get_pixel(5, 50).0, [100, 100, 100], "มุมซ้ายล่างไม่เปลี่ยน");
+    }
+
+    fn stroke(points: Vec<[f64; 2]>, radius: f64, erase: bool) -> crate::brush::Stroke {
+        crate::brush::Stroke { erase, radius, feather: 0.0, flow: 100.0, points }
+    }
+
+    #[test]
+    fn a_brush_mask_changes_only_what_was_painted_even_after_the_photo_is_turned() {
+        // ระบายแถบตั้งด้านซ้ายของภาพเดิม (ไม่ถึงครึ่งความสูง) · หมุน 90° ตามเข็ม → แถบนอนด้านบนของภาพที่แต่ง
+        let (w, h) = (60usize, 40usize);
+        let s = EditSettings { rotate: 90, ..Default::default() };
+        let g = Geometry::new(w as u32, h as u32, &s);
+        let mut out = RgbImage::from_pixel(h as u32, w as u32, image::Rgb([100, 100, 100]));
+        let mask = Mask {
+            id: "b".into(),
+            area: Area::Brush {},
+            adjust: brighter(),
+            amount: 100.0,
+            invert: false,
+            strokes: vec![stroke(vec![[0.2, 0.1], [0.2, 0.4]], 0.06, false)],
+        };
+        apply(&mut out, h, w, 3, &g, std::slice::from_ref(&mask));
+        // ภาพเดิม (u, v) → ภาพที่แต่ง (1 − v, u): แถบ u = 0.2 อยู่ที่ y = 0.2 · v 0.1–0.4 อยู่ที่ x 0.6–0.9
+        assert!(out.get_pixel(30, 12).0[1] > 125, "ส่วนที่ระบาย: {:?}", out.get_pixel(30, 12));
+        assert_eq!(out.get_pixel(10, 12).0, [100, 100, 100], "ต่อจากปลายเส้น ไม่โดน");
+        assert_eq!(out.get_pixel(30, 45).0, [100, 100, 100], "ด้านล่าง ไม่โดน");
+        // ไม่มีเส้น = Mask ว่าง
+        let mut plain = RgbImage::from_pixel(h as u32, w as u32, image::Rgb([100, 100, 100]));
+        apply(&mut plain, h, w, 3, &g, &[Mask { strokes: vec![], ..mask }]);
+        assert!(plain.pixels().all(|p| p.0 == [100, 100, 100]));
+    }
+
+    #[test]
+    fn brush_strokes_add_to_and_erase_from_another_mask() {
+        // Mask ไล่ระดับ: ครึ่งบนเต็มที่ ครึ่งล่างไม่โดน · ลบจุดบนซ้าย ระบายเพิ่มจุดล่างขวา
+        let (w, h) = (80usize, 80usize);
+        let g = Geometry::new(w as u32, h as u32, &EditSettings::default());
+        let mut out = RgbImage::from_pixel(w as u32, h as u32, image::Rgb([100, 100, 100]));
+        let mask = Mask {
+            id: "g".into(),
+            area: Area::Linear { full: [0.5, 0.45], zero: [0.5, 0.55] },
+            adjust: brighter(),
+            amount: 100.0,
+            invert: false,
+            strokes: vec![stroke(vec![[0.2, 0.2]], 0.08, true), stroke(vec![[0.8, 0.8]], 0.08, false)],
+        };
+        apply(&mut out, w, h, 3, &g, &[mask]);
+        assert_eq!(out.get_pixel(16, 16).0, [100, 100, 100], "ลบออกจากส่วนบน");
+        assert!(out.get_pixel(60, 16).0[1] > 125, "ส่วนบนอื่นยังปรับ");
+        assert!(out.get_pixel(64, 64).0[1] > 125, "ระบายเพิ่มในส่วนล่าง");
+        assert_eq!(out.get_pixel(16, 64).0, [100, 100, 100], "ส่วนล่างอื่นไม่โดน");
+    }
+
+    #[test]
+    fn brush_strokes_on_areas_found_in_the_photo_stay_with_that_photo() {
+        let strokes = vec![stroke(vec![[0.5, 0.5]], 0.1, true)];
+        let sky =
+            Mask { area: Area::Sky { map: None }, strokes: strokes.clone(), ..face_mask(vec![], false, brighter()) };
+        assert!(sky.on_faces(&[]).strokes.is_empty(), "ลบผนังของรูปนี้ ไม่ตามไปรูปอื่น");
+        let brush = Mask { area: Area::Brush {}, ..sky.clone() };
+        assert_eq!(brush.on_faces(&[]).strokes, strokes, "แปรงล้วนตามไปที่เดิม");
+        // ค่าที่แต่งเดิม (ไม่มีช่อง strokes) อ่านได้ และไม่มีเส้นก็ไม่เขียนช่องนี้
+        let old: Mask =
+            serde_json::from_str(r#"{"id":"m","area":{"kind":"sky"},"adjust":{},"amount":100,"invert":false}"#)
+                .unwrap();
+        assert!(old.strokes.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("strokes"));
+        let json = serde_json::to_string(&brush).unwrap();
+        assert!(json.contains(r#""area":{"kind":"brush"}"#) && json.contains(r#""erase":true"#), "{json}");
     }
 
     #[test]

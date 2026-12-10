@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Blend, CircleDashed, CloudSun, Download, Eye, Palette, PersonStanding, RotateCcw, ScanFace, Shirt, Sparkle, Sun, Trash2, TriangleAlert } from 'lucide-react';
+import { Blend, Brush, CircleDashed, CloudSun, Download, Eraser, Eye, Palette, PersonStanding, RotateCcw, ScanFace, Shirt, Sparkle, Sun, Trash2, TriangleAlert, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { Switch } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
+import { isMac, MOD_KEY } from '@/lib/platform';
 import { formatCount, newRequestId } from '@/lib/format';
 import type { EditMask, FaceBox, PersonPart } from '@/lib/ipc/types';
 import { NEUTRAL, isNeutral, type Adjust } from './adjust';
 import { SliderRow } from './AdjustControls';
+import { BRUSH_DEFAULTS, BRUSH_SIZE, type BrushSettings, type Brushing } from './brushes';
 import { PART_LABELS, maskName } from './editSummary';
 import { MAX_MASKS } from './masks';
 import { COLOR, LIGHT, PRESENCE, SliderGroup } from './SliderGroup';
@@ -43,10 +45,36 @@ interface MaskPanelProps {
   /** กำลังวาด Mask ไล่ระดับ/วงกลมอันใหม่บนภาพ (DECISIONS ข้อ 45) */
   gradientTool: GradientTool | null;
   onGradientTool: (tool: GradientTool | null) => void;
+  /** ระบายด้วยแปรงบน Mask ที่เลือก (DECISIONS ข้อ 46) */
+  brushing: Brushing | null;
+  onBrushing: (b: Brushing | null) => void;
+  brush: BrushSettings;
+  onBrush: (patch: Partial<BrushSettings>) => void;
+  /** แสดงบริเวณเป็นสีแดงระหว่างระบาย */
+  brushOverlay: boolean;
+  onBrushOverlay: (on: boolean) => void;
+  onUndoStroke: (maskId: string) => void;
 }
 
 /** ปรับเฉพาะส่วน (DECISIONS ข้อ 28): เพิ่ม/เลือก/ลบบริเวณ และค่าแสงสีของบริเวณที่เลือก */
-export function MaskPanel({ masks, faces, selected, onSelect, onChange, onShowArea, subject, gradientTool, onGradientTool }: MaskPanelProps) {
+export function MaskPanel({
+  masks,
+  faces,
+  selected,
+  onSelect,
+  onChange,
+  onShowArea,
+  subject,
+  gradientTool,
+  onGradientTool,
+  brushing,
+  onBrushing,
+  brush,
+  onBrush,
+  brushOverlay,
+  onBrushOverlay,
+  onUndoStroke,
+}: MaskPanelProps) {
   const current = masks.find((m) => m.id === selected) ?? null;
   const flash = useRef(0);
   useEffect(() => () => window.clearTimeout(flash.current), []);
@@ -97,6 +125,8 @@ export function MaskPanel({ masks, faces, selected, onSelect, onChange, onShowAr
   const addSubject = () => addAi({ kind: 'subject' });
   const addPart = (part: PersonPart) => addAi({ kind: 'people', parts: [part] });
   const addSky = () => addAi({ kind: 'sky' });
+  // Mask แปรง: บริเวณว่าง แล้วเริ่มระบายทันที
+  const addBrush = () => onBrushing({ maskId: add({ kind: 'brush' }), erase: false });
 
   /** เพิ่ม/เอาส่วนออกจาก Mask ส่วนของคนที่เลือก — ต้องเหลืออย่างน้อยหนึ่งส่วน */
   const togglePart = (m: EditMask, part: PersonPart) => {
@@ -164,7 +194,7 @@ export function MaskPanel({ masks, faces, selected, onSelect, onChange, onShowAr
         {faces.length === 0 && (
           <p className="text-[12.5px] text-muted">ยังไม่มีใบหน้าในรูปนี้ — ให้แอปวิเคราะห์ใบหน้า หรือเพิ่มกรอบใบหน้าเองในตัวดูภาพก่อน</p>
         )}
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           <Button
             size="sm"
             variant={gradientTool === 'linear' ? 'primary' : undefined}
@@ -187,13 +217,16 @@ export function MaskPanel({ masks, faces, selected, onSelect, onChange, onShowAr
           >
             วงกลม
           </Button>
+          <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={addBrush} disabled={masks.length >= MAX_MASKS} data-testid="mask-add-brush">
+            แปรง
+          </Button>
         </div>
         <p className="text-[12.5px] text-muted" data-testid="gradient-hint">
           {gradientTool === 'linear'
             ? 'ลากบนภาพจากตรงที่ปรับเต็มที่ไปตรงที่ไม่ปรับ เช่น จากขอบบนลงมาถึงเส้นขอบฟ้า · กดปุ่มอีกครั้งหรือ Esc เพื่อเลิก'
             : gradientTool === 'radial'
               ? 'ลากบนภาพจากกลางวงออกไป (กดเฉย ๆ ได้วงขนาดกลาง) · ข้างในวงปรับเต็มที่ ขอบค่อย ๆ จาง · กดปุ่มอีกครั้งหรือ Esc เพื่อเลิก'
-              : 'ไล่ระดับแบบ Graduated Filter และวงกลมแบบ Radial Filter ของ Lightroom — วาดบนภาพแล้วลากจุดปรับได้'}
+              : 'ไล่ระดับ วงกลม และแปรงแบบ Lightroom — วาดหรือระบายบนภาพ แล้วลากจุดหรือระบายเพิ่ม/ลบได้'}
         </p>
         <Button
           size="sm"
@@ -300,7 +333,9 @@ export function MaskPanel({ masks, faces, selected, onSelect, onChange, onShowAr
                 data-testid="mask-item"
               >
                 <span className="block truncate font-semibold">{maskName(m)}</span>
-                <span className="block truncate text-[12px] text-muted">{isNeutral(m.adjust) ? 'ยังไม่ได้ปรับ' : `ความแรง ${formatCount(m.amount)}%`}</span>
+                <span className="block truncate text-[12px] text-muted">
+                  {m.area.kind === 'brush' && !m.strokes?.length ? 'ยังไม่ได้ระบาย' : isNeutral(m.adjust) ? 'ยังไม่ได้ปรับ' : `ความแรง ${formatCount(m.amount)}%`}
+                </span>
               </button>
               <button
                 type="button"
@@ -386,6 +421,16 @@ export function MaskPanel({ masks, faces, selected, onSelect, onChange, onShowAr
               </p>
             </div>
           )}
+          <BrushSection
+            mask={current}
+            brushing={brushing?.maskId === current.id ? brushing : null}
+            onBrushing={onBrushing}
+            brush={brush}
+            onBrush={onBrush}
+            overlay={brushOverlay}
+            onOverlay={onBrushOverlay}
+            onUndo={() => onUndoStroke(current.id)}
+          />
           {current.area.kind === 'faces' && (
             <Switch
               checked={current.area.skin}
@@ -433,6 +478,140 @@ export function MaskPanel({ masks, faces, selected, onSelect, onChange, onShowAr
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * แปรงของ Mask ที่เลือก (DECISIONS ข้อ 46): Mask แปรง = ระบายต่อ · Mask อื่น = ระบายเพิ่ม/ลบส่วนที่ AI หรือบริเวณเลือกพลาด
+ * · ระหว่างระบาย: ระบาย/ลบ ขนาด ขอบนุ่ม ความเข้ม แสดงบริเวณ ย้อนเส้นล่าสุด
+ */
+function BrushSection({
+  mask,
+  brushing,
+  onBrushing,
+  brush,
+  onBrush,
+  overlay,
+  onOverlay,
+  onUndo,
+}: {
+  mask: EditMask;
+  brushing: Brushing | null;
+  onBrushing: (b: Brushing | null) => void;
+  brush: BrushSettings;
+  onBrush: (patch: Partial<BrushSettings>) => void;
+  overlay: boolean;
+  onOverlay: (on: boolean) => void;
+  onUndo: () => void;
+}) {
+  const count = mask.strokes?.length ?? 0;
+  const pure = mask.area.kind === 'brush';
+  const start = (erase: boolean) => onBrushing({ maskId: mask.id, erase });
+  // เริ่มระบาย: เลื่อนแผงให้เห็นแถบของแปรง (ปุ่ม "แปรง" อยู่เหนือรายการ Mask — แถบของแปรงอยู่ใต้รายการ พ้นจอ)
+  const panel = useRef<HTMLDivElement>(null);
+  const active = brushing !== null;
+  useEffect(() => {
+    if (active) panel.current?.scrollIntoView({ block: 'nearest' });
+  }, [active, mask.id]);
+  if (!brushing) {
+    return (
+      <div className="space-y-1.5" data-testid="mask-brush">
+        {pure ? (
+          <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={() => start(false)} className="w-full" data-testid="mask-brush-start">
+            {count ? 'ระบายต่อ' : 'เริ่มระบาย'}
+          </Button>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={() => start(false)} data-testid="mask-brush-add">
+              ระบายเพิ่ม
+            </Button>
+            <Button size="sm" icon={<Eraser className="size-4" aria-hidden />} onClick={() => start(true)} data-testid="mask-brush-erase">
+              ลบด้วยแปรง
+            </Button>
+          </div>
+        )}
+        <p className="text-[12px] text-muted" data-testid="mask-brush-count">
+          {count
+            ? `${pure ? 'ระบายแล้ว' : 'แก้ด้วยแปรงแล้ว'} ${formatCount(count)} เส้น`
+            : pure
+              ? 'ระบายบนภาพตรงที่จะปรับ แบบ Brush ของ Lightroom'
+              : 'ใช้แปรงเพิ่มส่วนที่บริเวณนี้ขาด หรือลบส่วนที่เกิน เช่น ผนังขาวที่ถูกนับเป็นท้องฟ้า'}
+        </p>
+      </div>
+    );
+  }
+  const alt = isMac ? '⌥' : 'Alt';
+  return (
+    <div ref={panel} className="scroll-my-3 space-y-2.5 rounded-xl border border-action/40 bg-brand-soft/50 p-3" data-testid="mask-brush-panel">
+      <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="ระบายหรือลบ">
+        <Button
+          size="sm"
+          variant={brushing.erase ? 'outline' : 'primary'}
+          icon={<Brush className="size-4" aria-hidden />}
+          aria-pressed={!brushing.erase}
+          onClick={() => start(false)}
+          data-testid="mask-brush-mode-add"
+        >
+          ระบาย
+        </Button>
+        <Button
+          size="sm"
+          variant={brushing.erase ? 'primary' : 'outline'}
+          icon={<Eraser className="size-4" aria-hidden />}
+          aria-pressed={brushing.erase}
+          onClick={() => start(true)}
+          data-testid="mask-brush-mode-erase"
+        >
+          ลบ
+        </Button>
+      </div>
+      <SliderRow
+        id="mask-brush-size"
+        label="ขนาดแปรง"
+        value={brush.size}
+        min={BRUSH_SIZE.min}
+        max={BRUSH_SIZE.max}
+        step={1}
+        defaultValue={BRUSH_DEFAULTS.size}
+        format={(v) => `${formatCount(v)} px`}
+        onChange={(size) => onBrush({ size })}
+      />
+      <SliderRow
+        id="mask-brush-feather"
+        label="ขอบนุ่ม"
+        value={brush.feather}
+        min={0}
+        max={100}
+        step={1}
+        defaultValue={BRUSH_DEFAULTS.feather}
+        format={(v) => formatCount(v)}
+        onChange={(feather) => onBrush({ feather })}
+      />
+      <SliderRow
+        id="mask-brush-flow"
+        label="ความเข้ม"
+        value={brush.flow}
+        min={1}
+        max={100}
+        step={1}
+        defaultValue={BRUSH_DEFAULTS.flow}
+        format={(v) => formatCount(v)}
+        onChange={(flow) => onBrush({ flow })}
+      />
+      <Switch checked={overlay} onCheckedChange={onOverlay} label="แสดงบริเวณเป็นสีแดง" description="ปิดเพื่อดูผลของการปรับระหว่างระบาย" testId="mask-brush-overlay" />
+      <div className="flex gap-1.5">
+        <Button size="sm" icon={<Undo2 className="size-4" aria-hidden />} onClick={onUndo} disabled={count === 0} className="flex-1" data-testid="mask-brush-undo">
+          ย้อนเส้นล่าสุด
+        </Button>
+        <Button size="sm" variant="primary" onClick={() => onBrushing(null)} className="flex-1" data-testid="mask-brush-done">
+          เสร็จ
+        </Button>
+      </div>
+      <p className="text-[12px] text-muted" data-testid="mask-brush-hint">
+        ระบายบนภาพแล้วปล่อย · กด {alt} ค้างตอนเริ่มเส้น = สลับระบาย/ลบ · [ ] ย่อ/ขยายแปรง · {MOD_KEY}Z ย้อนเส้น · Esc เสร็จ
+        {count > 0 && ` · ${formatCount(count)} เส้น`}
+      </p>
     </div>
   );
 }

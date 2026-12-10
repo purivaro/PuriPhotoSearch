@@ -487,6 +487,7 @@ mod tests {
             adjust: Adjust { exposure: 0.6, texture: -40.0, ..Default::default() },
             amount: 100.0,
             invert: false,
+            strokes: vec![],
         };
         for rotate in [0, 90, 180, 270] {
             let s = EditSettings { rotate, adjust: adjust.clone(), masks: vec![mask.clone()], ..Default::default() };
@@ -538,6 +539,7 @@ mod tests {
             adjust: Adjust::default(),
             amount: 100.0,
             invert: false,
+            strokes: vec![],
         };
         let s = EditSettings { masks: vec![mask], ..Default::default() };
         let plain_px = render_from(&src, &request(s.clone(), 48, 32, FULL));

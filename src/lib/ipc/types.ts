@@ -542,7 +542,22 @@ export type MaskArea =
   /** ไล่ระดับ (ข้อ 45): เต็มที่ที่ `full` จางหมดที่ `zero` (สัดส่วนบนภาพเดิม) */
   | { kind: 'linear'; full: [number, number]; zero: [number, number] }
   /** วงกลม (ข้อ 45): รัศมีเป็นสัดส่วนของความกว้าง/สูงของภาพเดิม · `angle` องศาตามเข็มนาฬิกา · `feather` ขอบนุ่ม 0–100 */
-  | { kind: 'radial'; center: [number, number]; radius: [number, number]; angle: number; feather: number };
+  | { kind: 'radial'; center: [number, number]; radius: [number, number]; angle: number; feather: number }
+  /** แปรงล้วน (ข้อ 46): บริเวณว่าง มีแค่ส่วนที่ระบาย (`EditMask.strokes`) */
+  | { kind: 'brush' };
+
+/** เส้นที่ระบายด้วยแปรง (DECISIONS ข้อ 46) — จุดเป็นสัดส่วนบนภาพเดิม (ก่อนตัด/หมุน) */
+export interface BrushStroke {
+  /** ลบออกจากบริเวณ (ไม่มี = ระบายเพิ่ม) */
+  erase?: boolean;
+  /** รัศมี: สัดส่วนของด้านยาวของภาพเดิม */
+  radius: number;
+  /** ขอบนุ่ม 0–100 */
+  feather: number;
+  /** ความเข้ม 0–100 (Flow) */
+  flow: number;
+  points: [number, number][];
+}
 
 /** ส่วนของคน แบบ Select People ของ Lightroom */
 export type PersonPart = 'hair' | 'faceSkin' | 'bodySkin' | 'clothes';
@@ -576,6 +591,8 @@ export interface EditMask {
   amount: number;
   /** ปรับทุกส่วนยกเว้นบริเวณนี้ */
   invert: boolean;
+  /** เส้นที่ระบายด้วยแปรง (ข้อ 46): ระบายเพิ่ม/ลบ ต่อจากบริเวณ (หลังกลับด้าน) ตามลำดับ · ไม่มี = ไม่มีเส้น */
+  strokes?: BrushStroke[];
 }
 
 /** ภาพต้นทางของหน้าแต่งภาพ: ไฟล์ของรูป หรือภาพจาก RAW คู่ในกรอบของ JPEG */
