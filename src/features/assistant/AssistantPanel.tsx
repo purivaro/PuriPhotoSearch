@@ -191,6 +191,7 @@ export function AssistantPanel() {
 
 function CliLine({ cli, product, loading, onRecheck, rechecking }: { cli: AiCliStatus | undefined; product: string; loading: boolean; onRecheck: () => void; rechecking: boolean }) {
   const [copied, setCopied] = useState(false);
+  const signingIn = useAssistant((s) => Boolean(cli && s.signingIn?.provider === cli.provider));
   if (loading) {
     return (
       <p className="flex items-center gap-2 text-[12.5px] text-muted">
@@ -210,7 +211,7 @@ function CliLine({ cli, product, loading, onRecheck, rechecking }: { cli: AiCliS
     <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
       <span className="block font-semibold">{cli?.installed ? `ยังไม่ได้ล็อกอิน ${product}` : `ไม่พบ ${product} ในเครื่องนี้`}</span>
       {cli?.installed && cli.canSignIn && <SignIn provider={cli.provider} />}
-      {cli?.installed ? (
+      {signingIn ? null : cli?.installed ? (
         <span className="mt-1 flex flex-wrap items-center gap-1.5">
           {cli.canSignIn ? 'หรือเปิด Terminal แล้วพิมพ์' : 'เปิด Terminal แล้วพิมพ์'}
           <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink">{command}</code>
@@ -234,9 +235,11 @@ function CliLine({ cli, product, loading, onRecheck, rechecking }: { cli: AiCliS
       ) : (
         <span className="mt-1 block">ติดตั้งและล็อกอินด้วยบัญชีที่สมัครไว้ก่อน แอปใช้บัญชีนั้นโดยตรง ไม่ต้องใส่ API key</span>
       )}
-      <button type="button" onClick={onRecheck} className="mt-1.5 text-[12.5px] font-semibold text-action hover:underline" disabled={rechecking}>
-        {rechecking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
-      </button>
+      {!signingIn && (
+        <button type="button" onClick={onRecheck} className="mt-1.5 text-[12.5px] font-semibold text-action hover:underline" disabled={rechecking}>
+          {rechecking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
+        </button>
+      )}
     </InlineNotice>
   );
 }

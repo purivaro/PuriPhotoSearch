@@ -751,4 +751,21 @@ mod tests {
         assert_eq!(at(&gemini, "--allowed-mcp-server-names").as_deref(), Some("puriphoto"));
         assert!(validate_model("--dangerous").is_err() && validate_model("gpt-6.1-sol").is_ok());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gemini_cli_that_asks_for_an_authorization_code_stops_and_points_to_the_login_button() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("gemini");
+        // token ใช้ไม่ได้แล้ว + ห้ามเปิดเบราว์เซอร์: CLI ล้างจอ พิมพ์ลิงก์ แล้วรอรหัสจากหน้าเว็บ (oauth2.js `authWithUserCode`)
+        let script = "#!/bin/sh\nprintf '\\033[2J\\033[HPlease visit the following URL to authorize the application:\\n\\nhttps://accounts.google.com/o/oauth2/v2/auth\\n\\nEnter the authorization code: '\nsleep 60\n";
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let turn = Turn::new();
+        let started = Instant::now();
+        let err = execute(Provider::Gemini, &cli, &[], "prompt".into(), dir.path(), &turn, None, true).err();
+        assert_eq!(err.as_deref(), Some(GEMINI_SIGN_IN));
+        assert!(started.elapsed() < Duration::from_secs(10), "หยุดทันที ไม่รอ 15 นาที: {:?}", started.elapsed());
+    }
 }
