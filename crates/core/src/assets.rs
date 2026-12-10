@@ -106,7 +106,14 @@ fn raw_view(app: &App, photo_id: &str, path: &Path, view: RawView) -> Result<Ass
     if let Ok(bytes) = std::fs::read(file(view)) {
         return Ok(jpeg(bytes));
     }
-    let original = media::read_file(path).map_err(|_| AppError::source_unavailable())?;
+    let original = match media::read_file(path) {
+        Ok(bytes) => bytes,
+        // ต้นฉบับไม่พร้อม (ไดรฟ์ไม่ได้ต่อ): รูปที่เคยเปิดดูก่อนมีค่าตั้งต้น (ข้อ 50) มีแต่ภาพตั้งต้นใน cache —
+        // แสดงภาพนั้นแทนเหมือนที่เคยแสดง (ไม่เก็บเป็นภาพที่ค่าตั้งต้น ต่อไดรฟ์แล้วจึงสร้างของจริง)
+        Err(_) => {
+            return std::fs::read(file(RawView::Base)).map(jpeg).map_err(|_| AppError::source_unavailable());
+        }
+    };
     let (base, start) = crate::raw::start_views(&original, crate::edit::VIEW_EDGE)?;
     let mut wanted = None;
     for (kind, img) in [(RawView::Base, base), (RawView::Start, start)] {

@@ -2948,10 +2948,13 @@ fn a_raw_file_starts_from_lightroom_like_sharpening_and_colour_noise_reduction()
         assert_eq!(full, (W, H));
         let same = patch_diff(&patch, &unedited, at);
         assert!(same < 1.0, "ช่องขยายที่ค่าตั้งต้นต่างจากไฟล์ส่งออกเฉลี่ย {same:.2} (x = {x})");
-        // ช่องขยายที่ปิดค่าตั้งต้นต้องต่างจากไฟล์มากกว่า — เกณฑ์ข้างบนจึงแยกสองแบบออกจากกันได้จริง
-        let (plain, at, _) = loupe_of(&lib, ask(&json!({}), x)).unwrap();
-        let other = patch_diff(&plain, &unedited, at);
-        assert!(other > same, "ช่องขยายที่ปิดค่าตั้งต้น {other:.2} ควรต่างจากไฟล์มากกว่าที่ค่าตั้งต้น {same:.2} (x = {x})");
+        // ครึ่งที่มีจุดสี: ช่องขยายที่ปิดค่าตั้งต้นต้องต่างจากไฟล์ชัดเจน — เกณฑ์ข้างบนจึงแยกสองแบบออกจากกันได้จริง
+        // (ครึ่งที่เป็นแถบ ความคมต่างกันน้อยเกินจะใช้แยก)
+        if x < 0.5 {
+            let (plain, at, _) = loupe_of(&lib, ask(&json!({}), x)).unwrap();
+            let other = patch_diff(&plain, &unedited, at);
+            assert!(other > same * 1.5, "ช่องขยายที่ปิดค่าตั้งต้น {other:.2} ควรต่างจากไฟล์มากกว่าที่ค่าตั้งต้น {same:.2}");
+        }
     }
 
     // ตัวดูภาพของรูปที่ยังไม่แต่ง = ภาพที่ค่าตั้งต้น (ใกล้ไฟล์ส่งออก) · "ต้นฉบับ" ซึ่งเป็นต้นทางของหน้าแต่งภาพยังเป็นภาพที่ไม่ปรับ
@@ -2964,6 +2967,23 @@ fn a_raw_file_starts_from_lightroom_like_sharpening_and_colour_noise_reduction()
     assert!(asset("original") == base_before, "ภาพต้นทางของหน้าแต่งภาพไม่ถูกเขียนทับ");
     let (near, far) = (patch_diff(&shown, &unedited, (0, 0)), patch_diff(&decoded(&base_before), &unedited, (0, 0)));
     assert!(near < 1.0 && far > near * 1.3, "ตัวดูภาพต่างจากไฟล์ส่งออก {near:.2} · ภาพที่ไม่ปรับต่าง {far:.2}");
+    // รูปที่เคยเปิดดูก่อนมีค่าตั้งต้น (cache มีแต่ภาพตั้งต้น) แล้วไดรฟ์ไม่ได้ต่ออยู่: ตัวดูภาพยังแสดงภาพจาก cache ได้เหมือนเดิม
+    // ไม่ขึ้นว่าไม่พบต้นฉบับ และไม่เก็บภาพนั้นเป็นภาพที่ค่าตั้งต้น — ต่อไดรฟ์แล้วได้ภาพจริง
+    let start_file = || {
+        std::fs::read_dir(lib.app.cache_dir.join("raw"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .find(|p| p.to_string_lossy().ends_with("-start.jpg"))
+    };
+    let start_bytes = asset("photo");
+    std::fs::remove_file(start_file().expect("มีภาพที่ค่าตั้งต้นใน cache")).unwrap();
+    let away = root.with_file_name("ไดรฟ์ไม่ได้ต่อ.dng");
+    std::fs::rename(root.join("R001.dng"), &away).unwrap();
+    assert!(asset("photo") == base_before, "ต้นฉบับไม่พร้อม: แสดงภาพตั้งต้นที่เก็บไว้");
+    assert!(start_file().is_none(), "ไม่เก็บภาพตั้งต้นเป็นภาพที่ค่าตั้งต้น");
+    std::fs::rename(&away, root.join("R001.dng")).unwrap();
+    assert!(asset("photo") == start_bytes, "ต่อไดรฟ์แล้วได้ภาพที่ค่าตั้งต้นเหมือนเดิมทุก byte");
+    assert!(asset("original") == base_before);
 
     // ปิดค่าตั้งต้น (ไม่ปรับอะไรเลย) = การแต่งอย่างหนึ่ง: ถูกเก็บ เปิดใหม่ยังปิดอยู่ และไฟล์ส่งออกไม่คม ไม่ลดจุดสี
     let off = lib.call("save_photo_edit", json!({ "photoId": raw_id, "settings": {} }));
