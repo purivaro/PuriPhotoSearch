@@ -1,19 +1,19 @@
 {
-  "version": "2.0.0-alpha.12",
-  "notes": "• ส่งออกสำเนาพร้อมลายน้ำได้ — เปิด “ใส่ลายน้ำ” ในหน้าต่างส่งออก เพิ่มโลโก้ (PNG พื้นใสดีที่สุด) แล้วเลือกตำแหน่ง ขนาด และความทึบ ดูตัวอย่างบนรูปที่เลือกได้ทันที\n• ใช้ร่วมกับการย่อขนาดได้ ลายน้ำมีสัดส่วนเท่ากันทุกขนาดสำเนา · แอปเก็บโลโก้ไว้ใช้ซ้ำ และไฟล์ต้นฉบับไม่ถูกแตะ\n• รุ่นนี้ปรับโครงสร้างคลัง แอปสำรองคลังเดิมไว้ให้ก่อนเมื่อเปิดครั้งแรก หลังจากนั้นแอปรุ่นก่อนหน้าจะเปิดคลังนี้ไม่ได้",
-  "pub_date": "2026-11-20T16:56:17Z",
+  "version": "2.0.0-alpha.13",
+  "notes": "• แต่งภาพในแอปได้แล้ว — ตัด หมุน ปรับเอียง แสงและสี เส้นโค้ง Levels HSL Color Grading Vignette พื้นผิว ความชัด ลดหมอก ความคม · ไฟล์ต้นฉบับไม่ถูกแตะ กลับเป็นภาพเดิมได้ทุกเมื่อ\n• เปิดและแต่งไฟล์ RAW จากกล้องได้ (ARW CR2 CR3 NEF ORF RAF RW2 DNG ฯลฯ) · RAW กับ JPEG ของช็อตเดียวกันเป็นรูปเดียว แต่งจาก RAW โดยเริ่มจากค่าที่แต่งไว้ใน Lightroom\n• ปรับเฉพาะส่วนแบบ Mask ของ Lightroom — ใบหน้าและผิว ตัวคน ผม ผิว เสื้อผ้า ท้องฟ้า ไล่ระดับ วงกลม และแปรงระบายเอง (ตัวแยกตัวคนและท้องฟ้าดาวน์โหลดครั้งเดียวในแอป)\n• รีทัชใบหน้า: ผิวเนียน ลดริ้วรอย หน้าเรียว · ตัวผอม · ลบคนหรือสิ่งของที่ไม่ต้องการ แล้วแอปเติมฉากหลังให้\n• แต่งทีเดียวใช้ได้หลายรูป — คัดลอกและวางการแต่ง · preset · นำเข้า preset .xmp ของ Lightroom\n• คัดรูปก่อนแต่ง — กด P เลือก · X ไม่เอา · AI ช่วยคัดภาพซ้ำและภาพเบลอ เลือกความเข้มได้ 5 ระดับ · AI ช่วยครอปและปรับเอียง\n• แต่งตามคน — กรองรูปที่ยังไม่แต่งของแต่ละคน แล้วแต่งทีละรูปต่อเนื่อง · เลือกแต่งก่อนแล้วสแกนใบหน้าทีหลังได้\n• ผู้ช่วย AI (ทดลอง) — ใช้ Claude หรือ ChatGPT ที่สมัครไว้ในเครื่อง ให้ค้นรูป เปิดดู และแต่งรูปแทน ย้อนได้ทั้งรอบ · สร้างภาพด้วย AI จากรูปที่เลือก\n• แก้: ตัววิเคราะห์ใบหน้าบน Mac ไม่ทิ้งไฟล์ชั่วคราวจนดิสก์เต็มแล้ว\n• รุ่นนี้ปรับโครงสร้างคลัง แอปสำรองคลังเดิมไว้ให้ก่อนเมื่อเปิดครั้งแรก หลังจากนั้นแอปรุ่นก่อนหน้าจะเปิดคลังนี้ไม่ได้",
+  "pub_date": "2026-12-10T07:40:07Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmJ3Vjh1ZUhBSEplNnFjUUVvUTRIejdUVTNuZ0EvYkR2cXJ4Y0FKejB6NEgzOW0yT00xZkVMRFk1dUw0UmtWZ2duMlVtdC83ckNwRnhmR1NiVzhsSmdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTkzNjkzCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjEyCi9kd2IwV1dlWWJFZnBLdzZ3NDIzaldpb2d4VlZzcFBMbzcwOS9yOFRxdkJVRzlpcDhlZVZXQWdpWkFVNVdwQUNLMjI5QkJacGhQczlPU0JKTjZ1dkN3PT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.12/PuriPhotoSearch-mac.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVldMZHBiY3B1Wkpud3NZTklJWWJDcHpKaUlBUEJmMkh5NDFHQmQ1TWQvOTIwNVVCSnY2a1NMVXFieDhvYitEK0N6aGQ3S2NaakdxTjZpNEEyYktqU3dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODg4MzIxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjEzCkxhbzI3Tng4bis0V05wbVF5VHEwaHhCN3VMaEFNd2sxMUJLUmFBUkhXTVJRcEo0eitTRnl6VnNSWHgzVUt5UEp0UmdsWGhSWTZSTjcxVDk1TWxLbER3PT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.13/PuriPhotoSearch-mac.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmJ3Vjh1ZUhBSEplNnFjUUVvUTRIejdUVTNuZ0EvYkR2cXJ4Y0FKejB6NEgzOW0yT00xZkVMRFk1dUw0UmtWZ2duMlVtdC83ckNwRnhmR1NiVzhsSmdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTkzNjkzCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjEyCi9kd2IwV1dlWWJFZnBLdzZ3NDIzaldpb2d4VlZzcFBMbzcwOS9yOFRxdkJVRzlpcDhlZVZXQWdpWkFVNVdwQUNLMjI5QkJacGhQczlPU0JKTjZ1dkN3PT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.12/PuriPhotoSearch-mac.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVldMZHBiY3B1Wkpud3NZTklJWWJDcHpKaUlBUEJmMkh5NDFHQmQ1TWQvOTIwNVVCSnY2a1NMVXFieDhvYitEK0N6aGQ3S2NaakdxTjZpNEEyYktqU3dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODg4MzIxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjEzCkxhbzI3Tng4bis0V05wbVF5VHEwaHhCN3VMaEFNd2sxMUJLUmFBUkhXTVJRcEo0eitTRnl6VnNSWHgzVUt5UEp0UmdsWGhSWTZSTjcxVDk1TWxLbER3PT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.13/PuriPhotoSearch-mac.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVldEbXNsbDhPRW9PckltMUJwTHh6NjhiWjBJL0pkcjVmaTZMcmVnaEhJY20vczdYbmZPRUsxMG1HYmVOR05FaWZLRmdFdVRFVzk0NDVlcFo3OXlEN2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTkzNDg4CWZpbGU6UHVyaSBQaG90byBTZWFyY2hfMi4wLjAtYWxwaGEuMTJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4wLWFscGhhLjEyCmo5N1JUOWhhazBYcjhrMzBXVnB1OThVTVl4TGwrbmVadWpsWEt2Ungwc2YwZVdxbisvM2hnUVRua0ROcjFSQXVuYjJJNGJXK3Y5RSt2VFVqUnkxU0FnPT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.12/PuriPhotoSearch-windows-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVlRIRit6U3d6QmVhM1NzYnR5Z2xZTlB0SmhxNUJrU1pKQWw3VjlZLzczckpqN3NORlMzRlFIVmNqdGRlUW9NQnN1RlBpaTlSVHZFaTlwMVhmd2dxMWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODg3NjM1CWZpbGU6UHVyaSBQaG90byBTZWFyY2hfMi4wLjAtYWxwaGEuMTNfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4wLWFscGhhLjEzCnc0Mm5PcWJmL1J6cDNYR1ljME50Z3JLVTBNSHU2QktIYitjUHJHeml2Qi9rRWtpY1gweC9Ea3d1ZWdxdkovZmEzZkJ5bHFPbURnaVQzVzBkZEZZa0JnPT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.13/PuriPhotoSearch-windows-setup.exe"
     }
   }
 }
