@@ -110,6 +110,12 @@ fn the_person_in_the_box_disappears_in_views_previews_and_exports() {
     let (full, _, size) = loupe_of(&lib, ask).unwrap();
     assert_eq!(full.dimensions(), size);
     check(&full, "ช่องขยาย 100%");
+    // ช่องเล็กตรงที่ลบ (วาดเฉพาะส่วน ไม่ได้วาดทั้งภาพ) = ส่วนเดียวกันของภาพเต็มขนาดทุกไบต์
+    let ask = json!({ "photoId": id, "source": "original", "settings": removing_right(json!({})), "x": 0.733, "y": 0.5,
+                      "width": 60, "height": 40 });
+    let (part, at, _) = loupe_of(&lib, ask).unwrap();
+    assert_eq!(part.dimensions(), (60, 40));
+    assert!(part == image::imageops::crop_imm(&full, at.0, at.1, 60, 40).to_image(), "ช่องเล็กตรงที่ลบต่างจากภาพเต็มขนาด");
 
     let dest = lib.tmp.path().join("ส่งออกลบคน");
     std::fs::create_dir_all(&dest).unwrap();
