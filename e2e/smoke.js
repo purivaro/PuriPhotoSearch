@@ -440,6 +440,8 @@
     const gi = tids('mask-item').findIndex((b) => text(b).includes('ไล่ระดับ'));
     await click(tids('mask-delete')[gi], 'ลบ Mask ไล่ระดับ');
     await waitFor(() => !tids('mask-item').some((b) => text(b).includes('ไล่ระดับ')), 'Mask ไล่ระดับหายจากรายการ');
+    // รอภาพตัวอย่างวาดใหม่หลังลบ — ขั้นแปรงวัดค่า "ก่อน" ที่มุมเดียวกัน (เคยได้ค่าที่ยังมืดจากไล่ระดับ แล้วล้มเป็นครั้งคราว)
+    await waitFor(() => canvasAt(0.06, 0.08).every((v, k) => Math.abs(v - back1[k]) <= 3), 'ด้านบนกลับเท่าเดิมหลังลบ Mask ไล่ระดับ');
     await stage('editor-gradient', { top: [back1, top].map((s) => s.map(Math.round)) });
 
     // แปรง (DECISIONS ข้อ 46): Mask แปรงอันใหม่ → ระบายแถบสั้นมุมซ้ายบน → ค่าแสง −1 มืดลงเฉพาะตรงนั้น ·
