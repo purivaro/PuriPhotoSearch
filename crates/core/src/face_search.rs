@@ -21,6 +21,8 @@ const PREVIEW_EDGE: u32 = 1280;
 const MAX_SAMPLE_BYTES: u64 = 80 * 1024 * 1024;
 /// ใบหน้าตัวอย่างที่ด้านสั้นของกรอบเล็กกว่านี้ (พิกเซลของภาพเต็ม) เล็กเกินจะเทียบได้แม่น — ยังค้นได้ แต่เตือน
 const SMALL_FACE_PX: f64 = 48.0;
+/// จำนวนผลค้นล่าสุดที่เก็บไว้ใน `temp.face_hits`
+const KEPT_SEARCHES: i64 = 3;
 
 /// ภาพตัวอย่างนอกคลังของรอบนี้: อยู่ในหน่วยความจำจนกว่าจะเลือกภาพใหม่หรือปิดแอป
 #[derive(Default)]
@@ -328,7 +330,7 @@ fn catalog_query(app: &App, face_id: &str) -> Result<(Source, Vec<f32>, &'static
     Ok((Source::CatalogFace { face_id: face_id.to_string(), photo_id, filename, person }, normalize(vector), space))
 }
 
-fn people_of_hits(conn: &Connection) -> Result<Vec<HitPerson>> {
+fn people_of_hits(conn: &Connection, token: &str) -> Result<Vec<HitPerson>> {
     let mut out = vec![];
     for (join, confirmed) in [
         ("JOIN face_assignments a ON a.face_id = h.face_id AND a.revoked_at IS NULL JOIN persons pe ON pe.id = a.person_id", true),
@@ -336,10 +338,10 @@ fn people_of_hits(conn: &Connection) -> Result<Vec<HitPerson>> {
     ] {
         let sql = format!(
             "SELECT pe.id, pe.display_name, {PERSON_COVER_SQL}, COUNT(*) AS n
-             FROM temp.face_hits h {join} GROUP BY pe.id ORDER BY n DESC, pe.name_key, pe.id"
+             FROM temp.face_hits h {join} WHERE h.token = ?1 GROUP BY pe.id ORDER BY n DESC, pe.name_key, pe.id"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |r| {
+        let rows = stmt.query_map([token], |r| {
             Ok(HitPerson { person: PersonRef::new(r.get(0)?, r.get(1)?, r.get(2)?), photos: r.get(3)?, confirmed })
         })?;
         for row in rows {
@@ -384,10 +386,11 @@ pub fn run(app: &App, args: &RunArgs) -> Result<FaceSearch> {
     // ชื่อที่ AI เสนอของใบหน้าที่พบ มาจากตารางเดียวกับหน้าอื่น
     crate::review::ensure_matches(app)?;
 
+    // ผลเก็บแยกตาม token และเก็บไว้ไม่กี่ชุดล่าสุด: การค้นสองครั้งที่ซ้อนกัน (ผู้ใช้เปลี่ยนใบหน้าระหว่างที่ครั้งก่อนยังไม่เสร็จ)
+    // เสร็จสลับลำดับกันได้โดยผลของอีกครั้งไม่หาย — token เป็น UUIDv7 จึงเรียงตามเวลาได้
     let token = util::new_id();
     let conn = app.db();
     let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM temp.face_hits", [])?;
     {
         let mut insert = tx.prepare(
             "INSERT INTO temp.face_hits(photo_id, revision_id, token, face_id, score) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -396,9 +399,14 @@ pub fn run(app: &App, args: &RunArgs) -> Result<FaceSearch> {
             insert.execute(params![photo_id, hit.revision_id, token, hit.face_id, f64::from(hit.score)])?;
         }
     }
+    tx.execute(
+        "DELETE FROM temp.face_hits WHERE token NOT IN
+           (SELECT token FROM temp.face_hits GROUP BY token ORDER BY token DESC LIMIT ?1)",
+        [KEPT_SEARCHES],
+    )?;
     tx.commit()?;
 
-    let people = people_of_hits(&conn)?;
+    let people = people_of_hits(&conn, &token)?;
     let photos = hits.len() as i64;
     let named: i64 = people.iter().map(|p| p.photos).sum();
     Ok(FaceSearch {

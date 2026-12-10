@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { CircleCheck, ImageUp, Info, RefreshCw, ScanFace, ScanSearch, SearchX, Sparkles, TriangleAlert } from 'lucide-react';
@@ -86,6 +86,9 @@ export function FaceSearchPage() {
       go(found.faces.length === 1 ? { queryId: found.queryId, faceIndex: 0 } : { queryId: found.queryId });
     },
   });
+  // ข้อความ "ใช้ภาพนี้ไม่ได้" เป็นของการเลือกครั้งนั้น: เมื่อสิ่งที่ค้นเปลี่ยนไปแล้ว ต้องไม่ค้างอยู่ใต้ตัวอย่างอื่น
+  const resetPrepare = prepare.reset;
+  useEffect(() => resetPrepare(), [resetPrepare, queryId, faceId, faceIndex]);
   const pick = async () => {
     const path = await choose({ title: 'เลือกภาพตัวอย่าง', hint: 'ไฟล์ JPEG หรือ PNG ที่เห็นใบหน้าของคนที่ต้องการหา', kind: 'image' });
     if (path) prepare.mutate(path);
@@ -156,7 +159,7 @@ export function FaceSearchPage() {
           description="ใช้ไฟล์ JPEG หรือ PNG จากที่ใดก็ได้ในเครื่อง แอปจะหารูปในคลังที่มีใบหน้าคล้ายกัน ภาพตัวอย่างใช้เฉพาะตอนค้น ไม่ถูกเพิ่มเข้าคลังและไม่ถูกส่งออกนอกเครื่อง"
           action={pickButton('เลือกภาพตัวอย่าง', true)}
         />
-        {prepare.isError && <PrepareError error={prepare.error} />}
+        {prepare.isError && <PrepareError error={prepare.error} path={prepare.variables} className="px-4 pb-4" />}
         <p className="border-t border-line px-5 py-3 text-center text-[13.5px] text-muted">
           หรือเปิดรูปในคลัง เลือกใบหน้าในแผงด้านขวา แล้วเลือก “ค้นรูปที่มีหน้านี้” จากเมนู ⋮ ของใบหน้านั้น
         </p>
@@ -175,7 +178,7 @@ export function FaceSearchPage() {
           ) : (
             <OutsideSample sample={sample.data} chosen={faceIndex} onChoose={(index) => go({ queryId: sample.data.queryId, faceIndex: index })} action={pickButton('ใช้ภาพตัวอย่างอื่น')} />
           )}
-          {prepare.isError && <PrepareError error={prepare.error} />}
+          {prepare.isError && <PrepareError error={prepare.error} path={prepare.variables} className="mt-4" />}
         </div>
 
         {target && search.isPending && <LoadingBlock label="กำลังเทียบกับใบหน้าในคลัง…" />}
@@ -242,11 +245,14 @@ export function FaceSearchPage() {
 }
 
 /** เหตุที่ใช้ภาพที่เลือกไม่ได้ พร้อมทางไปต่อ (ไม่พบหน้า · ไฟล์ไม่รองรับ · ตัววิเคราะห์ยังไม่พร้อม) */
-function PrepareError({ error }: { error: unknown }) {
+/** ภาพที่เพิ่งเลือกใช้ไม่ได้: บอกชื่อไฟล์ด้วย เพราะตัวอย่างก่อนหน้า (ที่ยังใช้ได้) อาจยังแสดงอยู่เหนือข้อความนี้ */
+function PrepareError({ error, path, className }: { error: unknown; path: string | undefined; className: string }) {
   const needsModel = error instanceof IpcError && error.code === 'MODEL_NOT_READY';
+  const filename = path?.split(/[\\/]/).pop();
   return (
-    <div className="space-y-3 px-4 pb-4" data-testid="face-search-prepare-error">
+    <div className={cn('space-y-3', className)} data-testid="face-search-prepare-error">
       <InlineNotice tone="danger" icon={<TriangleAlert aria-hidden />}>
+        {filename && <span className="font-semibold">ใช้ไฟล์ “{filename}” ไม่ได้ — </span>}
         {error instanceof Error ? error.message : 'ใช้ภาพนี้ไม่ได้ กรุณาลองภาพอื่น'}
       </InlineNotice>
       {needsModel && <FaceModelNotice variant="card" />}

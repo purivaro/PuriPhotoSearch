@@ -72,7 +72,7 @@ fn hits(lib: &Lib, token: &Value, extra: Value) -> Value {
 }
 
 #[test]
-fn a_token_that_is_not_the_latest_search_matches_nothing() {
+fn results_are_kept_per_search_and_an_unknown_or_old_token_matches_nothing() {
     let (lib, _) = ready();
     // token ที่ไม่เคยมี: ต้องไม่กลายเป็น "ไม่กรอง" — เลือกทั้งหมดแล้วส่งออก/ย่อ/วางการแต่งจะลามทั้งคลัง
     assert_eq!(lib.query(json!({ "faceSearch": "no-such-search" }))["total"], 0);
@@ -84,14 +84,23 @@ fn a_token_that_is_not_the_latest_search_matches_nothing() {
 
     let first = lib.call("run_face_search", json!({ "faceId": face_id(&lib, "a1.jpg") }));
     assert_eq!(hits(&lib, &first["token"], json!({}))["total"], 3);
-    // ค้นใหม่: ผลของการค้นก่อนหน้าไม่อยู่แล้ว
+    // ค้นอีกครั้งด้วยใบหน้าอื่น: แต่ละ token ได้ผลของตัวเอง — การค้นสองครั้งที่ซ้อนกัน (ผู้ใช้เปลี่ยนใบหน้าก่อนครั้งแรกเสร็จ)
+    // จึงเสร็จสลับลำดับกันได้โดยหน้าจอไม่ได้ผลว่างหรือผลของอีกใบหน้า
     let second = lib.call("run_face_search", json!({ "faceId": face_id(&lib, "b1.jpg") }));
+    assert_eq!(names(&hits(&lib, &second["token"], json!({ "sort": "filename" }))), ["b1.jpg", "b2.jpg"]);
+    assert_eq!(names(&hits(&lib, &first["token"], json!({ "sort": "filename" }))), ["a1.jpg", "a2.jpg", "a3.jpg"]);
+
+    // เก็บไว้แค่ไม่กี่ครั้งล่าสุด: ค้นต่ออีกสองครั้ง ผลของครั้งแรกสุดถูกทิ้ง ครั้งที่ยังเก็บอยู่ยังใช้ได้
+    let third = lib.call("run_face_search", json!({ "faceId": face_id(&lib, "c1.jpg") }));
+    let fourth = lib.call("run_face_search", json!({ "faceId": face_id(&lib, "a2.jpg") }));
     assert_eq!(hits(&lib, &first["token"], json!({}))["total"], 0);
     assert_eq!(names(&hits(&lib, &second["token"], json!({ "sort": "filename" }))), ["b1.jpg", "b2.jpg"]);
+    assert_eq!(names(&hits(&lib, &third["token"], json!({}))), ["c1.jpg"]);
+    assert_eq!(hits(&lib, &fourth["token"], json!({}))["total"], 3);
 
     // เปิดแอปใหม่: ผลค้นไม่ถูกเก็บลงคลัง
     let lib = lib.reopen();
-    assert_eq!(hits(&lib, &second["token"], json!({}))["total"], 0);
+    assert_eq!(hits(&lib, &fourth["token"], json!({}))["total"], 0);
 
     // เรียงตามความคล้ายใช้ได้เฉพาะผลค้นด้วยใบหน้า
     assert_eq!(lib.try_call("query_photos", json!({ "sort": "similarity" })).unwrap_err().code, "INVALID_INPUT");
