@@ -8,6 +8,7 @@
 
 pub mod detect;
 pub mod generate;
+pub mod login;
 pub mod look;
 pub mod mcp;
 mod stream;
@@ -27,6 +28,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Gemini CLI ที่ token ใช้ไม่ได้แล้ว (และถูกห้ามเปิดเบราว์เซอร์) พิมพ์บรรทัดนี้แล้วรอรหัสจากหน้าเว็บ
+const GEMINI_CODE_PROMPT: &str = "Please visit the following URL to authorize";
+const GEMINI_SIGN_IN: &str = "ยังไม่ได้ล็อกอิน Gemini หรือการล็อกอินหมดอายุ กดปุ่ม “ล็อกอินด้วย Google” ที่หัวแผงผู้ช่วย AI แล้วลองใหม่";
 const MAX_TRANSCRIPT_CHARS: usize = 60_000;
 /// เก็บรอบล่าสุดไว้ให้ UI อ่าน/ย้อนได้ (รอบเก่ากว่านี้ทิ้ง)
 const KEEP_TURNS: usize = 40;
@@ -531,8 +535,12 @@ pub(crate) fn execute(
 ) -> std::result::Result<stream::StreamParser, String> {
     let mut cmd = detect::command(path);
     cmd.args(argv).current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // ไม่ให้ Gemini เปิดเบราว์เซอร์เองเมื่อยังไม่ได้ล็อกอิน
+    // ไม่ให้ Gemini เปิดเบราว์เซอร์เองกลางรอบคุย (ล็อกอินด้วยปุ่มของแอป: `login.rs`)
     cmd.env("NO_BROWSER", "true");
+    if provider == Provider::Gemini && detect::gemini_needs_google_env() {
+        // ล็อกอินจากแอปไม่ได้เขียนวิธีล็อกอินลงค่าตั้งของ CLI
+        cmd.env("GOOGLE_GENAI_USE_GCA", "true");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -590,6 +598,11 @@ pub(crate) fn execute(
         }
         match rx.recv_timeout(Duration::from_millis(150)) {
             Ok(line) => {
+                if provider == Provider::Gemini && line.contains(GEMINI_CODE_PROMPT) {
+                    kill(&mut child);
+                    detect::mark_login_needed();
+                    return Err(GEMINI_SIGN_IN.into());
+                }
                 if parser.line(&line) && answer {
                     turn.push(Event::Answer { text: parser.text.clone() });
                 }
@@ -655,6 +668,10 @@ fn describe(provider: Provider, raw: &str) -> String {
         || lower.contains("login")
         || lower.contains("oauth")
     {
+        if provider == Provider::Gemini && detect::gemini_can_sign_in() {
+            detect::mark_login_needed();
+            return format!("{GEMINI_SIGN_IN} ({raw})");
+        }
         return format!(
             "ยังไม่ได้ล็อกอิน {} — เปิด Terminal แล้วพิมพ์ `{}` ก่อน ({raw})",
             provider.binary(),

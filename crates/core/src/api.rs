@@ -213,6 +213,10 @@ enum Command {
         path: String,
     },
     AiStatus {},
+    /// ล็อกอิน CLI จากในแอป (ตอนนี้มีแค่ Gemini) — คืนรหัสรอบ อ่านผลด้วย `ai_events` และหยุดด้วย `ai_cancel`
+    AiLogin {
+        provider: assistant::Provider,
+    },
     AiStart(assistant::StartArgs),
     #[serde(rename_all = "camelCase")]
     AiEvents {
@@ -470,6 +474,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "delete_edit_preset",
     "import_lightroom_preset",
     "ai_status",
+    "ai_login",
     "ai_start",
     "ai_events",
     "ai_cancel",
@@ -662,6 +667,7 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         DeleteEditPreset { id } => ok(preset::delete(app, &id)?),
         ImportLightroomPreset { path } => ok(preset::import_lightroom(app, &path)?),
         AiStatus {} => ok(assistant::detect::detect_all()),
+        AiLogin { provider } => ok(serde_json::json!({ "turnId": assistant::login::start(app, provider)? })),
         AiStart(args) => ok(serde_json::json!({ "turnId": assistant::start(app, args)? })),
         AiEvents { turn_id, after } => ok(assistant::events(app, &turn_id, after)?),
         AiCancel { turn_id } => ok(assistant::cancel(app, &turn_id)?),

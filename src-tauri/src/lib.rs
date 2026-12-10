@@ -116,6 +116,7 @@ domain_commands!(
     delete_edit_preset,
     import_lightroom_preset,
     ai_status,
+    ai_login,
     ai_start,
     ai_events,
     ai_cancel,

@@ -78,6 +78,12 @@ interface AssistantState {
   stop: () => void;
   undo: (messageId: string, qc: QueryClient) => Promise<number>;
   clear: () => void;
+  /** การล็อกอินจากในแอปที่กำลังรอ (turnId = null ระหว่างเริ่ม) */
+  signingIn: { provider: AiProvider; turnId: Id | null } | null;
+  signInError: string | null;
+  /** ล็อกอิน CLI ในเบราว์เซอร์ (Gemini) แล้วรอผล — คืน true เมื่อสำเร็จ */
+  signIn: (provider: AiProvider, qc: QueryClient) => Promise<boolean>;
+  cancelSignIn: () => void;
 }
 
 const storedProvider = (): AiProvider => {
@@ -118,6 +124,8 @@ export const useAssistant = create<AssistantState>((set, get) => {
         break;
       case 'finished':
         patch(id, (m) => ({ ...m, status: e.stopped ? 'stopped' : e.ok ? 'done' : 'error', error: e.error, undoable: e.undoable }));
+        // รอบที่ล้มอาจเพราะการล็อกอินหมดอายุ: ตรวจสถานะใหม่ ให้แผงขึ้นปุ่มล็อกอิน
+        if (!e.ok && !e.stopped) void qc.invalidateQueries({ queryKey: ['ai-status'] });
         break;
     }
   };
@@ -147,6 +155,39 @@ export const useAssistant = create<AssistantState>((set, get) => {
     tools: read(TOOLS_KEY) !== 'false',
     messages: [],
     running: null,
+    signingIn: null,
+    signInError: null,
+    signIn: async (provider, qc) => {
+      if (get().signingIn) return false;
+      set({ signingIn: { provider, turnId: null }, signInError: null });
+      let ok = false;
+      try {
+        const { turnId } = await call('ai_login', { provider });
+        set({ signingIn: { provider, turnId } });
+        let seen = 0;
+        for (;;) {
+          const r = await call('ai_events', { turnId, after: seen });
+          seen += r.events.length;
+          for (const e of r.events) {
+            if (e.kind !== 'finished') continue;
+            ok = e.ok;
+            if (!e.ok && !e.stopped) set({ signInError: e.error ?? 'ล็อกอินไม่สำเร็จ' });
+          }
+          if (r.done && r.events.length === 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      } catch (e) {
+        set({ signInError: errorMessage(e) });
+      } finally {
+        set({ signingIn: null });
+        void qc.invalidateQueries({ queryKey: ['ai-status'] });
+      }
+      return ok;
+    },
+    cancelSignIn: () => {
+      const turnId = get().signingIn?.turnId;
+      if (turnId) void call('ai_cancel', { turnId }).catch(() => undefined);
+    },
     reference: null,
     setReference: (reference) => set({ reference }),
     matchLook: async ({ reference, targets, note }, qc) => {

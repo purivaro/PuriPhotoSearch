@@ -208,7 +208,9 @@ export function MatchStyleDialog({ open, onOpenChange, selection, count }: Match
         {!status.isPending && !ready && (
           <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
             {cli?.installed
-              ? `ยังไม่ได้ล็อกอิน ${PROVIDER_LABEL[useProvider]} — เปิด Terminal แล้วพิมพ์ ${cli.loginCommand} ก่อน`
+              ? cli.canSignIn
+                ? `ยังไม่ได้ล็อกอิน ${PROVIDER_LABEL[useProvider]} — กดปุ่ม “ล็อกอินด้วย Google” ในแผงผู้ช่วย AI ก่อน`
+                : `ยังไม่ได้ล็อกอิน ${PROVIDER_LABEL[useProvider]} — เปิด Terminal แล้วพิมพ์ ${cli.loginCommand} ก่อน`
               : `ไม่พบ ${PROVIDER_LABEL[useProvider]} ในเครื่องนี้${mode === 'edit' ? ' — เลือก AI อื่นได้ในแผงผู้ช่วย AI' : ''}`}
           </InlineNotice>
         )}

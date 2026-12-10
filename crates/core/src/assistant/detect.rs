@@ -6,7 +6,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -51,6 +52,8 @@ pub struct CliStatus {
     pub login_command: String,
     /// สร้างภาพได้ผ่านบัญชีนี้ (Codex ของ ChatGPT มีเครื่องมือสร้างภาพในตัว)
     pub can_generate_images: bool,
+    /// ล็อกอินจากในแอปได้ (`ai_login` · ตอนนี้มีแค่ Gemini CLI ที่ใช้บัญชี Google)
+    pub can_sign_in: bool,
 }
 
 pub fn detect_all() -> Vec<CliStatus> {
@@ -67,6 +70,7 @@ fn missing(provider: Provider) -> CliStatus {
         signed_in: None,
         login_command: provider.login_command().into(),
         can_generate_images: false,
+        can_sign_in: false,
     }
 }
 
@@ -83,18 +87,7 @@ pub fn detect(provider: Provider) -> CliStatus {
                 format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).to_lowercase();
             o.status.success() && text.contains("logged in") && !text.contains("not logged in")
         }),
-        // Gemini CLI ไม่มีคำสั่งบอกสถานะ: ไม่มีการตั้งค่าล็อกอินเลย = ยังไม่ล็อกอิน · มี = ไม่รู้จนกว่าจะลองคุย
-        Provider::Gemini => {
-            let home = home_dir();
-            let configured = home.as_ref().is_some_and(|h| {
-                std::fs::read_to_string(h.join(".gemini/settings.json")).is_ok_and(|s| s.contains("selectedType"))
-            });
-            if configured {
-                None
-            } else {
-                Some(false)
-            }
-        }
+        Provider::Gemini => gemini_signed_in(),
     };
     CliStatus {
         provider,
@@ -104,6 +97,88 @@ pub fn detect(provider: Provider) -> CliStatus {
         signed_in,
         login_command: provider.login_command().into(),
         can_generate_images: provider == Provider::Codex,
+        can_sign_in: provider == Provider::Gemini && gemini_can_sign_in(),
+    }
+}
+
+/// สิ่งที่แอปรู้เรื่องการล็อกอินของ Gemini ระหว่างเปิดแอป (CLI ไม่มีคำสั่งบอกสถานะ)
+struct GeminiAuth {
+    /// เวลาที่รอบคุยพบว่าต้องล็อกอินใหม่ (token หมดอายุหรือถูกถอน)
+    needed: Option<SystemTime>,
+    /// ล็อกอินจากแอปสำเร็จแล้ว (CLI ตอบคำถามทดสอบได้)
+    verified: bool,
+}
+
+static GEMINI_AUTH: Mutex<GeminiAuth> = Mutex::new(GeminiAuth { needed: None, verified: false });
+
+pub(crate) fn mark_login_needed() {
+    *GEMINI_AUTH.lock().unwrap_or_else(|e| e.into_inner()) =
+        GeminiAuth { needed: Some(SystemTime::now()), verified: false };
+}
+
+pub(crate) fn mark_signed_in() {
+    *GEMINI_AUTH.lock().unwrap_or_else(|e| e.into_inner()) = GeminiAuth { needed: None, verified: true };
+}
+
+/// โฟลเดอร์ค่าตั้งของ Gemini CLI (`GEMINI_CLI_HOME` แทนโฟลเดอร์บ้านได้ แบบเดียวกับตัว CLI)
+fn gemini_dir() -> Option<PathBuf> {
+    std::env::var_os("GEMINI_CLI_HOME").map(PathBuf::from).or_else(home_dir).map(|h| h.join(".gemini"))
+}
+
+/// วิธีล็อกอินที่เลือกไว้ในค่าตั้งของ Gemini CLI (`security.auth.selectedType` · รุ่นเก่าใช้ `selectedAuthType`)
+/// อ่านแบบหาคำ เพราะไฟล์นี้ใส่หมายเหตุได้ (ไม่ใช่ JSON ล้วน)
+fn gemini_selected_type() -> Option<String> {
+    let text = std::fs::read_to_string(gemini_dir()?.join("settings.json")).ok()?;
+    selected_type_in(&text)
+}
+
+fn selected_type_in(text: &str) -> Option<String> {
+    let key = ["\"selectedType\"", "\"selectedAuthType\""].iter().find_map(|k| text.find(k).map(|i| i + k.len()))?;
+    let rest = text[key..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_string())
+}
+
+/// วิธีล็อกอินที่ CLI จะใช้มาจากตัวแปรแวดล้อม (API key / Vertex AI) — แอปไม่ไปแทน
+fn gemini_env_auth() -> bool {
+    std::env::var_os("GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
+        || std::env::var("GOOGLE_GENAI_USE_VERTEXAI").is_ok_and(|v| v == "true")
+        || std::env::var("GOOGLE_GENAI_USE_GCA").is_ok_and(|v| v == "true")
+}
+
+/// ล็อกอินด้วยบัญชี Google จากแอปได้: ค่าตั้งยังไม่เลือกวิธี (และไม่ได้ใช้ API key ทางตัวแปรแวดล้อม) หรือเลือกบัญชี Google ไว้แล้ว
+pub(crate) fn gemini_can_sign_in() -> bool {
+    match gemini_selected_type() {
+        Some(t) => t == "oauth-personal",
+        None => !gemini_env_auth() || std::env::var("GOOGLE_GENAI_USE_GCA").is_ok_and(|v| v == "true"),
+    }
+}
+
+/// ต้องบอก CLI ว่าใช้บัญชี Google (`GOOGLE_GENAI_USE_GCA`): ค่าตั้งยังไม่เลือกวิธีล็อกอิน และไม่มีวิธีอื่นจากตัวแปรแวดล้อม
+/// — ล็อกอินจากแอปไม่ได้เขียนค่าตั้งของ CLI ให้ รอบคุยต่อไปจึงต้องบอกเหมือนกัน
+pub(crate) fn gemini_needs_google_env() -> bool {
+    gemini_selected_type().is_none() && !gemini_env_auth()
+}
+
+/// Gemini CLI ไม่มีคำสั่งบอกสถานะ: ยังไม่มีค่าตั้งและ token = ยังไม่ล็อกอิน · มี = ไม่รู้จนกว่าจะลองคุย
+/// รอบคุยที่เพิ่งพบว่าต้องล็อกอินใหม่ = ยังไม่ล็อกอิน จนกว่าจะมี token ใหม่กว่าเวลานั้น · ล็อกอินจากแอปสำเร็จ = ล็อกอินแล้ว
+fn gemini_signed_in() -> Option<bool> {
+    let creds = gemini_dir().and_then(|d| std::fs::metadata(d.join("oauth_creds.json")).ok());
+    let (needed, verified) = {
+        let auth = GEMINI_AUTH.lock().unwrap_or_else(|e| e.into_inner());
+        (auth.needed, auth.verified)
+    };
+    if let Some(at) = needed {
+        if !creds.as_ref().and_then(|m| m.modified().ok()).is_some_and(|m| m > at) {
+            return Some(false);
+        }
+    }
+    if verified && creds.is_some() {
+        return Some(true);
+    }
+    if creds.is_some() || gemini_selected_type().is_some() || gemini_env_auth() {
+        None
+    } else {
+        Some(false)
     }
 }
 
@@ -238,6 +313,15 @@ pub(crate) fn run(path: &Path, args: &[&str], timeout: Duration) -> Option<Outpu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gemini_login_choice_is_read_from_settings_with_comments() {
+        let modern = "{\n  // หมายเหตุ\n  \"security\": { \"auth\": { \"selectedType\" : \"oauth-personal\" } }\n}";
+        assert_eq!(selected_type_in(modern).as_deref(), Some("oauth-personal"));
+        assert_eq!(selected_type_in("{\"selectedAuthType\":\"gemini-api-key\"}").as_deref(), Some("gemini-api-key"));
+        assert_eq!(selected_type_in("{\"ide\":{\"enabled\":true}}"), None);
+        assert_eq!(selected_type_in("{\"selectedType\": null}"), None);
+    }
 
     #[test]
     fn versions_compare_numerically() {
