@@ -591,6 +591,7 @@ impl EditParts {
                 (f.levels, f.levels_red, f.levels_green, f.levels_blue);
             a.vignette = f.vignette;
             a.sharpen = f.sharpen;
+            a.denoise = f.denoise;
         }
         if self.color {
             (a.temperature, a.tint, a.vibrance, a.saturation) = (f.temperature, f.tint, f.vibrance, f.saturation);

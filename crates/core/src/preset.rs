@@ -1,7 +1,7 @@
 //! preset ของการแต่งภาพ (DECISIONS ข้อ 20): ค่าแสงและสีที่บันทึกไว้ใช้ซ้ำ และนำเข้าจาก preset `.xmp` ของ Lightroom
 //!
 //! การนำเข้าอ่านเฉพาะค่าที่ตัวแต่งภาพของเราทำได้ (แสงพื้นฐาน Texture Clarity Dehaze ความสด/ความอิ่ม HSL เส้นโค้งโทน Parametric curve
-//! สมดุลแสงขาว ขาวดำ Color Grading Vignette ความคม และ Mask ตัวคน — DECISIONS ข้อ 40) ที่เหลือ (Profile, Mask แบบอื่น, ลดนอยส์ …)
+//! สมดุลแสงขาว ขาวดำ Color Grading Vignette ความคม ลดนอยส์ และ Mask ตัวคน — DECISIONS ข้อ 40, 48) ที่เหลือ (Profile, Mask แบบอื่น, Denoise แบบ AI …)
 //! บันทึกเป็นรายการ "นำเข้าไม่ได้" ให้ผู้ใช้เห็นตามจริง
 //! ผลจึงใกล้เคียงกับ Lightroom ไม่ใช่เท่ากันทุกพิกเซล — สูตรของ Adobe ไม่เปิดเผย
 
@@ -209,14 +209,6 @@ fn curve(text: &str, key: &str) -> Vec<[f64; 2]> {
     points
 }
 
-fn signed(v: f64) -> String {
-    if v > 0.0 {
-        format!("+{v}")
-    } else {
-        format!("{v}")
-    }
-}
-
 /// แปลง preset `.xmp` ของ Lightroom เป็นค่าแสงและสีของเรา
 pub fn parse_lightroom(text: &str) -> Result<Parsed> {
     if !text.contains("crs:") {
@@ -295,6 +287,16 @@ pub fn parse_lightroom(text: &str) -> Result<Parsed> {
             masking: num(text, "SharpenEdgeMasking").unwrap_or(0.0).clamp(0.0, 100.0),
         };
     }
+    // ลดนอยส์ (DECISIONS ข้อ 48): ความสว่าง รายละเอียด และสี ค่าเดียวกับ Lightroom
+    let noise = |key: &str| num(text, key).unwrap_or(0.0).clamp(0.0, 100.0);
+    let (luminance, color) = (noise("LuminanceSmoothing"), noise("ColorNoiseReduction"));
+    if luminance > 0.0 || color > 0.0 {
+        a.denoise = crate::adjust::Denoise {
+            luminance,
+            detail: num(text, "LuminanceNoiseReductionDetail").unwrap_or(50.0).clamp(0.0, 100.0),
+            color,
+        };
+    }
     if let Some(amount) = num(text, "PostCropVignetteAmount").filter(|v| *v != 0.0) {
         a.vignette = Vignette {
             amount: clamp(amount),
@@ -310,11 +312,17 @@ pub fn parse_lightroom(text: &str) -> Result<Parsed> {
             unsupported.push(format!("Profile “{look}”"));
         }
     }
-    // (ชื่อใน xmp, ชื่อที่แสดง, ค่าติดลบได้)
-    for (key, label, bipolar) in [("GrainAmount", "Grain", false), ("LuminanceSmoothing", "ลดนอยส์", false)]
-    {
-        if let Some(v) = num(text, key).filter(|v| *v != 0.0) {
-            unsupported.push(format!("{label} {}", if bipolar { signed(v) } else { format!("{v}") }));
+    if let Some(v) = num(text, "GrainAmount").filter(|v| *v != 0.0) {
+        unsupported.push(format!("Grain {v}"));
+    }
+    // แถบย่อยของลดนอยส์ที่ไม่มีในแอป: บอกเมื่อใช้อยู่และตั้งต่างจากค่าตั้งต้นของ Lightroom
+    for (on, key, label, default) in [
+        (luminance > 0.0, "LuminanceNoiseReductionContrast", "ลดนอยส์: Contrast", 0.0),
+        (color > 0.0, "ColorNoiseReductionDetail", "ลดนอยส์สี: Detail", 50.0),
+        (color > 0.0, "ColorNoiseReductionSmoothness", "ลดนอยส์สี: Smoothness", 50.0),
+    ] {
+        if let Some(v) = num(text, key).filter(|v| on && *v != default) {
+            unsupported.push(format!("{label} {v}"));
         }
     }
     if attr(text, "LensProfileEnable") == Some("1") {
@@ -617,7 +625,36 @@ mod tests {
         assert_eq!((a.grading.blending, a.grading.balance), (70.0, -15.0));
         assert_eq!((a.vignette.amount, a.vignette.midpoint, a.vignette.feather), (-18.0, 35.0, 50.0));
         assert!(a.validate().is_ok());
-        assert_eq!(p.unsupported, ["Profile “Adobe Portrait”", "ลดนอยส์ 11", "Mask “Smoothen Face”"]);
+        assert_eq!(a.denoise, crate::adjust::Denoise { luminance: 11.0, detail: 50.0, color: 0.0 });
+        assert_eq!(p.unsupported, ["Profile “Adobe Portrait”", "Mask “Smoothen Face”"]);
+    }
+
+    #[test]
+    fn noise_reduction_is_imported_and_the_sliders_we_lack_are_listed_when_they_matter() {
+        // ค่าตั้งต้นของ Lightroom สำหรับ RAW: ลดนอยส์สี 25 (Detail 50, Smoothness 50) — นำเข้า ไม่มีอะไรต้องบอก
+        let p = parse_lightroom(
+            r#"<x crs:LuminanceSmoothing="0" crs:ColorNoiseReduction="25" crs:ColorNoiseReductionDetail="50" crs:ColorNoiseReductionSmoothness="50"/>"#,
+        )
+        .unwrap();
+        assert_eq!(p.adjust.denoise, crate::adjust::Denoise { luminance: 0.0, detail: 50.0, color: 25.0 });
+        assert!(p.unsupported.is_empty(), "{:?}", p.unsupported);
+        // ตั้งเอง: ความสว่าง + รายละเอียด นำเข้า · แถบที่แอปไม่มีบอกไว้เมื่อไม่ใช่ค่าตั้งต้น
+        let p = parse_lightroom(
+            r#"<x crs:LuminanceSmoothing="40" crs:LuminanceNoiseReductionDetail="70" crs:LuminanceNoiseReductionContrast="20" crs:ColorNoiseReduction="300" crs:ColorNoiseReductionDetail="80" crs:ColorNoiseReductionSmoothness="50"/>"#,
+        )
+        .unwrap();
+        assert_eq!(p.adjust.denoise, crate::adjust::Denoise { luminance: 40.0, detail: 70.0, color: 100.0 });
+        assert_eq!(p.unsupported, ["ลดนอยส์: Contrast 20", "ลดนอยส์สี: Detail 80"]);
+        assert!(p.adjust.validate().is_ok());
+        // ไม่ได้ลดนอยส์: แถบย่อยที่ค้างค่าไว้ไม่มีผล ไม่ต้องบอก
+        let p = parse_lightroom(r#"<x crs:LuminanceSmoothing="0" crs:ColorNoiseReduction="0" crs:LuminanceNoiseReductionContrast="20" crs:ColorNoiseReductionDetail="80"/>"#).unwrap();
+        assert!(!p.adjust.denoise.is_active() && p.unsupported.is_empty());
+        // Denoise แบบ AI ของ Lightroom ยังทำตามไม่ได้ — บอกไว้
+        let p = parse_lightroom(
+            r#"<x crs:LuminanceSmoothing="0"><crs:Filters><rdf:li>Filter/Title/Denoise</rdf:li></crs:Filters></x>"#,
+        )
+        .unwrap();
+        assert_eq!(p.unsupported, ["Denoise (AI)"]);
     }
 
     #[test]

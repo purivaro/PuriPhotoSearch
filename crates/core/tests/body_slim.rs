@@ -119,6 +119,12 @@ fn body_slim_narrows_the_torso_in_views_previews_and_exports_and_keeps_the_head_
     .unwrap();
     let preview = image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, h, rgba).unwrap()).to_rgb8();
     check(&preview, "ตัวอย่างสด");
+    // ช่องขยาย 100% (ภาพเล็กกว่าช่อง = ได้ทั้งภาพเต็มขนาด): ผลเดียวกัน
+    let ask = json!({ "photoId": id, "source": "original", "settings": slim(80.0), "x": 0.5, "y": 0.5,
+                      "width": 2048, "height": 2048 });
+    let (full, _, size) = loupe_of(&lib, ask).unwrap();
+    assert_eq!(full.dimensions(), size);
+    check(&full, "ช่องขยาย 100%");
 
     // สำเนาที่ส่งออก: ผลเดียวกัน · ต้นฉบับไม่ถูกแตะ
     let dest = lib.tmp.path().join("ส่งออกตัวผอม");

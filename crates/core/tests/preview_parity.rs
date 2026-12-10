@@ -9,7 +9,7 @@
 //! ดูชุดที่ไม่ตรง: `PURI_PARITY_ONLY=<ids>` · ลองมากขึ้น: `PURI_PARITY_N=20000`
 
 use image::{DynamicImage, Rgb, RgbImage};
-use puri_core::adjust::{Adjust, Grading, Levels, Profile, Sharpen, Vignette, Wheel};
+use puri_core::adjust::{Adjust, Denoise, Grading, Levels, Profile, Sharpen, Vignette, Wheel};
 use puri_core::brush::Stroke;
 use puri_core::edit::{EditSettings, Geometry, Rect};
 use puri_core::masks::{Area, Mask};
@@ -172,6 +172,14 @@ fn adjust(rng: &mut Rng) -> Adjust {
         };
     }
     a
+}
+
+fn denoise(rng: &mut Rng) -> Denoise {
+    Denoise {
+        luminance: if rng.chance(0.7) { rng.int(1, 100) as f64 } else { 0.0 },
+        detail: rng.int(0, 100) as f64,
+        color: if rng.chance(0.7) { rng.int(1, 100) as f64 } else { 0.0 },
+    }
 }
 
 /// ค่าของบริเวณที่ปรับเฉพาะส่วน: แถบที่แผงปรับเฉพาะส่วนมี (บางครั้งทุกอย่างแบบที่ AI/ค่าที่เก็บไว้ส่งมาได้)
@@ -552,6 +560,9 @@ fn features(s: &EditSettings, profile: Profile) -> Vec<&'static str> {
     if a.sharpen.is_active() {
         f.push("sharpen");
     }
+    if a.denoise.is_active() {
+        f.push("denoise");
+    }
     if s.rotate != 0 || s.straighten != 0.0 || s.crop.is_some() {
         f.push("geometry");
     }
@@ -599,6 +610,10 @@ fn live_preview_matches_the_saved_image_pixel_for_pixel() {
         gradient_mask(&mut rg, &mut s);
         let mut rbr = Rng(SEED ^ 0xB2D5_4A1E_u64.wrapping_add(id.wrapping_mul(122_949_829)));
         brush_mask(&mut rbr, &mut s);
+        let mut rd = Rng(SEED ^ 0xDE01_5E00_u64.wrapping_add(id.wrapping_mul(160_481_183)));
+        if rd.chance(0.2) {
+            s.adjust.denoise = denoise(&mut rd);
+        }
         let profile = if rng.chance(0.2) { Profile::Raw } else { Profile::Display };
         let (w, h) = (rng.int(16, 64), rng.int(16, 48));
         // ใบหน้าบนภาพต้นทาง (พิกเซล) ตรงกับกรอบของ Mask
@@ -656,4 +671,105 @@ fn live_preview_matches_the_saved_image_pixel_for_pixel() {
         }
     }
     assert!(failures.is_empty(), "ตัวอย่างสดต่างจากภาพที่บันทึก {} ชุด:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// นอยส์ราวแจกแจงปกติ ส่วนเบี่ยงเบน 1
+fn gauss(rng: &mut Rng) -> f64 {
+    (0..12).map(|_| rng.unit()).sum::<f64>() - 6.0
+}
+
+/// ลดนอยส์ดูพิกเซลรอบข้างไกลถึง 32 พิกเซลของภาพเต็ม — ภาพเล็กของเทสต์ข้างบนเล็กเกินกว่าชั้นใดจะทำงาน
+/// เทสต์นี้ใช้ภาพใหญ่พอมีนอยส์จริง: ตัวอย่างสดต้องเท่ากับภาพที่บันทึกทุกบิต ทั้งภาพทั่วไปและภาพ 8 บิตของ RAW รวมเมื่อหมุน
+#[test]
+fn noise_reduction_in_the_live_preview_matches_the_saved_image() {
+    for id in 0..8u64 {
+        let mut rng = Rng(SEED ^ 0xDE01_5E01_u64.wrapping_add(id.wrapping_mul(2_147_483_647)));
+        let (w, h) = (rng.int(480, 720), rng.int(320, 480));
+        let input = RgbImage::from_fn(w, h, |x, y| {
+            let base = [0.25 + 0.5 * x as f64 / w as f64, 0.5, 0.75 - 0.5 * y as f64 / h as f64];
+            let shared = gauss(&mut rng) * 0.02;
+            Rgb(base.map(|v| ((v + shared + gauss(&mut rng) * 0.03).clamp(0.0, 1.0) * 255.0).round() as u8))
+        });
+        let mut s = EditSettings::default();
+        s.adjust.denoise = Denoise { luminance: 20.0 + 10.0 * id as f64, detail: 50.0, color: 25.0 };
+        s.adjust.exposure = 0.3;
+        // หมุนทีละ 90° เท่านั้น (ตัด/ปรับเอียงต้องสุ่มภาพใหม่ — ดู `geometry`)
+        if id % 2 == 1 {
+            s.rotate = 90;
+        }
+        if id % 4 >= 2 {
+            s.adjust.sharpen = Sharpen { amount: 60.0, radius: 1.0, detail: 25.0, masking: 0.0 };
+            s.adjust.clarity = 20.0;
+        }
+        let profile = if id >= 4 { Profile::Raw } else { Profile::Display };
+        s.validate().unwrap();
+        let saved = puri_core::edit::render_with(DynamicImage::ImageRgb8(input.clone()), &s, profile).into_rgb8();
+        let plain = puri_core::edit::render_with(
+            DynamicImage::ImageRgb8(input.clone()),
+            &EditSettings { adjust: Adjust { denoise: Denoise::default(), ..s.adjust.clone() }, ..s.clone() },
+            profile,
+        )
+        .into_rgb8();
+        assert!(saved != plain, "ชุด {id}: ลดนอยส์ไม่มีผลกับภาพที่บันทึก");
+        let (ow, oh) = saved.dimensions();
+        let req = Request {
+            photo_id: String::new(),
+            source: SourceKind::Original,
+            settings: s.clone(),
+            width: ow,
+            height: oh,
+            view: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
+            whole: true,
+            adjust: true,
+            show: None,
+        };
+        let shown = render_image(&input, profile, &req);
+        let over = shown.as_chunks::<4>().0.iter().zip(saved.pixels()).filter(|(p, q)| p[..3] != q.0).count();
+        assert_eq!(over, 0, "ชุด {id} ({ow}×{oh} {profile:?}): ตัวอย่างสดต่างจากภาพที่บันทึก {over} พิกเซล");
+    }
+}
+
+/// รูป RAW: ไฟล์ที่ส่งออกลดนอยส์บนแสงเชิงเส้น (ทศนิยม) ส่วนตัวอย่างสดลดนอยส์บนภาพ 8 บิตของโทนตั้งต้น — สองทางต้องให้ภาพ
+/// ใกล้กันเกือบเท่าตอนไม่ลดนอยส์: เฉลี่ยต่างเพิ่มไม่เกิน 0.1 ระดับ · พิกเซลส่วนน้อย (นอยส์ที่อยู่ใกล้เกณฑ์พอดี ซึ่งการปัดเป็น
+/// 8 บิตของภาพต้นทางพาไปคนละฝั่ง) ต่างได้อีก 2 ระดับ
+#[test]
+fn raw_noise_reduction_in_the_live_preview_stays_close_to_the_file() {
+    let (w, h) = (360u32, 240u32);
+    let mut rng = Rng(SEED ^ 0xDE01_5E02);
+    // ฉากในแสงเชิงเส้น: ไล่จากเงาถึงสว่างกลาง ๆ (ต่ำกว่าครึ่งของขาว) มีนอยส์ที่โตตามแสงแบบเซนเซอร์จริง
+    let scene = image::Rgb32FImage::from_fn(w, h, |x, y| {
+        let light = 0.02 + 0.36 * x as f64 / w as f64;
+        let tint = [1.0, 0.9, 0.8 + 0.2 * y as f64 / h as f64];
+        let shared = gauss(&mut rng);
+        Rgb(tint.map(|t| {
+            let v = light * t;
+            (v + (shared * 0.6 + gauss(&mut rng) * 0.8) * 0.03 * v.sqrt()).max(0.0) as f32
+        }))
+    });
+    let base = puri_core::adjust::apply_linear(&scene, &Adjust::default());
+    // ด้านยาว 6000: ชั้นทำงานครบทุกขนาด (1–16 พิกเซล)
+    let long = 6000.0;
+    let differences = |a: &Adjust| {
+        let file = puri_core::adjust::apply_linear_in_frame(&scene, a, long);
+        let shown =
+            puri_core::adjust::apply_profile_in_frame(DynamicImage::ImageRgb8(base.clone()), a, Profile::Raw, long)
+                .into_rgb8();
+        let mut d: Vec<u8> = file.iter().zip(shown.iter()).map(|(a, b)| a.abs_diff(*b)).collect();
+        d.sort_unstable();
+        let mean = d.iter().map(|v| *v as f64).sum::<f64>() / d.len() as f64;
+        (mean, d[d.len() * 999 / 1000], file)
+    };
+    let look = Adjust { exposure: 0.4, contrast: 20.0, shadows: 30.0, saturation: 15.0, ..Default::default() };
+    let (plain_mean, plain_high, plain) = differences(&look);
+    for denoise in [
+        Denoise { luminance: 0.0, detail: 50.0, color: 25.0 },
+        Denoise { luminance: 50.0, detail: 50.0, color: 25.0 },
+        Denoise { luminance: 100.0, detail: 0.0, color: 100.0 },
+    ] {
+        let (mean, high, file) = differences(&Adjust { denoise, ..look.clone() });
+        println!("{denoise:?}: ต่างเฉลี่ย {mean:.3} ระดับ ที่ 99.9% {high} (ไม่ลดนอยส์ {plain_mean:.3} / {plain_high})");
+        assert!(file != plain, "{denoise:?}: ไม่มีผลกับไฟล์");
+        assert!(mean <= plain_mean + 0.1, "{denoise:?}: ต่างเฉลี่ย {mean:.3} ระดับ (ไม่ลดนอยส์ {plain_mean:.3})");
+        assert!(high <= plain_high + 2, "{denoise:?}: ต่างที่ 99.9% {high} ระดับ (ไม่ลดนอยส์ {plain_high})");
+    }
 }

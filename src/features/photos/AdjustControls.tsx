@@ -9,6 +9,7 @@ import {
   HUE_SWATCHES,
   LEVELS_IDENTITY,
   NEUTRAL,
+  DENOISE_NEUTRAL,
   SHARPEN_NEUTRAL,
   VIGNETTE_NEUTRAL,
   curveFunction,
@@ -16,6 +17,7 @@ import {
   hasCurves,
   hasHsl,
   hasLevels,
+  hasDenoise,
   hasSharpen,
   hasVignette,
   type Adjust,
@@ -574,7 +576,24 @@ export function SharpenPanel({ adjust, onChange }: { adjust: Adjust; onChange: (
       <SliderRow id="editor-sharpen-detail" label="รายละเอียด" value={v.detail} min={0} max={100} step={1} defaultValue={25} format={(x) => `${x}`} ends={['กันขอบเกิน', 'ทุกรายละเอียด']} onChange={(x) => set({ detail: x })} />
       <SliderRow id="editor-sharpen-masking" label="มาสก์ขอบ" value={v.masking} min={0} max={100} step={1} defaultValue={0} format={(x) => `${x}`} ends={['ทั้งภาพ', 'เฉพาะขอบ']} onChange={(x) => set({ masking: x })} />
       <p className="text-[12.5px] text-muted">
-        {v.amount === 0 ? 'เลื่อน “ปริมาณ” ก่อน แถบอื่นจึงมีผล · ' : ''}เห็นชัดในไฟล์ที่ส่งออกขนาดเต็ม ภาพตัวอย่างย่ออยู่จึงเห็นน้อย (เหมือน Lightroom ที่ต้องขยาย 1:1)
+        {v.amount === 0 ? 'เลื่อน “ปริมาณ” ก่อน แถบอื่นจึงมีผล · ' : ''}ภาพตัวอย่างย่ออยู่จึงเห็นน้อย — เปิด “ดูที่ 100%” ด้านบนเพื่อดูผลในไฟล์จริง
+      </p>
+    </Collapsible>
+  );
+}
+
+/** ลดนอยส์ (DECISIONS ข้อ 48) — ทำกับภาพก่อนปรับแสงสี · เห็นชัดในไฟล์ขนาดเต็มเหมือนความคม */
+export function DenoisePanel({ adjust, onChange }: { adjust: Adjust; onChange: (patch: Partial<Adjust>) => void }) {
+  const v = adjust.denoise ?? DENOISE_NEUTRAL;
+  const set = (patch: Partial<typeof v>) => onChange({ denoise: { ...v, ...patch } });
+  const plain = (x: number) => `${x}`;
+  return (
+    <Collapsible title="ลดนอยส์ (Denoise)" active={hasDenoise(adjust)} onReset={() => onChange({ denoise: DENOISE_NEUTRAL })} testId="editor-denoise">
+      <SliderRow id="editor-denoise-luminance" label="ความสว่าง" value={v.luminance} min={0} max={100} step={1} format={plain} ends={['ไม่ลด', 'เรียบที่สุด']} onChange={(x) => set({ luminance: x })} />
+      <SliderRow id="editor-denoise-detail" label="รายละเอียด" value={v.detail} min={0} max={100} step={1} defaultValue={50} format={plain} ends={['เรียบกว่า', 'เก็บลวดลาย']} onChange={(x) => set({ detail: x })} />
+      <SliderRow id="editor-denoise-color" label="สี" value={v.color} min={0} max={100} step={1} format={plain} ends={['ไม่ลด', 'ลบจุดสีทั้งหมด']} onChange={(x) => set({ color: x })} />
+      <p className="text-[12.5px] text-muted" data-testid="editor-denoise-hint">
+        {v.luminance === 0 ? '“รายละเอียด” มีผลเมื่อเลื่อน “ความสว่าง” · ' : ''}“สี” ลบจุดสีเพี้ยนโดยไม่ทำให้ภาพเบลอ · ภาพตัวอย่างย่ออยู่จึงเห็นน้อย — เปิด “ดูที่ 100%” ด้านบนเพื่อดูผลในไฟล์จริง
       </p>
     </Collapsible>
   );

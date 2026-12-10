@@ -61,6 +61,34 @@ pub struct Adjust {
     pub vignette: Vignette,
     /// ความคมแบบ Lightroom (DECISIONS ข้อ 36) — ทำเป็นขั้นสุดท้าย
     pub sharpen: Sharpen,
+    /// ลดนอยส์ (DECISIONS ข้อ 48) — ทำกับภาพตั้งต้นก่อนปรับแสงสี
+    pub denoise: Denoise,
+}
+
+/// ลดนอยส์: ความสว่าง 0–100 (0 = ไม่ทำ) · รายละเอียด 0–100 (สูง = เก็บลวดลายเล็กมากขึ้น นอยส์เหลือมากขึ้น — ค่าเริ่มต้น 50 แบบ Lightroom)
+/// · สี 0–100 (ลบจุดสีเพี้ยน ไม่แตะความสว่าง)
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Denoise {
+    pub luminance: f64,
+    pub detail: f64,
+    pub color: f64,
+}
+
+impl Default for Denoise {
+    fn default() -> Self {
+        Denoise { luminance: 0.0, detail: 50.0, color: 0.0 }
+    }
+}
+
+impl Denoise {
+    pub fn is_active(&self) -> bool {
+        self.luminance > 0.0 || self.color > 0.0
+    }
+
+    fn is_valid(&self) -> bool {
+        [self.luminance, self.detail, self.color].iter().all(|v| v.is_finite() && (0.0..=100.0).contains(v))
+    }
 }
 
 /// ความคมแบบ Lightroom: Amount 0–150 (0 = ไม่ทำ) · Radius 0.5–3 พิกเซลของภาพเต็ม · Detail 0–100 (ต่ำ = กันขอบเกินมาก
@@ -313,6 +341,7 @@ impl Adjust {
             && !self.grading.is_active()
             && self.vignette.amount == 0.0
             && !self.sharpen.is_active()
+            && !self.denoise.is_active()
     }
 
     fn levels_all(&self) -> [Levels; 4] {
@@ -361,7 +390,8 @@ impl Adjust {
             && self.levels_all().iter().all(Levels::is_valid)
             && self.grading.is_valid()
             && self.vignette.is_valid()
-            && self.sharpen.is_valid();
+            && self.sharpen.is_valid()
+            && self.denoise.is_valid();
         if ok {
             Ok(())
         } else {
@@ -601,6 +631,9 @@ pub fn apply_linear(img: &image::Rgb32FImage, a: &Adjust) -> image::RgbImage {
 /// เหมือน [`apply_linear`] สำหรับภาพที่ตัดแล้ว: `long` = ด้านยาวของกรอบก่อนตัด เป็นพิกเซลของภาพนี้
 /// ([`crate::edit::Geometry::frame_long`]) — รัศมีของ Texture/Clarity/Dehaze คิดจากทั้งกรอบแบบตัวอย่างสด ตัดภาพแล้วผลไม่เปลี่ยน
 pub fn apply_linear_in_frame(img: &image::Rgb32FImage, a: &Adjust, long: f64) -> image::RgbImage {
+    // ลดนอยส์ก่อนทุกขั้น (DECISIONS ข้อ 48)
+    let cleaned = a.denoise.is_active().then(|| crate::denoise::linear(img, long, &a.denoise));
+    let img = cleaned.as_ref().unwrap_or(img);
     let lut = a.linear_lut();
     let vignette = a.vignette.amount != 0.0;
     let per_pixel = a.per_pixel();
@@ -821,14 +854,46 @@ pub fn apply_profile_in_frame(img: DynamicImage, a: &Adjust, profile: Profile, l
 /// · `long` ตาม [`apply_profile_in_frame`] · Vignette คิดตามขนาดนี้ (ภาพนี้คือกรอบที่ตัดแล้วทั้งกรอบ)
 /// · แบ่งแถวให้ทุกแกน (แต่ละพิกเซลคิดแยกกัน ผลเท่ากับแกนเดียวทุกบิต)
 pub fn apply_pixels(raw: &mut [u8], width: usize, height: usize, n: usize, a: &Adjust, profile: Profile, long: f64) {
+    apply_pixels_placed(raw, width, height, n, a, profile, Placement { long, x: 0, y: 0, width, height });
+}
+
+/// ที่อยู่ของพิกเซลที่ส่งมาในภาพที่ตัดแล้วทั้งกรอบ — ช่องขยาย 100% (DECISIONS ข้อ 49) วาดเฉพาะส่วนหนึ่งของภาพ
+/// แต่ Vignette ต้องคิดจากทั้งกรอบ
+#[derive(Debug, Clone, Copy)]
+pub struct Placement {
+    /// ด้านยาวของกรอบก่อนตัด ([`apply_profile_in_frame`])
+    pub long: f64,
+    /// มุมซ้ายบนของส่วนนี้ในภาพที่ตัดแล้ว (พิกเซล)
+    pub x: usize,
+    pub y: usize,
+    /// ขนาดของภาพที่ตัดแล้วทั้งภาพ (พิกเซล)
+    pub width: usize,
+    pub height: usize,
+}
+
+/// [`apply_pixels`] บนส่วนหนึ่งของภาพที่ตัดแล้ว: ทุกขั้นเหมือนกัน · Vignette คิดตามตำแหน่งในภาพทั้งภาพ
+pub fn apply_pixels_placed(
+    raw: &mut [u8],
+    width: usize,
+    height: usize,
+    n: usize,
+    a: &Adjust,
+    profile: Profile,
+    at: Placement,
+) {
     use rayon::prelude::*;
+    let long = at.long;
     if a.is_neutral() || width == 0 || raw.len() < width * height * n {
         return;
+    }
+    // ลดนอยส์ก่อนทุกขั้น (DECISIONS ข้อ 48) — ภาพ 8 บิตของ RAW คือโทนตั้งต้น ภาพเดียวกับที่ทางแสงเชิงเส้นลดนอยส์
+    if a.denoise.is_active() {
+        crate::denoise::apply(raw, width, height, n, long, &a.denoise);
     }
     let curves = a.curves_for(profile);
     let vignette = a.vignette.amount != 0.0;
     let only_curves = !a.per_pixel() && !vignette;
-    let (w, h) = (width as f64, height as f64);
+    let (w, h) = (at.width as f64, at.height as f64);
     // ตารางสามช่องที่ปัดเป็น 0–255 แล้ว: กรณีไม่ปรับสีต่อพิกเซล ใช้ตารางตรง ๆ เร็วที่สุด
     let table: [[u8; 256]; 3] = curves.map(|t| t.map(|v| (v * 255.0).round() as u8));
     raw[..width * height * n].par_chunks_exact_mut(width * n).enumerate().for_each(|(row, line)| {
@@ -837,7 +902,11 @@ pub fn apply_pixels(raw: &mut [u8], width: usize, height: usize, n: usize, a: &A
             let out = if only_curves {
                 [table[0][v[0] as usize], table[1][v[1] as usize], table[2][v[2] as usize]]
             } else {
-                let t = if vignette { a.vignette.weight(col as f64 + 0.5, row as f64 + 0.5, w, h) } else { 0.0 };
+                let t = if vignette {
+                    a.vignette.weight((at.x + col) as f64 + 0.5, (at.y + row) as f64 + 0.5, w, h)
+                } else {
+                    0.0
+                };
                 a.pixel_at(&curves, v, t)
             };
             px[..3].copy_from_slice(&out);

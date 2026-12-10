@@ -811,7 +811,11 @@ fn match_jpeg(framed: &Linear, jpeg: &image::RgbImage, adjust: &mut Adjust) {
         return;
     }
     let target = lab_mean(jpeg, &keep);
-    let measure = |a: &Adjust| lab_mean(&crate::adjust::apply_linear(framed, a), &keep);
+    // ลดนอยส์ไม่เปลี่ยนค่าเฉลี่ยของภาพ — ไม่ต้องทำซ้ำทุกรอบของการจูน
+    let measure = |a: &Adjust| {
+        let plain = Adjust { denoise: Default::default(), ..a.clone() };
+        lab_mean(&crate::adjust::apply_linear(framed, &plain), &keep)
+    };
     let fit_exposure = |a: &mut Adjust| {
         // ความสว่างเพิ่มตามค่าแสงเสมอ: secant 5 รอบ
         let (mut e0, mut l0) = (a.exposure, measure(a)[0]);

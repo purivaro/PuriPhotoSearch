@@ -3,7 +3,7 @@
  * — ภาพทุกแบบ (ตัวอย่างสดในหน้าแต่งภาพ ภาพย่อ ตัวดูภาพ สำเนาที่ส่งออก) Rust วาดด้วย `adjust.rs` ชุดเดียว (DECISIONS ข้อ 30)
  */
 
-import type { EditAdjust, Grading, Levels, Sharpen, Vignette, Wheel } from '@/lib/ipc/types';
+import type { Denoise, EditAdjust, Grading, Levels, Sharpen, Vignette, Wheel } from '@/lib/ipc/types';
 
 export type Adjust = EditAdjust;
 
@@ -13,6 +13,8 @@ export const GRADING_NEUTRAL: Grading = { shadows: NO_WHEEL, midtones: NO_WHEEL,
 export const VIGNETTE_NEUTRAL: Vignette = { amount: 0, midpoint: 50, feather: 50, roundness: 0 };
 /** ความคม: ไม่ทำ (ค่ารัศมี/รายละเอียดตั้งไว้ตามค่าเริ่มต้นของ Lightroom ให้เลื่อนปริมาณแล้วได้ผลแบบเดียวกัน) */
 export const SHARPEN_NEUTRAL: Sharpen = { amount: 0, radius: 1, detail: 25, masking: 0 };
+/** ลดนอยส์: ไม่ทำ (รายละเอียดตั้งไว้ตามค่าเริ่มต้นของ Lightroom) */
+export const DENOISE_NEUTRAL: Denoise = { luminance: 0, detail: 50, color: 0 };
 
 export const HUE_NAMES = ['แดง', 'ส้ม', 'เหลือง', 'เขียว', 'ฟ้าน้ำทะเล', 'น้ำเงิน', 'ม่วง', 'ม่วงแดง'];
 /** สีของจุดหน้าชื่อช่วงสี */
@@ -50,6 +52,7 @@ export const NEUTRAL: Adjust = {
   grading: GRADING_NEUTRAL,
   vignette: VIGNETTE_NEUTRAL,
   sharpen: SHARPEN_NEUTRAL,
+  denoise: DENOISE_NEUTRAL,
 };
 
 const SLIDERS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'texture', 'clarity', 'dehaze', 'temperature', 'tint', 'vibrance', 'saturation'] as const;
@@ -72,11 +75,12 @@ export const hasLevels = (a: Adjust) => ![a.levels, a.levelsRed, a.levelsGreen, 
 export const gradingIsActive = (g: Grading) => [g.shadows, g.midtones, g.highlights, g.global].some((w) => w.sat !== 0 || w.lum !== 0);
 export const hasVignette = (a: Adjust) => a.vignette.amount !== 0;
 export const hasSharpen = (a: Adjust) => (a.sharpen?.amount ?? 0) > 0;
+export const hasDenoise = (a: Adjust) => (a.denoise?.luminance ?? 0) > 0 || (a.denoise?.color ?? 0) > 0;
 
 export function isNeutral(a: Adjust): boolean {
   // ช่องที่ไม่มีในค่าที่บันทึกก่อนรุ่นนี้ (เช่น texture) = 0
   return (
-    SLIDERS.every((k) => (a[k] ?? 0) === 0) && !hasHsl(a) && !hasCurves(a) && !hasLevels(a) && !gradingIsActive(a.grading) && !hasVignette(a) && !hasSharpen(a)
+    SLIDERS.every((k) => (a[k] ?? 0) === 0) && !hasHsl(a) && !hasCurves(a) && !hasLevels(a) && !gradingIsActive(a.grading) && !hasVignette(a) && !hasSharpen(a) && !hasDenoise(a)
   );
 }
 
