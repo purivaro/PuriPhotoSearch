@@ -1644,6 +1644,111 @@ fn edit_noise_reduction_cleans_views_and_exports_pastes_with_light_and_comes_wit
     assert_eq!(tree_state(&root), before, "ลดนอยส์ไม่แตะไฟล์ต้นฉบับ");
 }
 
+/// ภาพในช่องขยาย มุมซ้ายบนของช่องในภาพเต็มขนาด และขนาดของภาพเต็มขนาด
+type LoupeShown = (image::RgbImage, (u32, u32), (u32, u32));
+
+/// ช่องขยาย 100% ผ่าน API
+fn loupe_of(lib: &Lib, args: Value) -> Result<LoupeShown, puri_core::AppError> {
+    let bytes = puri_core::api::render_loupe(&lib.app, args)?;
+    let n = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+    let (w, h) = (n(0), n(1));
+    assert_eq!(bytes.len(), 24 + (w * h * 4) as usize, "หัว 24 ไบต์ + RGBA");
+    let rgb = bytes[24..].as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    Ok((image::RgbImage::from_raw(w, h, rgb).unwrap(), (n(2), n(3)), (n(4), n(5))))
+}
+
+/// ต่างเฉลี่ยต่อช่องสีระหว่างภาพในช่องขยายกับส่วนของ `whole` ที่มุมซ้ายบน `at`
+fn patch_diff(patch: &image::RgbImage, whole: &image::RgbImage, at: (u32, u32)) -> f64 {
+    let (w, h) = patch.dimensions();
+    let part = image::imageops::crop_imm(whole, at.0, at.1, w, h).to_image();
+    patch.as_raw().iter().zip(part.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>()
+        / patch.as_raw().len() as f64
+}
+
+#[test]
+fn edit_loupe_shows_the_pixels_of_the_exported_file_at_full_size() {
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-10 ช่องขยาย");
+    std::fs::create_dir_all(&root).unwrap();
+    // ตาราง 40 พิกเซลสลับสี + ไล่ระดับ: ช่องที่เลื่อนผิดไปไม่กี่พิกเซลต่างจากของจริงชัดเจน
+    let scene = image::RgbImage::from_fn(1500, 1000, |x, y| {
+        let on = (x / 40 + y / 40) % 2 == 0;
+        let (gx, gy) = ((x * 90 / 1500) as u8, (y * 90 / 1000) as u8);
+        if on {
+            image::Rgb([60 + gx, 150 - gy, 90])
+        } else {
+            image::Rgb([150 - gx, 70 + gy, 120])
+        }
+    });
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 97).encode_image(&scene).unwrap();
+    std::fs::write(root.join("grid.jpg"), &bytes).unwrap();
+    lib.import(&root, "single_event", |_| true);
+    let before = tree_state(&root);
+    let id = lib.photo_id("grid.jpg");
+
+    // หมุน 90° + ตัด + แสง + ลดนอยส์ + ความคม — ทั้งหมดคิดเฉพาะส่วนที่ขอ (ไม่ต้องวาดทั้งภาพ)
+    let settings = json!({
+        "rotate": 90, "crop": { "x": 0.1, "y": 0.2, "w": 0.6, "h": 0.5 },
+        "adjust": { "exposure": 0.4, "denoise": { "luminance": 40.0, "color": 30.0 },
+                    "sharpen": { "amount": 80.0, "radius": 1.0, "detail": 25.0, "masking": 0.0 } }
+    });
+    let ask = |x: f64, y: f64, adjust: bool| {
+        json!({ "photoId": id, "source": "original", "settings": settings, "x": x, "y": y,
+                "width": 200, "height": 120, "adjust": adjust })
+    };
+    let (patch, at, full) = loupe_of(&lib, ask(0.3, 0.7, true)).unwrap();
+    assert_eq!(patch.dimensions(), (200, 120));
+    assert_eq!(full, (600, 750), "ขนาดของภาพที่บันทึกเต็มขนาด: หมุนแล้ว 1000×1500 ตัดเหลือ 60% × 50%");
+    assert_eq!(at, (80, 465), "ช่องอยู่รอบจุด (0.3, 0.7) ของภาพที่ตัดแล้ว");
+
+    // บันทึกแล้วส่งออกเต็มขนาด: ส่วนเดียวกันของไฟล์ = ภาพในช่อง (ไฟล์เข้ารหัส JPEG จึงต่างได้เล็กน้อย)
+    lib.call("save_photo_edit", json!({ "photoId": id, "settings": settings }));
+    let dest = lib.tmp.path().join("ส่งออกเทียบช่องขยาย");
+    std::fs::create_dir_all(&dest).unwrap();
+    let plan = lib
+        .call("preview_export", json!({ "selection": { "kind": "explicit", "photoIds": [id] }, "destination": dest }));
+    lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
+    lib.run_jobs();
+    let out = image::load_from_memory(&std::fs::read(dest.join("grid.jpg")).unwrap()).unwrap().to_rgb8();
+    assert_eq!(out.dimensions(), full);
+    let same = patch_diff(&patch, &out, at);
+    let shifted = patch_diff(&patch, &out, (at.0 + 6, at.1));
+    eprintln!("ช่องขยายเทียบไฟล์ส่งออก: ตรง {same:.2} เลื่อน 6 พิกเซล {shifted:.2}");
+    assert!(same < 2.0, "ช่องขยายต้องเท่ากับส่วนเดียวกันของไฟล์ที่ส่งออก: ต่างเฉลี่ย {same:.2}");
+    assert!(shifted > same * 4.0, "และต้องเป็นตำแหน่งนั้นจริง: ตรง {same:.2} เลื่อน 6 พิกเซล {shifted:.2}");
+
+    // มุมภาพ: ช่องชิดขอบ ไม่เลยออกนอกภาพ · ภาพก่อนปรับ = ส่วนเดียวกันที่ยังไม่ได้ปรับแสง (มืดกว่า)
+    let (corner, corner_at, _) = loupe_of(&lib, ask(1.0, 1.0, true)).unwrap();
+    assert_eq!((corner.dimensions(), corner_at), ((200, 120), (400, 630)));
+    assert!(patch_diff(&corner, &out, corner_at) < 2.0);
+    let (plain, plain_at, _) = loupe_of(&lib, ask(0.3, 0.7, false)).unwrap();
+    assert_eq!(plain_at, at);
+    let mean = |img: &image::RgbImage| img.as_raw().iter().map(|v| *v as f64).sum::<f64>() / img.as_raw().len() as f64;
+    assert!(mean(&patch) > mean(&plain) + 8.0, "ก่อนปรับ {:.1} หลังปรับ {:.1}", mean(&plain), mean(&patch));
+
+    // ปิดช่อง (คืนหน่วยความจำ) แล้วเปิดใหม่ได้ภาพเดิม · ปิดช่องของรูปที่ไม่ได้เปิดไม่มีผล
+    lib.call("close_loupe", json!({ "photoId": new_id() }));
+    lib.call("close_loupe", json!({ "photoId": id }));
+    let (again, again_at, _) = loupe_of(&lib, ask(0.3, 0.7, true)).unwrap();
+    assert!(again == patch && again_at == at);
+
+    // คำขอที่ไม่ถูกต้อง
+    let mut bad = ask(0.5, 0.5, true);
+    bad["width"] = json!(0);
+    assert_eq!(loupe_of(&lib, bad).unwrap_err().code, "INVALID_INPUT");
+    let mut bad = ask(0.5, 0.5, true);
+    bad["height"] = json!(5000);
+    assert_eq!(loupe_of(&lib, bad).unwrap_err().code, "INVALID_INPUT");
+    let mut bad = ask(0.5, 0.5, true);
+    bad["settings"]["adjust"]["denoise"]["color"] = json!(500.0);
+    assert_eq!(loupe_of(&lib, bad).unwrap_err().code, "INVALID_INPUT");
+    let mut bad = ask(0.5, 0.5, true);
+    bad["photoId"] = json!(new_id());
+    assert_eq!(loupe_of(&lib, bad).unwrap_err().code, "NOT_FOUND");
+    assert_eq!(tree_state(&root), before, "ช่องขยายไม่แตะไฟล์ต้นฉบับ");
+}
+
 #[test]
 fn edit_paste_to_many_photos_replaces_only_the_chosen_parts() {
     let lib = Lib::new();
@@ -2693,6 +2798,15 @@ fn raw_files_are_imported_on_request_developed_edited_and_exported_as_jpeg() {
     assert_eq!((details["raw"].as_bool(), details["thumbStatus"].as_str()), (Some(true), Some("ready")));
     assert_eq!(lib.call("get_photo_details", json!({ "photoId": lib.photo_id("A001.jpg") }))["raw"], false);
     assert!(!arr(&details["faces"]).is_empty(), "วิเคราะห์ใบหน้าจากภาพที่ล้างแล้ว: {details}");
+    // ช่องขยาย 100% ของไฟล์ RAW: ภาพที่ล้างแล้วเต็มขนาด ตั้งตรง ตรงกับภาพที่แสดง
+    let ask = json!({ "photoId": raw_id, "source": "original", "settings": {}, "x": 0.5, "y": 0.5, "width": 400, "height": 400 });
+    let (patch, at, full) = loupe_of(&lib, ask).unwrap();
+    assert_eq!((patch.dimensions(), at, full), ((64, 96), (0, 0), (64, 96)));
+    let shown = image::load_from_memory(&puri_core::api::asset(&lib.app, &format!("original/{raw_id}")).unwrap().bytes)
+        .unwrap()
+        .to_rgb8();
+    let same = patch_diff(&patch, &shown, (0, 0));
+    assert!(same < 2.0, "ช่องขยายของ RAW ต่างจากภาพที่แสดงเฉลี่ย {same:.2}");
 
     // UI เปิดไฟล์ RAW ไม่ได้: ภาพย่อ "ต้นฉบับ" และครอปใบหน้าเป็น JPEG ที่ล้างแล้ว ตั้งตรง
     let asset = |path: String| puri_core::api::asset(&lib.app, &path).unwrap();
@@ -2905,6 +3019,13 @@ fn raw_and_jpeg_of_one_shot_become_one_photo_edited_from_the_raw() {
     let rgb = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().to_rgb8();
     let frame_img = rgb(&asset(format!("rawframe/{id}")));
     assert_eq!(frame_img.dimensions(), jpeg_dims);
+    // ช่องขยาย 100% ของรูปคู่: ภาพจาก RAW ในกรอบของ JPEG เต็มขนาด (ภาพเล็กกว่าช่อง = ได้ทั้งภาพ) ตรงกับภาพต้นทางของหน้าแต่งภาพ
+    let ask =
+        json!({ "photoId": id, "source": "rawframe", "settings": {}, "x": 0.5, "y": 0.5, "width": 400, "height": 400 });
+    let (patch, at, full) = loupe_of(&lib, ask).unwrap();
+    assert_eq!((patch.dimensions(), at, full), (jpeg_dims, (0, 0), jpeg_dims));
+    let same = patch_diff(&patch, &frame_img, (0, 0));
+    assert!(same < 2.0, "ช่องขยายของรูปคู่ต่างจากภาพต้นทางเฉลี่ย {same:.2}");
 
     // แต่ง: ค่าที่ไม่ได้แต่งของรูปคู่คือค่าเริ่มต้น — แต่งต่อจากนั้นได้ภาพจาก RAW ที่แทบเท่ากับ JPEG (+ ที่ปรับ)
     let original = rgb(&asset(format!("original/{id}")));

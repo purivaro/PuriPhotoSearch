@@ -854,7 +854,35 @@ pub fn apply_profile_in_frame(img: DynamicImage, a: &Adjust, profile: Profile, l
 /// · `long` ตาม [`apply_profile_in_frame`] · Vignette คิดตามขนาดนี้ (ภาพนี้คือกรอบที่ตัดแล้วทั้งกรอบ)
 /// · แบ่งแถวให้ทุกแกน (แต่ละพิกเซลคิดแยกกัน ผลเท่ากับแกนเดียวทุกบิต)
 pub fn apply_pixels(raw: &mut [u8], width: usize, height: usize, n: usize, a: &Adjust, profile: Profile, long: f64) {
+    apply_pixels_placed(raw, width, height, n, a, profile, Placement { long, x: 0, y: 0, width, height });
+}
+
+/// ที่อยู่ของพิกเซลที่ส่งมาในภาพที่ตัดแล้วทั้งกรอบ — ช่องขยาย 100% (DECISIONS ข้อ 49) วาดเฉพาะส่วนหนึ่งของภาพ
+/// แต่ Vignette ต้องคิดจากทั้งกรอบ
+#[derive(Debug, Clone, Copy)]
+pub struct Placement {
+    /// ด้านยาวของกรอบก่อนตัด ([`apply_profile_in_frame`])
+    pub long: f64,
+    /// มุมซ้ายบนของส่วนนี้ในภาพที่ตัดแล้ว (พิกเซล)
+    pub x: usize,
+    pub y: usize,
+    /// ขนาดของภาพที่ตัดแล้วทั้งภาพ (พิกเซล)
+    pub width: usize,
+    pub height: usize,
+}
+
+/// [`apply_pixels`] บนส่วนหนึ่งของภาพที่ตัดแล้ว: ทุกขั้นเหมือนกัน · Vignette คิดตามตำแหน่งในภาพทั้งภาพ
+pub fn apply_pixels_placed(
+    raw: &mut [u8],
+    width: usize,
+    height: usize,
+    n: usize,
+    a: &Adjust,
+    profile: Profile,
+    at: Placement,
+) {
     use rayon::prelude::*;
+    let long = at.long;
     if a.is_neutral() || width == 0 || raw.len() < width * height * n {
         return;
     }
@@ -865,7 +893,7 @@ pub fn apply_pixels(raw: &mut [u8], width: usize, height: usize, n: usize, a: &A
     let curves = a.curves_for(profile);
     let vignette = a.vignette.amount != 0.0;
     let only_curves = !a.per_pixel() && !vignette;
-    let (w, h) = (width as f64, height as f64);
+    let (w, h) = (at.width as f64, at.height as f64);
     // ตารางสามช่องที่ปัดเป็น 0–255 แล้ว: กรณีไม่ปรับสีต่อพิกเซล ใช้ตารางตรง ๆ เร็วที่สุด
     let table: [[u8; 256]; 3] = curves.map(|t| t.map(|v| (v * 255.0).round() as u8));
     raw[..width * height * n].par_chunks_exact_mut(width * n).enumerate().for_each(|(row, line)| {
@@ -874,7 +902,11 @@ pub fn apply_pixels(raw: &mut [u8], width: usize, height: usize, n: usize, a: &A
             let out = if only_curves {
                 [table[0][v[0] as usize], table[1][v[1] as usize], table[2][v[2] as usize]]
             } else {
-                let t = if vignette { a.vignette.weight(col as f64 + 0.5, row as f64 + 0.5, w, h) } else { 0.0 };
+                let t = if vignette {
+                    a.vignette.weight((at.x + col) as f64 + 0.5, (at.y + row) as f64 + 0.5, w, h)
+                } else {
+                    0.0
+                };
                 a.pixel_at(&curves, v, t)
             };
             px[..3].copy_from_slice(&out);

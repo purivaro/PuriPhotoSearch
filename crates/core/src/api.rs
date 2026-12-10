@@ -327,6 +327,11 @@ enum Command {
 
     PreviewWhiteBalance(crate::preview::PointRequest),
     PreviewAutoLight(crate::preview::PointRequest),
+    /// ปิดช่องขยาย 100% ของหน้าแต่งภาพ: คืนหน่วยความจำของภาพเต็มขนาด (DECISIONS ข้อ 49)
+    #[serde(rename_all = "camelCase")]
+    CloseLoupe {
+        photo_id: String,
+    },
     /// คัดก่อนแต่ง (DECISIONS ข้อ 33): flag ไม่ส่ง/null = ล้างกลับเป็นยังไม่คัด
     SetPhotoFlags {
         selection: export::SelectionSpec,
@@ -485,6 +490,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "restore_suggestions",
     "preview_white_balance",
     "preview_auto_light",
+    "close_loupe",
     "set_photo_flags",
     "get_cull_status",
     "start_cull_analysis",
@@ -712,6 +718,10 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         }
         PreviewWhiteBalance(r) => ok(crate::preview::white_balance(app, &r)?),
         PreviewAutoLight(r) => ok(crate::preview::auto(app, &r)?),
+        CloseLoupe { photo_id } => {
+            crate::preview::close_loupe(app, &photo_id);
+            ok(())
+        }
         SetPhotoFlags { selection, flag } => ok(crate::picks::set(app, &selection, flag)?),
         GetCullStatus { event_id } => ok(crate::cull::status(app, &event_id)?),
         StartCullAnalysis { event_id } => ok(crate::cull::analyze(app, &event_id)?),
@@ -737,6 +747,13 @@ pub fn asset(app: &App, request_path: &str) -> Result<Asset> {
 
 /// ภาพตัวอย่างสดของหน้าแต่งภาพหนึ่งเฟรม (DECISIONS ข้อ 30): พิกเซล RGBA — เปลือก Tauri ส่งเป็น bytes ผ่าน IPC
 /// ส่วน dev bridge ส่งทาง HTTP · `args` แบบ [`crate::preview::Request`]
+/// ช่องขยาย 100% ของหน้าแต่งภาพ (DECISIONS ข้อ 49): หัว 24 ไบต์ ([`crate::preview::Loupe::into_bytes`]) ตามด้วยพิกเซล RGBA
+pub fn render_loupe(app: &App, args: Value) -> Result<Vec<u8>> {
+    let req: crate::preview::LoupeRequest =
+        serde_json::from_value(args).map_err(|e| AppError::invalid(format!("คำขอช่องขยายไม่ถูกต้อง: {e}")))?;
+    Ok(crate::preview::loupe(app, &req)?.into_bytes())
+}
+
 pub fn render_preview(app: &App, args: Value) -> Result<Vec<u8>> {
     let req: crate::preview::Request =
         serde_json::from_value(args).map_err(|e| AppError::invalid(format!("คำขอภาพตัวอย่างไม่ถูกต้อง: {e}")))?;

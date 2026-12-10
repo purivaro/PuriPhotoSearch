@@ -6,6 +6,8 @@
 //! ตัวเดียวกับไฟล์ที่ส่งออก · ทุกขั้นแบ่งแถวให้ทุกแกน
 //!
 //! หลอดดูดสี (สมดุลแสงขาวจากจุดสีเทา) และปรับอัตโนมัติคิดจากภาพต้นทางเดียวกันนี้
+//!
+//! ช่องขยาย 100% ([`loupe`] — DECISIONS ข้อ 49) ใช้ภาพเต็มขนาดของรูปแทน: ส่วนเล็ก ๆ ของภาพที่จะบันทึก พิกเซลต่อพิกเซล
 
 use crate::adjust::{Adjust, Profile};
 use crate::edit::{EditSettings, Geometry, Rect};
@@ -84,6 +86,8 @@ pub(crate) struct Source {
     key: (String, SourceKind, String),
     profile: Profile,
     levels: Mutex<Vec<Arc<RgbImage>>>,
+    /// ช่องขยาย 100%: ภาพที่แต่งแล้วทั้งภาพล่าสุด (ค่าที่แต่งเป็น JSON, พิกเซล RGBA) — ใช้เมื่อการแต่งต้องคิดจากทั้งภาพ
+    whole: Mutex<Option<(String, Arc<Vec<u8>>)>>,
 }
 
 impl Source {
@@ -150,9 +154,55 @@ fn source(app: &App, photo_id: &str, kind: SourceKind) -> Result<Arc<Source>> {
     } else {
         Profile::Display
     };
-    let source = Arc::new(Source { key, profile, levels: Mutex::new(vec![Arc::new(img)]) });
+    let source = Arc::new(Source { key, profile, levels: Mutex::new(vec![Arc::new(img)]), whole: Mutex::new(None) });
     *app.editor_source.lock().unwrap_or_else(|e| e.into_inner()) = Some(source.clone());
+    // เปลี่ยนรูปแล้ว: ภาพเต็มขนาดของรูปก่อนหน้าไม่ใช้อีก
+    let mut full = app.editor_full.lock().unwrap_or_else(|e| e.into_inner());
+    if full.as_ref().is_some_and(|f| f.key != source.key) {
+        *full = None;
+    }
     Ok(source)
+}
+
+/// ภาพเต็มขนาดของรูป (ช่องขยาย 100%): ไฟล์ของรูปถอดทุกพิกเซล · RAW ล้างเต็มขนาดเป็นโทนตั้งต้น · แต่งจาก RAW คู่ =
+/// ภาพจาก RAW ในกรอบของ JPEG เต็มขนาด — ภาพเดียวกับที่ไฟล์ส่งออกเริ่มต้น (ไม่ใช่ภาพย่อที่ตัวอย่างสดใช้) · เก็บไว้รูปเดียว
+fn full_source(app: &App, photo_id: &str, kind: SourceKind) -> Result<Arc<Source>> {
+    let (revision, path) = {
+        let conn = app.db();
+        let revision: String = conn
+            .query_row("SELECT current_revision_id FROM photos WHERE id = ?1", [photo_id], |r| r.get(0))
+            .map_err(|_| AppError::not_found("รูป"))?;
+        (revision, crate::catalog::photo_path(&conn, photo_id)?)
+    };
+    let key = (photo_id.to_string(), kind, revision);
+    if let Some(s) = app.editor_full.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.key == key) {
+        return Ok(s.clone());
+    }
+    let (img, profile) = match kind {
+        SourceKind::Rawframe => {
+            crate::pair::ensure_start(app, photo_id)?;
+            let (base, _) = { crate::assets::raw_frame_base(&app.db(), photo_id)? };
+            let raw = crate::media::read_file(&base.raw_path).map_err(|_| AppError::source_unavailable())?;
+            let plain = EditSettings { from_raw: true, ..Default::default() };
+            (crate::pair::render(&raw, &base, &plain, u32::MAX)?, Profile::Raw)
+        }
+        SourceKind::Original => {
+            let path = std::path::Path::new(&path);
+            let bytes = crate::media::read_file(path).map_err(|_| AppError::source_unavailable())?;
+            (crate::media::decode_upright(&bytes, u32::MAX)?.into_rgb8(), crate::assets::profile_of(path))
+        }
+    };
+    let source = Arc::new(Source { key, profile, levels: Mutex::new(vec![Arc::new(img)]), whole: Mutex::new(None) });
+    *app.editor_full.lock().unwrap_or_else(|e| e.into_inner()) = Some(source.clone());
+    Ok(source)
+}
+
+/// ปิดช่องขยาย 100% ของรูป: คืนหน่วยความจำของภาพเต็มขนาด (ถ้าช่องของรูปอื่นเปิดไปแล้ว ไม่แตะ)
+pub fn close_loupe(app: &App, photo_id: &str) {
+    let mut full = app.editor_full.lock().unwrap_or_else(|e| e.into_inner());
+    if full.as_ref().is_some_and(|f| f.key.0 == photo_id) {
+        *full = None;
+    }
 }
 
 /// เรขาคณิตของส่วนที่เห็น: ภาพต้นทาง → หมุน/เอียงตามที่แต่ง → ส่วน `view`
@@ -265,12 +315,206 @@ pub fn render(app: &App, req: &Request) -> Result<Vec<u8>> {
 /// ภาพตัวอย่างจากภาพต้นทางในหน่วยความจำ — เหมือน [`render`] โดยไม่อ่านฐานข้อมูล (เทสต์ `tests/preview_parity.rs`)
 #[doc(hidden)]
 pub fn render_image(src: &RgbImage, profile: Profile, req: &Request) -> Vec<u8> {
-    let source = Source {
-        key: (String::new(), req.source, String::new()),
+    render_from(&memory_source(src, profile), req)
+}
+
+fn memory_source(src: &RgbImage, profile: Profile) -> Source {
+    Source {
+        key: (String::new(), SourceKind::Original, String::new()),
         profile,
         levels: Mutex::new(vec![Arc::new(src.clone())]),
+        whole: Mutex::new(None),
+    }
+}
+
+// ───────────────────────── ช่องขยาย 100% ─────────────────────────
+
+/// คำขอช่องขยาย 100% (DECISIONS ข้อ 49): ส่วน `width`×`height` พิกเซลของภาพที่แต่งเต็มขนาด รอบจุด (`x`, `y`)
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoupeRequest {
+    pub photo_id: String,
+    pub source: SourceKind,
+    pub settings: EditSettings,
+    /// จุดกลางของช่อง เป็นสัดส่วนของภาพที่ตัดแล้ว
+    pub x: f64,
+    pub y: f64,
+    /// ขนาดช่อง เป็นพิกเซลของภาพเต็มขนาด
+    pub width: u32,
+    pub height: u32,
+    /// false = ภาพก่อนปรับ
+    #[serde(default = "yes")]
+    pub adjust: bool,
+}
+
+/// ส่วนของภาพที่แต่งเต็มขนาด พิกเซลต่อพิกเซล
+pub struct Loupe {
+    /// RGBA ขนาด `width`×`height`
+    pub pixels: Vec<u8>,
+    /// ขนาดที่ได้ (เล็กกว่าที่ขอเมื่อภาพเล็กกว่าช่อง)
+    pub width: u32,
+    pub height: u32,
+    /// มุมซ้ายบนของช่องในภาพที่แต่งเต็มขนาด (ชิดขอบแล้วไม่เลยออกนอกภาพ)
+    pub x: u32,
+    pub y: u32,
+    /// ขนาดของภาพที่แต่งเต็มขนาด
+    pub full: (u32, u32),
+}
+
+impl Loupe {
+    /// หัว 24 ไบต์ (กว้าง สูง x y กว้างเต็ม สูงเต็ม — u32 little-endian) ตามด้วยพิกเซล
+    pub fn into_bytes(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(24 + self.pixels.len());
+        for v in [self.width, self.height, self.x, self.y, self.full.0, self.full.1] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend(self.pixels);
+        out
+    }
+}
+
+/// ช่องขยาย 100% ของรูป จากภาพเต็มขนาด
+pub fn loupe(app: &App, req: &LoupeRequest) -> Result<Loupe> {
+    if req.width == 0 || req.height == 0 || req.width > LOUPE_MAX || req.height > LOUPE_MAX {
+        return Err(AppError::invalid("ขนาดช่องขยายไม่ถูกต้อง"));
+    }
+    if !req.x.is_finite() || !req.y.is_finite() {
+        return Err(AppError::invalid("ตำแหน่งของช่องขยายไม่ถูกต้อง"));
+    }
+    req.settings.validate()?;
+    let src = full_source(app, &req.photo_id, req.source)?;
+    let mut req = req.clone();
+    req.settings.from_raw = req.source == SourceKind::Rawframe;
+    // ภาพน้ำหนักของ Mask ตัวคน/ท้องฟ้า และฉากที่เติมไว้ (เหมือน [`render`]) — ยังไม่ครบ = อย่าเก็บภาพทั้งภาพไว้ใช้ซ้ำ
+    let complete = crate::subject::prepare(app, &req.photo_id, &mut req.settings, false);
+    Ok(loupe_from(&src, &req, complete))
+}
+
+/// ภาพเต็มขนาดในหน่วยความจำสำหรับช่องขยาย 100% — เหมือน [`loupe`] โดยไม่อ่านฐานข้อมูล (เครื่องมือวัด
+/// `examples/denoise_probe.rs`)
+#[doc(hidden)]
+pub struct LoupeSource(Source);
+
+impl LoupeSource {
+    pub fn new(img: RgbImage, profile: Profile) -> Self {
+        LoupeSource(Source {
+            key: (String::new(), SourceKind::Original, String::new()),
+            profile,
+            levels: Mutex::new(vec![Arc::new(img)]),
+            whole: Mutex::new(None),
+        })
+    }
+
+    pub fn loupe(&self, req: &LoupeRequest) -> Loupe {
+        loupe_from(&self.0, req, true)
+    }
+}
+
+/// ขนาดช่องสูงสุด (พิกเซล)
+const LOUPE_MAX: u32 = 2048;
+
+/// วาดเฉพาะส่วนที่ขอ พร้อมขอบเผื่อเท่าที่พิกเซลรอบ ๆ มีผล (ลดนอยส์ ความคม Texture Clarity) แล้วตัดขอบทิ้ง —
+/// ผลเท่ากับตัดส่วนเดียวกันจากภาพที่วาดทั้งภาพ · การแต่งที่คิดจากทั้งภาพหรือทั้งใบหน้า (Dehaze ปรับเฉพาะส่วน รีทัช) วาดทั้งภาพ
+/// แล้วเก็บไว้ (`keep`) ให้เลื่อนช่องได้ทันที
+fn loupe_from(src: &Source, req: &LoupeRequest, keep: bool) -> Loupe {
+    let s = &req.settings;
+    let (sw, sh) = src.size();
+    let og = Geometry::new(sw, sh, s);
+    let (rw, rh) = if s.rotate % 180 == 90 { (sh, sw) } else { (sw, sh) };
+    let crop = s.crop.unwrap_or(FULL);
+    // ขนาดและตำแหน่งของภาพที่บันทึก แบบเดียวกับ `edit::render_geometry` (ไม่เอียง = ตัดตามพิกเซลตรง ๆ)
+    let (ow, oh) = og.output_size();
+    let aligned = s.straighten == 0.0;
+    let (x0, y0) = if aligned {
+        (((crop.x * rw as f64).round() as u32).min(rw - 1), ((crop.y * rh as f64).round() as u32).min(rh - 1))
+    } else {
+        (0, 0)
     };
-    render_from(&source, req)
+    let (ow, oh) = if aligned { (ow.min(rw - x0), oh.min(rh - y0)) } else { (ow, oh) };
+    let long = og.frame_long(ow, oh);
+    // ช่องที่ขอ ชิดขอบภาพ
+    let (pw, ph) = (req.width.min(ow), req.height.min(oh));
+    let place = |c: f64, p: u32, o: u32| (c * o as f64 - p as f64 / 2.0).round().clamp(0.0, (o - p) as f64) as u32;
+    let (px0, py0) = (place(req.x, pw, ow), place(req.y, ph, oh));
+    let a = &s.adjust;
+    let local = s.has_masks() || s.has_retouch();
+    let margin = match crate::local::reach(a, long) {
+        Some(px) if req.adjust && !local => Some(px + crate::denoise::reach(long, &a.denoise)),
+        _ if !req.adjust => Some(0),
+        _ => None,
+    };
+    // ส่วนที่วาด (พิกเซลของภาพที่บันทึก)
+    let (mx, my, mw, mh) = match margin {
+        Some(m) => {
+            let m = m as u32;
+            // จุดเริ่มตรงขอบบล็อกของ Texture/Clarity: ผลเท่ากับคิดทั้งภาพทุกบิต
+            let grid = if req.adjust { crate::local::grid(a, long) as u32 } else { 1 };
+            let (ax, ay) = (px0.saturating_sub(m) / grid * grid, py0.saturating_sub(m) / grid * grid);
+            let (bx, by) = ((px0 + pw).saturating_add(m).min(ow), (py0 + ph).saturating_add(m).min(oh));
+            (ax, ay, bx - ax, by - ay)
+        }
+        None => (0, 0, ow, oh),
+    };
+    let draw = || -> Vec<u8> {
+        let view = if aligned {
+            Rect {
+                x: (x0 + mx) as f64 / rw as f64,
+                y: (y0 + my) as f64 / rh as f64,
+                w: mw as f64 / rw as f64,
+                h: mh as f64 / rh as f64,
+            }
+        } else {
+            Rect {
+                x: crop.x + mx as f64 / ow as f64 * crop.w,
+                y: crop.y + my as f64 / oh as f64 * crop.h,
+                w: mw as f64 / ow as f64 * crop.w,
+                h: mh as f64 / oh as f64 * crop.h,
+            }
+        };
+        let g = view_geometry((sw, sh), s, view);
+        let (w, h) = (mw as usize, mh as usize);
+        let retouch = s.retouch.as_ref().filter(|_| req.adjust);
+        let removals: &[_] = if req.adjust { &s.removals } else { &[] };
+        let mut px = sample(src, &g, w, h, retouch, removals);
+        if req.adjust {
+            let at = crate::adjust::Placement {
+                long,
+                x: mx as usize,
+                y: my as usize,
+                width: ow as usize,
+                height: oh as usize,
+            };
+            crate::adjust::apply_pixels_placed(&mut px, w, h, 4, a, src.profile, at);
+            crate::retouch::smooth_faces(&mut px, w, h, 4, &g, retouch);
+            crate::masks::apply(&mut px, w, h, 4, &g, &s.masks);
+        }
+        px
+    };
+    let drawn: Arc<Vec<u8>> = if margin.is_none() {
+        let key = serde_json::to_string(s).unwrap_or_default();
+        let mut whole = src.whole.lock().unwrap_or_else(|e| e.into_inner());
+        match whole.as_ref().filter(|(k, _)| *k == key) {
+            Some((_, px)) => px.clone(),
+            None => {
+                // ทิ้งภาพเดิมก่อนวาดใหม่ ไม่ถือสองภาพพร้อมกัน
+                *whole = None;
+                let px = Arc::new(draw());
+                if keep {
+                    *whole = Some((key, px.clone()));
+                }
+                px
+            }
+        }
+    } else {
+        Arc::new(draw())
+    };
+    let (dx, dy) = ((px0 - mx) as usize, (py0 - my) as usize);
+    let mut pixels = vec![0u8; (pw * ph * 4) as usize];
+    for (row, line) in pixels.chunks_exact_mut(pw as usize * 4).enumerate() {
+        let i = ((dy + row) * mw as usize + dx) * 4;
+        line.copy_from_slice(&drawn[i..i + pw as usize * 4]);
+    }
+    Loupe { pixels, width: pw, height: ph, x: px0, y: py0, full: (ow, oh) }
 }
 
 /// ส่วนที่ไม่ต้องใช้ฐานข้อมูล (เทสต์เทียบกับ [`crate::edit::render_with`] ได้ตรง ๆ)
@@ -450,7 +694,12 @@ mod tests {
 
     fn test_source(w: u32, h: u32, profile: Profile) -> Source {
         let img = RgbImage::from_raw(w, h, crate::local::test_image(w as usize, h as usize)).unwrap();
-        Source { key: ("p".into(), SourceKind::Original, "r".into()), profile, levels: Mutex::new(vec![Arc::new(img)]) }
+        Source {
+            key: ("p".into(), SourceKind::Original, "r".into()),
+            profile,
+            levels: Mutex::new(vec![Arc::new(img)]),
+            whole: Mutex::new(None),
+        }
     }
 
     fn request(settings: EditSettings, width: u32, height: u32, view: Rect) -> Request {
@@ -495,6 +744,150 @@ mod tests {
             let shown = render_from(&src, &request(s.clone(), saved.width(), saved.height(), FULL));
             assert_eq!(shown, saved.into_raw(), "หมุน {rotate}");
         }
+    }
+
+    /// ภาพทดสอบที่มีนอยส์ (ลดนอยส์และความคมมีงานทำ)
+    fn noisy_source(w: u32, h: u32, profile: Profile) -> Source {
+        let mut px = crate::local::test_image(w as usize, h as usize);
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for v in px.iter_mut() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let n = ((state >> 33) % 23) as i32 - 11;
+            *v = (*v as i32 + n).clamp(0, 255) as u8;
+        }
+        Source {
+            key: ("p".into(), SourceKind::Original, "r".into()),
+            profile,
+            levels: Mutex::new(vec![Arc::new(RgbImage::from_raw(w, h, px).unwrap())]),
+            whole: Mutex::new(None),
+        }
+    }
+
+    fn loupe_request(settings: EditSettings, x: f64, y: f64) -> LoupeRequest {
+        LoupeRequest {
+            photo_id: "p".into(),
+            source: SourceKind::Original,
+            settings,
+            x,
+            y,
+            width: 200,
+            height: 160,
+            adjust: true,
+        }
+    }
+
+    /// ส่วนเดียวกันของภาพที่บันทึก (RGBA)
+    fn cut(saved: &image::RgbaImage, l: &Loupe) -> Vec<u8> {
+        image::imageops::crop_imm(saved, l.x, l.y, l.width, l.height).to_image().into_raw()
+    }
+
+    fn detail_settings() -> Adjust {
+        Adjust {
+            exposure: 0.3,
+            contrast: 15.0,
+            saturation: 10.0,
+            texture: 30.0,
+            clarity: 25.0,
+            vignette: crate::adjust::Vignette { amount: -60.0, ..Default::default() },
+            sharpen: crate::adjust::Sharpen { amount: 80.0, radius: 3.0, detail: 50.0, masking: 0.0 },
+            denoise: crate::adjust::Denoise { luminance: 60.0, detail: 50.0, color: 50.0 },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_loupe_is_the_same_part_of_the_saved_image_pixel_for_pixel() {
+        // ลดนอยส์ ความคม Texture Clarity Vignette — วาดเฉพาะส่วนพร้อมขอบเผื่อ = ตัดส่วนเดียวกันจากภาพที่บันทึกทั้งภาพ ทุกบิต
+        // ทั้งกลางภาพ มุมภาพ ภาพที่ตัด (กรอบตัดไม่ลงพิกเซลพอดี) และภาพที่หมุน
+        for profile in [Profile::Display, Profile::Raw] {
+            let src = noisy_source(1200, 800, profile);
+            let img = DynamicImage::ImageRgb8((*src.level(0)).clone());
+            let crops = [None, Some(Rect { x: 0.1037, y: 0.0521, w: 0.7013, h: 0.8108 })];
+            for (rotate, crop) in [(0, crops[0]), (0, crops[1]), (90, crops[1]), (180, crops[0]), (270, crops[1])] {
+                let s = EditSettings { rotate, crop, adjust: detail_settings(), ..Default::default() };
+                let saved = crate::edit::render_with(img.clone(), &s, profile).into_rgba8();
+                for (x, y) in [(0.5, 0.5), (0.0, 0.0), (1.0, 1.0), (0.31, 0.77), (0.93, 0.08)] {
+                    let got = loupe_from(&src, &loupe_request(s.clone(), x, y), true);
+                    assert_eq!(got.full, saved.dimensions(), "ขนาดภาพที่บันทึก");
+                    assert_eq!((got.width, got.height), (200, 160));
+                    assert!(got.pixels == cut(&saved, &got), "{profile:?} หมุน {rotate} ตัด {crop:?} จุด ({x}, {y})");
+                }
+                assert!(src.whole.lock().unwrap().is_none(), "ไม่ต้องวาดทั้งภาพ");
+            }
+        }
+        // แต่ละอย่างเดี่ยว ๆ: ขอบเผื่อของมันเองต้องพอ (ไม่ได้อาศัยขอบเผื่อของอย่างอื่น)
+        let src = noisy_source(1200, 800, Profile::Display);
+        let img = DynamicImage::ImageRgb8((*src.level(0)).clone());
+        let all = detail_settings();
+        let alone = [
+            Adjust { denoise: all.denoise, ..Default::default() },
+            Adjust { sharpen: all.sharpen, ..Default::default() },
+            Adjust { texture: all.texture, ..Default::default() },
+            Adjust { clarity: all.clarity, ..Default::default() },
+        ];
+        for adjust in alone {
+            let s = EditSettings { adjust, ..Default::default() };
+            let saved = crate::edit::render_with(img.clone(), &s, Profile::Display).into_rgba8();
+            let got = loupe_from(&src, &loupe_request(s.clone(), 0.5, 0.5), true);
+            assert!(got.pixels == cut(&saved, &got), "{:?}", s.adjust);
+        }
+    }
+
+    #[test]
+    fn the_loupe_draws_the_whole_image_when_an_edit_needs_it_and_reuses_it() {
+        // Dehaze (สีของหมอกจากทั้งภาพ) และปรับเฉพาะส่วนที่ใบหน้า: วาดทั้งภาพแล้วตัด — ตรงกับภาพที่บันทึก และเลื่อนช่องไม่วาดใหม่
+        let src = noisy_source(900, 600, Profile::Display);
+        let img = DynamicImage::ImageRgb8((*src.level(0)).clone());
+        let mask = crate::masks::Mask {
+            id: "m".into(),
+            area: crate::masks::Area::Faces { boxes: vec![[0.3, 0.2, 0.35, 0.5]], skin: false },
+            adjust: Adjust { exposure: 0.6, texture: -40.0, ..Default::default() },
+            amount: 100.0,
+            invert: false,
+            strokes: vec![],
+        };
+        let cases = [
+            EditSettings { adjust: Adjust { dehaze: 40.0, ..detail_settings() }, ..Default::default() },
+            EditSettings { adjust: detail_settings(), masks: vec![mask], ..Default::default() },
+        ];
+        for s in cases {
+            let saved = crate::edit::render_with(img.clone(), &s, Profile::Display).into_rgba8();
+            let first = loupe_from(&src, &loupe_request(s.clone(), 0.4, 0.45), true);
+            assert!(first.pixels == cut(&saved, &first));
+            let kept = src.whole.lock().unwrap().as_ref().map(|(_, px)| px.clone()).expect("เก็บภาพทั้งภาพไว้");
+            let second = loupe_from(&src, &loupe_request(s.clone(), 0.9, 0.1), true);
+            assert!(second.pixels == cut(&saved, &second));
+            let again = src.whole.lock().unwrap().as_ref().map(|(_, px)| px.clone()).unwrap();
+            assert!(Arc::ptr_eq(&kept, &again), "เลื่อนช่อง = ใช้ภาพเดิม");
+        }
+        // ภาพน้ำหนักของ Mask ยังไม่พร้อม (keep = false): ไม่เก็บไว้ใช้ซ้ำ
+        *src.whole.lock().unwrap() = None;
+        let s = EditSettings { adjust: Adjust { dehaze: 40.0, ..Default::default() }, ..Default::default() };
+        loupe_from(&src, &loupe_request(s, 0.5, 0.5), false);
+        assert!(src.whole.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn the_loupe_shows_the_plain_image_before_and_fits_small_or_tilted_images() {
+        let src = noisy_source(1200, 800, Profile::Display);
+        let img = DynamicImage::ImageRgb8((*src.level(0)).clone());
+        // ภาพก่อนปรับ = พิกเซลของภาพเดิม
+        let s = EditSettings { adjust: detail_settings(), ..Default::default() };
+        let before = loupe_from(&src, &LoupeRequest { adjust: false, ..loupe_request(s, 0.5, 0.5) }, true);
+        assert!(before.pixels == cut(&img.to_rgba8(), &before));
+        // ภาพที่ตัดเหลือเล็กกว่าช่อง: ได้ทั้งภาพที่ตัด
+        let s = EditSettings { crop: Some(Rect { x: 0.5, y: 0.5, w: 0.1, h: 0.1 }), ..Default::default() };
+        let small = loupe_from(&src, &loupe_request(s.clone(), 0.5, 0.5), true);
+        let saved = crate::edit::render_with(img.clone(), &s, Profile::Display).into_rgba8();
+        assert_eq!(((small.width, small.height), (small.x, small.y)), ((120, 80), (0, 0)));
+        assert!(small.pixels == saved.into_raw());
+        // ปรับเอียง: ภาพที่บันทึกสุ่มสีใหม่ (bilinear) — ช่องขยายสุ่มจุดเดียวกัน ต่างได้แค่การปัดเศษ
+        let s = EditSettings { straighten: 3.5, adjust: detail_settings(), ..Default::default() };
+        let saved = crate::edit::render_with(img, &s, Profile::Display).into_rgba8();
+        let tilted = loupe_from(&src, &loupe_request(s, 0.6, 0.4), true);
+        let want = cut(&saved, &tilted);
+        let worst = tilted.pixels.iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(worst <= 2, "ปรับเอียง: ต่างมากสุด {worst} ระดับ");
     }
 
     #[test]
@@ -563,6 +956,7 @@ mod tests {
             key: ("p".into(), SourceKind::Original, "r".into()),
             profile: Profile::Display,
             levels: Mutex::new(vec![Arc::new(img)]),
+            whole: Mutex::new(None),
         };
         let shown = render_from(&src, &Request { adjust: false, ..request(EditSettings::default(), 32, 32, FULL) });
         assert!(shown.as_chunks::<4>().0.iter().all(|p| (120..=136).contains(&p[0])), "{:?}", &shown[..8]);

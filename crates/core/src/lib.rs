@@ -97,6 +97,8 @@ pub struct App {
     pub(crate) match_state: Mutex<Option<review::MatchState>>,
     /// ภาพต้นทางของรูปที่กำลังแต่ง (ตัวอย่างสด — DECISIONS ข้อ 30)
     pub(crate) editor_source: Mutex<Option<Arc<preview::Source>>>,
+    /// ภาพเต็มขนาดของรูปที่กำลังแต่ง เมื่อเปิดช่องขยาย 100% (DECISIONS ข้อ 49) — ปิดช่องแล้วคืนหน่วยความจำ
+    pub(crate) editor_full: Mutex<Option<Arc<preview::Source>>>,
     /// ผู้ช่วย AI: รอบการคุยที่ยังอ่าน/ย้อนได้ (DECISIONS ข้อ 22)
     pub(crate) assistant: assistant::Assistant,
     /// ตัวเอง (สำหรับงานเบื้องหลังที่ต้องถือ App ไว้ เช่นรอบการคุยกับ AI)
@@ -148,6 +150,7 @@ impl App {
             face_vectors: Mutex::new(HashMap::new()),
             match_state: Mutex::new(None),
             editor_source: Mutex::new(None),
+            editor_full: Mutex::new(None),
             assistant: assistant::Assistant::default(),
             me: me.clone(),
             _lock: lock,

@@ -36,6 +36,41 @@ pub fn is_active(a: &Adjust) -> bool {
     a.texture != 0.0 || a.clarity != 0.0 || a.dehaze != 0.0 || a.sharpen.is_active()
 }
 
+/// ระยะ (พิกเซล) ที่พิกเซลรอบ ๆ มีผลต่อพิกเซลหนึ่งเมื่อใช้ค่าของ `a` — ช่องขยาย 100% (DECISIONS ข้อ 49) วาดเผื่อขอบเท่านี้
+/// · None = ต้องใช้ทั้งภาพ (Dehaze หาสีของหมอกจากทั้งภาพ)
+pub(crate) fn reach(a: &Adjust, long: f64) -> Option<usize> {
+    if a.dehaze != 0.0 {
+        return None;
+    }
+    // guided filter: เฉลี่ยกล่องรัศมี r สองรอบที่ความละเอียด 1/s แล้วขยายกลับ — เผื่อ 3r
+    let guided = |fraction: f64| 3 * radius(fraction, long) + 4;
+    let mut px = 0;
+    if a.texture != 0.0 {
+        px = px.max(guided(TEXTURE_RADIUS));
+    }
+    if a.clarity != 0.0 {
+        px = px.max(guided(CLARITY_RADIUS));
+    }
+    if a.sharpen.is_active() {
+        // เกาส์เซียน σ แล้วเกาส์เซียน 2σ ของส่วนต่าง: 3σ + 6σ
+        px += (a.sharpen.radius * long / SHARPEN_REFERENCE_LONG * 9.0).ceil() as usize + 2;
+    }
+    Some(px)
+}
+
+/// ขนาดบล็อก (พิกเซล) ที่ Texture/Clarity ของ `a` ย่อภาพก่อนคิด นับจากมุมซ้ายบน — ส่วนของภาพที่เริ่มตรงขอบบล็อก
+/// ได้ผลเท่ากับคิดทั้งภาพทุกบิต (ช่องขยาย 100% เลื่อนจุดเริ่มของส่วนที่วาดให้ตรง)
+pub(crate) fn grid(a: &Adjust, long: f64) -> usize {
+    let block = |on: bool, fraction: f64| if on { (radius(fraction, long) / 4).max(1) } else { 1 };
+    let (t, c) = (block(a.texture != 0.0, TEXTURE_RADIUS), block(a.clarity != 0.0, CLARITY_RADIUS));
+    // ตัวคูณร่วม: ตรงขอบบล็อกของทั้งสอง
+    if c % t == 0 {
+        c
+    } else {
+        t * c
+    }
+}
+
 /// ปรับในที่: `px` พิกเซลละ `stride` ไบต์ (3 = RGB, 4 = RGBA — ช่องที่สี่ไม่แตะ) · `long` = ด้านยาวของกรอบก่อนตัดเป็นพิกเซลของ `px`
 /// ([`crate::edit::Geometry::frame_long`] — ภาพที่ไม่ได้ตัดคือด้านยาวของ `px`)
 ///
@@ -237,6 +272,7 @@ impl Coeffs {
 /// guided filter ของความสว่างกับตัวเอง (เบลอแบบรักษาขอบ) ที่รัศมี `fraction` ของด้านยาว — คิดที่ความละเอียด 1/s
 fn smooth(y: &[f32], w: usize, h: usize, long: f64, fraction: f64, eps: f64) -> Coeffs {
     let r = radius(fraction, long);
+    // ขนาดบล็อกเดียวกับ [`grid`]
     let s = (r / 4).max(1);
     let (low, wl, hl) = shrink(y, w, h, s);
     let rl = ((r as f64 / s as f64).round() as usize).max(1);

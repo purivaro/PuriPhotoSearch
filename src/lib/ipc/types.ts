@@ -641,6 +641,35 @@ export interface PreviewRequest {
   show: string | null;
 }
 
+/** คำขอช่องขยาย 100% (DECISIONS ข้อ 49): ส่วน `width`×`height` พิกเซลของภาพที่แต่งเต็มขนาด รอบจุด (`x`, `y`) */
+export interface LoupeRequest {
+  photoId: Id;
+  source: PreviewSource;
+  settings: EditSettings;
+  /** จุดกลางของช่อง เป็นสัดส่วนของภาพที่ตัดแล้ว */
+  x: number;
+  y: number;
+  /** ขนาดช่อง เป็นพิกเซลของภาพเต็มขนาด */
+  width: number;
+  height: number;
+  /** false = ภาพก่อนปรับ */
+  adjust: boolean;
+}
+
+/** ส่วนของภาพที่แต่งเต็มขนาด พิกเซลต่อพิกเซล */
+export interface LoupeImage {
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  /** ขนาดที่ได้ (เล็กกว่าที่ขอเมื่อภาพเล็กกว่าช่อง) */
+  width: number;
+  height: number;
+  /** มุมซ้ายบนของช่องในภาพที่แต่งเต็มขนาด */
+  x: number;
+  y: number;
+  /** ขนาดของภาพที่แต่งเต็มขนาด */
+  fullWidth: number;
+  fullHeight: number;
+}
+
 /** จุดบนส่วนที่ตัดแล้ว (สัดส่วน) สำหรับหลอดดูดสี · ปรับอัตโนมัติใช้เฉพาะรูปและการแต่ง */
 export interface PreviewPointArgs {
   photoId: Id;
@@ -1301,6 +1330,8 @@ export interface Commands {
   preview_white_balance: [PreviewPointArgs, { temperature: number; tint: number }];
   /** ปรับอัตโนมัติ: ค่าแสง จุดขาว จุดดำ ที่เสนอจากส่วนที่ตัดแล้ว */
   preview_auto_light: [PreviewPointArgs, { exposure: number; whites: number; blacks: number }];
+  /** ปิดช่องขยาย 100%: คืนหน่วยความจำของภาพเต็มขนาด */
+  close_loupe: [{ photoId: Id }, null];
   reset_photo_edit: [{ photoId: Id }, PhotoDetails];
   apply_photo_edits: [{ selection: SelectionSpec; settings: EditSettings; parts: EditParts }, ApplyEditsResult];
   list_edit_presets: [Record<string, never>, EditPreset[]];

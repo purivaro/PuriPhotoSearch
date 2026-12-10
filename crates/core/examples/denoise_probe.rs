@@ -1,8 +1,10 @@
 //! วัดตัวลดนอยส์ (DECISIONS ข้อ 48) กับไฟล์ RAW จริง — ไม่แตะไฟล์ต้นทาง เขียนผลลงโฟลเดอร์ที่ระบุเท่านั้น
 //!
 //! ใช้: `cargo run --release -p puri-core --example denoise_probe -- <ไฟล์ RAW> <โฟลเดอร์ผล> [JPEG จาก Lightroom]`
-//! · `denoise_probe --render <ไฟล์ RAW> <ความสว่าง> <สี>` = เวลาของไฟล์ส่งออกเต็มขนาด (วัดหน่วยความจำด้วย `/usr/bin/time -l`)
+//! · `denoise_probe --render <ไฟล์ RAW> <ความสว่าง> <สี> [จำนวนรูปพร้อมกัน]` = เวลาของไฟล์ส่งออกเต็มขนาด
+//!   (วัดหน่วยความจำด้วย `/usr/bin/time -l` · งานส่งออกทำพร้อมกันได้ถึง 4 รูป)
 //! · `denoise_probe --preview <ไฟล์ RAW>` = เวลาต่อเฟรมของตัวอย่างสดในหน้าแต่งภาพ มี/ไม่มีลดนอยส์
+//! · `denoise_probe --loupe <ไฟล์ RAW หรือ JPEG>` = เวลาของช่องขยาย 100% (DECISIONS ข้อ 49): เปิดภาพเต็มขนาด และวาดแต่ละครั้ง
 //!
 //! พิมพ์ต่อขนาดภาพ (เต็มขนาด และ 2400 ของตัวอย่างสด): นอยส์ของบริเวณเรียบในแต่ละชั้น (ไว้ตั้งเกณฑ์) ·
 //! นอยส์ของบริเวณเรียบและลวดลายของบริเวณที่มีรายละเอียด ก่อน/หลัง ที่ค่าแถบเลื่อนต่าง ๆ · เวลา ·
@@ -126,17 +128,25 @@ fn strip(panels: &[RgbImage]) -> RgbImage {
 }
 
 /// เวลาของไฟล์ส่งออกเต็มขนาดจาก RAW ที่ค่าลดนอยส์นี้
-fn render(path: &str, luminance: f64, color: f64) {
+fn render(path: &str, luminance: f64, color: f64, together: usize) {
     let bytes = std::fs::read(path).expect("อ่านไฟล์ RAW ไม่ได้");
     let mut s = puri_core::edit::EditSettings { from_raw: true, ..Default::default() };
     s.adjust.exposure = 0.2;
     s.adjust.denoise = Denoise { luminance, detail: 50.0, color };
     let started = Instant::now();
-    let out = puri_core::raw::render(&bytes, &s, u32::MAX).expect("ล้างไฟล์ RAW ไม่ได้");
+    // พร้อมกันหลายรูปแบบงานส่งออก (แต่ละรูปหนึ่ง thread)
+    let sizes: Vec<(u32, u32)> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..together)
+            .map(|_| {
+                scope.spawn(|| puri_core::raw::render(&bytes, &s, u32::MAX).expect("ล้างไฟล์ RAW ไม่ได้").dimensions())
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().expect("thread")).collect()
+    });
     println!(
-        "ไฟล์เต็มขนาด {}×{} ลดนอยส์ {luminance}/{color}: {:.0} ms",
-        out.width(),
-        out.height(),
+        "ไฟล์เต็มขนาด {}×{} ลดนอยส์ {luminance}/{color} พร้อมกัน {together} รูป: {:.0} ms",
+        sizes[0].0,
+        sizes[0].1,
         started.elapsed().as_secs_f64() * 1000.0
     );
 }
@@ -179,13 +189,60 @@ fn preview(path: &str) {
     }
 }
 
+/// ช่องขยาย 100% ขนาดที่จอ Retina ขอ (504×368): เวลาเปิดภาพเต็มขนาด · เวลาวาดเมื่อเลื่อนแถบ · การแต่งที่ต้องวาดทั้งภาพ
+fn loupe(path: &str) {
+    use puri_core::adjust::{Adjust, Profile, Sharpen};
+    use puri_core::edit::EditSettings;
+    use puri_core::preview::{LoupeRequest, LoupeSource, SourceKind};
+    let bytes = std::fs::read(path).expect("อ่านไฟล์ไม่ได้");
+    let started = Instant::now();
+    let img = puri_core::media::decode_upright(&bytes, u32::MAX).expect("เปิดภาพไม่ได้").into_rgb8();
+    let profile = if puri_core::raw::is_raw_bytes(&bytes) { Profile::Raw } else { Profile::Display };
+    println!("เปิดภาพเต็มขนาด {}×{}: {:.0} ms", img.width(), img.height(), started.elapsed().as_secs_f64() * 1000.0);
+    let src = LoupeSource::new(img, profile);
+    let denoise = Denoise { luminance: 50.0, detail: 50.0, color: 50.0 };
+    let sharpen = Sharpen { amount: 60.0, radius: 1.0, detail: 25.0, masking: 0.0 };
+    let base = Adjust { exposure: 0.2, vibrance: 10.0, ..Default::default() };
+    for (label, adjust) in [
+        ("แสงสีอย่างเดียว", base.clone()),
+        ("ลดนอยส์ 50/50", Adjust { denoise, ..base.clone() }),
+        ("ลดนอยส์ + ความคม", Adjust { denoise, sharpen, ..base.clone() }),
+        ("ลดนอยส์ + ความคม + Clarity", Adjust { denoise, sharpen, clarity: 20.0, ..base.clone() }),
+        ("ลดนอยส์ + Dehaze (วาดทั้งภาพ)", Adjust { denoise, dehaze: 20.0, ..base.clone() }),
+    ] {
+        let request = |x: f64| LoupeRequest {
+            photo_id: String::new(),
+            source: SourceKind::Original,
+            settings: EditSettings { adjust: adjust.clone(), ..Default::default() },
+            x,
+            y: 0.5,
+            width: 504,
+            height: 368,
+            adjust: true,
+        };
+        let started = Instant::now();
+        let _ = src.loupe(&request(0.5));
+        let first = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        for k in 0..10 {
+            let _ = src.loupe(&request(0.3 + 0.04 * k as f64));
+        }
+        println!(
+            "ช่องขยาย {label}: ครั้งแรก {first:.0} ms · เลื่อนช่อง {:.1} ms ต่อครั้ง",
+            started.elapsed().as_secs_f64() * 100.0
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("--render") if args.len() == 4 => {
-            return render(&args[1], args[2].parse().expect("ความสว่าง"), args[3].parse().expect("สี"));
+        Some("--render") if args.len() == 4 || args.len() == 5 => {
+            let together = args.get(4).map_or(1, |n| n.parse().expect("จำนวนรูปพร้อมกัน"));
+            return render(&args[1], args[2].parse().expect("ความสว่าง"), args[3].parse().expect("สี"), together);
         }
         Some("--preview") if args.len() == 2 => return preview(&args[1]),
+        Some("--loupe") if args.len() == 2 => return loupe(&args[1]),
         _ => {}
     }
     if args.len() < 2 {

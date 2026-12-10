@@ -50,6 +50,32 @@ pub fn levels(table: &[(f64, f64)], long: f64) -> Vec<(usize, f32)> {
     out
 }
 
+/// ภาพใหญ่ลดนอยส์ทีละภาพ: ระหว่างทำใช้หน่วยความจำราว 30 ไบต์ต่อพิกเซล (24 ล้านพิกเซล ≈ 0.8 GB) — งานส่งออกทำ
+/// พร้อมกันได้ถึง 4 รูป ถ้าไม่กันไว้จะบวกกันทุกรูป · แต่ละภาพใช้ทุกแกนอยู่แล้ว ทำทีละภาพจึงไม่ช้าลง
+static LARGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+const LARGE_PIXELS: usize = 8_000_000;
+
+fn one_large_at_a_time(w: usize, h: usize) -> Option<std::sync::MutexGuard<'static, ()>> {
+    // thread ของ rayon ไม่รอกัน: ระหว่างรองานย่อยมันหยิบงานอื่นมาทำได้ ถ้างานนั้นมารอตัวกันนี้อีกจะค้างตลอดไป
+    if w * h < LARGE_PIXELS || rayon::current_thread_index().is_some() {
+        return None;
+    }
+    Some(LARGE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// ระยะ (พิกเซล) ที่พิกเซลรอบ ๆ มีผลต่อพิกเซลหนึ่ง: แต่ละชั้นเกลี่ยไกลสองก้าว ต่อจากชั้นก่อน — ช่องขยาย 100%
+/// (DECISIONS ข้อ 49) วาดเผื่อขอบเท่านี้
+pub(crate) fn reach(long: f64, d: &Denoise) -> usize {
+    let of = |on: bool, table: &[(f64, f64)]| -> usize {
+        if on {
+            levels(table, long).iter().map(|(step, _)| 2 * step).sum()
+        } else {
+            0
+        }
+    };
+    of(d.luminance > 0.0, &LUMA_LEVELS).max(of(d.color > 0.0, &CHROMA_LEVELS))
+}
+
 /// เกลี่ยด้วย B3 spline 5 จุดที่ห่างกัน `step` (แถวแล้วคอลัมน์) **โดยไม่เกลี่ยข้ามขอบ**: จุดที่ค่าต่างจากจุดกลางเกิน `range`
 /// แทบไม่ถูกนับ (น้ำหนัก 1 ÷ (1 + (ต่าง ÷ range)⁴)²) — ขอบและสีจริงจึงไม่ไหลเข้าหากัน · `range` = อนันต์ คือเกลี่ยธรรมดา
 /// · ขอบภาพใช้ค่าที่ขอบ · แบ่งแถวให้ทุกแกน ผลเท่ากันทุกบิต
@@ -174,6 +200,7 @@ pub fn apply(px: &mut [u8], w: usize, h: usize, stride: usize, long: f64, d: &De
     if !d.is_active() || w == 0 || h == 0 || px.len() < w * h * stride {
         return;
     }
+    let _one = one_large_at_a_time(w, h);
     let plane =
         |c: usize| -> Vec<f32> { px[..w * h * stride].par_chunks_exact(stride).map(|p| p[c] as f32 / 255.0).collect() };
     let (mut r, mut g, mut b) = (plane(0), plane(1), plane(2));
@@ -244,6 +271,7 @@ pub fn linear(img: &image::Rgb32FImage, long: f64, d: &Denoise) -> image::Rgb32F
         return img.clone();
     }
     let (w, h) = (img.width() as usize, img.height() as usize);
+    let _one = one_large_at_a_time(w, h);
     let (forward, inverse, top) = tone_tables();
     let root = |x: f32| (x / crate::raw::HEADROOM).clamp(0.0, 1.0).sqrt();
     let plane =

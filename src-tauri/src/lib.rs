@@ -48,6 +48,7 @@ macro_rules! domain_commands {
                 restart_app,
                 e2e_report,
                 render_preview,
+                render_loupe,
                 updater::update_status,
                 updater::update_check,
                 updater::update_install
@@ -144,6 +145,7 @@ domain_commands!(
     restore_suggestions,
     preview_white_balance,
     preview_auto_light,
+    close_loupe,
     set_photo_flags,
     get_cull_status,
     start_cull_analysis,
@@ -229,6 +231,16 @@ async fn render_preview(state: tauri::State<'_, Shared>, args: Value) -> Result<
         .await
         .map_err(AppError::internal)??;
     Ok(tauri::ipc::Response::new(pixels))
+}
+
+/// ช่องขยาย 100% ของหน้าแต่งภาพ (DECISIONS ข้อ 49): ส่วนของภาพเต็มขนาด — หัว 24 ไบต์ตามด้วยพิกเซล RGBA
+#[tauri::command]
+async fn render_loupe(state: tauri::State<'_, Shared>, args: Value) -> Result<tauri::ipc::Response, AppError> {
+    let app = state.inner().clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || api::render_loupe(&app, args))
+        .await
+        .map_err(AppError::internal)??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// รับรายงานจากสคริปต์ทดสอบ end-to-end (debug build เท่านั้น; release ไม่ทำอะไร)

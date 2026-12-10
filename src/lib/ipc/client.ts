@@ -1,4 +1,4 @@
-import type { AppError, AssetKind, CommandName, Commands, DataChangedEvent, PreviewRequest, UpdateStatus } from './types';
+import type { AppError, AssetKind, CommandName, Commands, DataChangedEvent, LoupeImage, LoupeRequest, PreviewRequest, UpdateStatus } from './types';
 
 /**
  * ทางเรียก Rust ทางเดียวของ UI
@@ -88,6 +88,35 @@ export async function renderPreview(req: PreviewRequest): Promise<ArrayBuffer> {
   }
   if (!res.ok) throw toIpcError(await res.json().catch(() => null));
   return res.arrayBuffer();
+}
+
+/**
+ * ช่องขยาย 100% ของหน้าแต่งภาพ (DECISIONS ข้อ 49): Rust วาดส่วนเล็ก ๆ ของภาพเต็มขนาดด้วยสูตรเดียวกับไฟล์ที่บันทึก
+ * · คำตอบ = หัว 24 ไบต์ (กว้าง สูง x y กว้างเต็ม สูงเต็ม — u32 little-endian) ตามด้วยพิกเซล RGBA
+ */
+export async function renderLoupe(req: LoupeRequest): Promise<LoupeImage> {
+  let bytes: ArrayBuffer;
+  if (isTauri) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    try {
+      bytes = await invoke<ArrayBuffer>('render_loupe', { args: req });
+    } catch (e) {
+      throw toIpcError(e);
+    }
+  } else {
+    let res: Response;
+    try {
+      res = await fetch(`${DEV_BRIDGE}/loupe`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req) });
+    } catch {
+      throw toIpcError(null);
+    }
+    if (!res.ok) throw toIpcError(await res.json().catch(() => null));
+    bytes = await res.arrayBuffer();
+  }
+  const head = new DataView(bytes, 0, 24);
+  const at = (offset: number) => head.getUint32(offset, true);
+  const [width, height] = [at(0), at(4)];
+  return { pixels: new Uint8ClampedArray(bytes, 24, width * height * 4), width, height, x: at(8), y: at(12), fullWidth: at(16), fullHeight: at(20) };
 }
 
 /** URL ของ asset สำหรับ `<img src>`; `version` ใช้กัน cache เมื่อข้อมูลเปลี่ยน */

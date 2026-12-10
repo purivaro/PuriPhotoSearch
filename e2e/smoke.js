@@ -309,6 +309,36 @@
     const bright = await waitFor(() => (canvasMean() > dark + 10 ? canvasMean() : null), 'ตัวอย่างสว่างขึ้นเมื่อเพิ่มค่าแสง');
     await stage('editor-light', { mean: [Math.round(dark), Math.round(bright)] });
 
+    // ── ช่องขยาย 100% (DECISIONS ข้อ 49): ภาพเต็มขนาดวาดใน Rust ส่งมาเป็น bytes · ตามค่าที่แต่ง · คลิกเลือกจุดบนภาพใหญ่
+    const loupeMean = () => {
+      const c = tid('editor-loupe-canvas');
+      if (!c || c.width === 0 || c.classList.contains('invisible')) return 0;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+      return sum / (d.length / 4) / 3;
+    };
+    await click(tid('editor-loupe-toggle'), 'เปิดช่องขยาย 100%');
+    const loupeBright = await waitFor(() => loupeMean() || null, 'ช่องขยาย 100% มีภาพ', 60000);
+    const loupeSize = [tid('editor-loupe-canvas').width, tid('editor-loupe-canvas').height];
+    expect(loupeSize[0] > 100 && loupeSize[1] > 100, `ช่องขยายมีขนาดจริง (ได้ ${loupeSize})`);
+    await type(tid('editor-exposure'), '0');
+    const loupeDark = await waitFor(() => (loupeMean() < loupeBright - 10 ? loupeMean() : null), 'ช่องขยายมืดลงเมื่อลดค่าแสง');
+    await type(tid('editor-exposure'), '1');
+    await waitFor(() => loupeMean() > loupeDark + 10, 'ช่องขยายสว่างกลับเมื่อเพิ่มค่าแสง');
+    await click(tid('editor-loupe-pick'), 'เลือกจุดของช่องขยาย');
+    const loupeTarget = await see('editor-loupe-target');
+    const before100 = loupeMean();
+    const spot = loupeTarget.getBoundingClientRect();
+    loupeTarget.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: spot.left + spot.width * 0.15, clientY: spot.top + spot.height * 0.15 }));
+    await waitFor(() => !tid('editor-loupe-target'), 'เลือกจุดแล้วออกจากโหมดเลือก');
+    await waitFor(() => loupeMean() > 0 && loupeMean() !== before100, 'ช่องขยายย้ายไปจุดที่คลิก');
+    await click(tid('editor-loupe-toggle'), 'ปิดช่องขยาย 100%');
+    expect(!tid('editor-loupe-canvas'), 'ช่องขยายปิดแล้ว');
+    // คำสั่งคืนหน่วยความจำของภาพเต็มขนาดรับชื่อช่องแบบที่หน้าจอส่ง (หน้าจอไม่แจ้งผู้ใช้เมื่อคำสั่งนี้ล้ม จึงตรวจตรงนี้)
+    await rpc('close_loupe', { photoId: 'e2e' });
+    await stage('editor-loupe', { size: loupeSize, mean: [Math.round(loupeDark), Math.round(loupeBright)] });
+
     // นำเข้า preset .xmp ผ่าน picker ของแอป (คำตอบที่ 4 ของ PURI_E2E_PICK) แล้วใช้กับรูปนี้
     await click(tid('editor-tab-presets'), 'แท็บ Preset');
     await click(await see('preset-import'), 'นำเข้า .xmp');

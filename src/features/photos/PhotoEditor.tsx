@@ -17,6 +17,7 @@ import { BRUSH_DEFAULTS, canAddStroke, resizeBrush, type BrushSettings, type Bru
 import { EditPresets } from './EditPresets';
 import { GradientOverlay, type GradientTool } from './GradientOverlay';
 import { isGradient, mapper, type GradientArea } from './gradients';
+import { Loupe } from './Loupe';
 import { MaskPanel, SubjectProgress } from './MaskPanel';
 import { addMasks, isPeopleMask, isSkyMask, isSubjectMask } from './masks';
 import { RemovePanel, type RemoveTool } from './RemovePanel';
@@ -141,6 +142,9 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   const [hist, setHist] = useState<Histogram | null>(null);
   // หลอดดูดสี: คลิกจุดที่ควรเป็นสีขาว/เทา เพื่อตั้งอุณหภูมิสีและโทนสี
   const [picking, setPicking] = useState(false);
+  // ช่องขยาย 100% (DECISIONS ข้อ 49): จุดที่ดู (สัดส่วนของภาพที่ตัดแล้ว) และโหมดคลิกเลือกจุดบนภาพ
+  const [loupePoint, setLoupePoint] = useState({ x: 0.5, y: 0.5 });
+  const [loupePicking, setLoupePicking] = useState(false);
   // ชี้ที่ preset: ดูตัวอย่างบนภาพก่อนใช้
   const [previewAdjust, setPreviewAdjust] = useState<Adjust | null>(null);
   // ปรับเฉพาะส่วน: บริเวณที่เลือก และบริเวณที่แสดงเป็นสีแดงทับ (กดค้าง / เพิ่งเพิ่ม)
@@ -217,6 +221,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
         event.stopPropagation();
         // Esc ระหว่างใช้หลอดดูดสี/ลากเส้นให้ตรง = เลิกโหมดนั้น ไม่ใช่ปิดหน้าแต่งภาพ
         if (picking) setPicking(false);
+        else if (loupePicking) setLoupePicking(false);
         else if (leveling) setLeveling(false);
         else if (drawing) setDrawing(null);
         else if (gradientTool) setGradientTool(null);
@@ -227,7 +232,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [dirty, confirmDiscard, onClose, picking, leveling, drawing, gradientTool, brushing]);
+  }, [dirty, confirmDiscard, onClose, picking, loupePicking, leveling, drawing, gradientTool, brushing]);
 
   // Mask ที่กำลังระบายถูกลบ (หรือถูกแทนด้วย preset/คืนค่า) = เลิกระบาย — ไม่งั้น Esc ครั้งถัดไปจะดูเหมือนไม่ทำอะไร
   useEffect(() => {
@@ -484,8 +489,14 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
           brushing={activeBrushing && !before ? activeBrushing : null}
           brush={brush}
           onStroke={addStroke}
-          picking={picking}
+          picking={picking || loupePicking}
+          pickFor={picking ? 'wb' : 'loupe'}
           onPick={async (fx, fy) => {
+            if (!picking) {
+              setLoupePicking(false);
+              setLoupePoint({ x: fx, y: fy });
+              return;
+            }
             setPicking(false);
             // สีของจุดนั้นก่อนปรับแสงสี (Rust เฉลี่ยรอบจุดบนส่วนที่ตัดแล้ว)
             try {
@@ -505,6 +516,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
               onChange={(next) => {
                 setPreviewAdjust(null);
                 setPicking(false);
+                setLoupePicking(false);
                 setBrushing(null);
                 setTab(next);
                 onTabChange?.(next);
@@ -715,7 +727,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                       variant={picking ? 'primary' : 'ghost'}
                       icon={<Pipette className="size-4" aria-hidden />}
                       disabled={!ready}
-                      onClick={() => setPicking((v) => !v)}
+                      onClick={() => {
+                        setLoupePicking(false);
+                        setPicking((v) => !v);
+                      }}
                       aria-pressed={picking}
                       data-testid="editor-wb-picker"
                     >
@@ -726,6 +741,21 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                 <HslPanel adjust={settings.adjust} onChange={setAdjust} />
                 <ColorGradingPanel adjust={settings.adjust} onChange={setAdjust} />
                 <VignettePanel adjust={settings.adjust} onChange={setAdjust} />
+                <Loupe
+                  photoId={details.id}
+                  sourceKind={sourceKind}
+                  settings={shown}
+                  before={before}
+                  ready={ready}
+                  point={loupePoint}
+                  onPoint={setLoupePoint}
+                  picking={loupePicking}
+                  onPicking={(on) => {
+                    setPicking(false);
+                    setLoupePicking(on);
+                  }}
+                  token={subject.token + removing.token}
+                />
                 <SharpenPanel adjust={settings.adjust} onChange={setAdjust} />
                 <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
                 <BeforeButton disabled={isNeutral(settings.adjust)} onHold={setBefore} />
@@ -859,6 +889,8 @@ interface EditCanvasProps {
   onHistogram: (h: Histogram | null) => void;
   /** โหมดหลอดดูดสี: คลิกบนภาพแล้วส่งตำแหน่ง (สัดส่วนของภาพที่แสดง) */
   picking: boolean;
+  /** คลิกเพื่ออะไร: หลอดดูดสี หรือเลือกจุดของช่องขยาย 100% */
+  pickFor: 'wb' | 'loupe';
   onPick: (fx: number, fy: number) => void;
   /** แสดงบริเวณของ Mask นี้เป็นสีแดงทับ */
   overlay: string | null;
@@ -903,6 +935,7 @@ function EditCanvas({
   onCrop,
   onHistogram,
   picking,
+  pickFor,
   onPick,
   overlay,
   subjectToken,
@@ -1043,13 +1076,13 @@ function EditCanvas({
           {picking && mode !== 'crop' && (
             <button
               type="button"
-              aria-label="คลิกจุดที่ควรเป็นสีขาวหรือสีเทา"
+              aria-label={pickFor === 'loupe' ? 'คลิกจุดที่จะดูที่ 100%' : 'คลิกจุดที่ควรเป็นสีขาวหรือสีเทา'}
               className="absolute inset-0 cursor-crosshair"
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 onPick((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
               }}
-              data-testid="editor-wb-target"
+              data-testid={pickFor === 'loupe' ? 'editor-loupe-target' : 'editor-wb-target'}
             />
           )}
           {mode !== 'crop' &&
@@ -1268,7 +1301,7 @@ function EditCanvas({
       )}
       {picking && mode !== 'crop' && (
         <p className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
-          คลิกจุดที่ควรเป็นสีขาวหรือสีเทา · Esc เพื่อยกเลิก
+          {pickFor === 'loupe' ? 'คลิกจุดที่จะดูที่ 100%' : 'คลิกจุดที่ควรเป็นสีขาวหรือสีเทา'} · Esc เพื่อยกเลิก
         </p>
       )}
       {drawing && mode !== 'crop' && state === 'ready' && (
