@@ -668,13 +668,14 @@ alpha.12 ใช้ schema v5 · alpha.13 ใช้ v12 (migration 0006–0012: �
   `remove_people` คนที่ลบไม่อยู่ในช่อง ฉากหลังต่อกับฉากจริง · `body_slim` ลำตัวหดเหมือนตัวดูภาพและไฟล์ที่ส่งออก ·
   `subject_mask` Mask ตัวคนสว่างเฉพาะตัวคน — เกณฑ์เดียวกับที่ใช้ตรวจตัวอย่างสดและไฟล์ที่ส่งออก (ภาพทดสอบเล็กกว่าช่อง ได้ทั้งภาพ)
 - **e2e smoke ในหน้าต่างแอปจริงบน macOS** (`APP=target/debug/puri-photo-search e2e/run.sh` · debug build จาก `pnpm tauri build --debug --no-bundle` ·
-  WKWebView + IPC จริง · คลังและรูปในโฟลเดอร์ชั่วคราว · จอไม่ล็อก) — รันหนึ่งรอบบนโค้ดของแอปชุดที่ commit (`3d8bb0d`): **ผ่านครบ 27 ขั้น**
+  WKWebView + IPC จริง · คลังและรูปในโฟลเดอร์ชั่วคราว · จอไม่ล็อก) — รันหนึ่งรอบบนโค้ดของแอปชุดที่ commit (`3d8bb0d`): **ผ่านครบ 26 ขั้น**
   ต้นฉบับทุกไฟล์เหมือนเดิม (รายชื่อ, SHA-256, เวลาแก้ไข)
   - ขั้นใหม่ `editor-loupe` (หลัง `editor-light`): เปิดช่อง → มีภาพ ขนาดเกิน 100×100 พิกเซล → ค่าแสง 0 ช่องมืดลงเกิน 10 ระดับ → ค่าแสง 1 สว่างกลับ →
     "เลือกจุด" แล้วคลิกบนภาพใหญ่ที่ (0.15, 0.15) → ออกจากโหมดเลือก ภาพในช่องเปลี่ยน → ปิดช่อง → เรียก `close_loupe` ด้วยชื่อช่องแบบที่หน้าจอส่ง สำเร็จ
     (ทางส่งไบต์ของ `render_loupe` ผ่าน IPC ของ Tauri ถูกใช้จริงในขั้นนี้)
   - รูปของ e2e เป็นภาพไล่สี 1200×800 — ไม่ได้ตรวจว่าความคม/นอยส์ที่เห็นถูกต้อง (ตรวจในเทสต์ Rust)
-  - **Windows (runner ของ GitHub):** ดูผลของ job `windows` ใน PR — ตอนเขียนเอกสารนี้ยังไม่ได้รัน
+  - **Windows (runner ของ GitHub · WebView2):** job `windows` ของ PR #85 ที่ commit `c8f413a` ผ่าน — e2e ครบทุกขั้นรวม `editor-loupe`
+    (อ่านรายชื่อขั้นจาก log ของ job) และ `cargo test --workspace` (core 140 · workflow 47) ผ่านบน Windows · job `check` (macOS) ผ่าน
 - **ทั้งชุด (10 ธ.ค. · โค้ดชุดที่ commit):** typecheck ผ่าน · vitest 103 ข้อ 18 ไฟล์ · `vite build` · `cargo fmt --check` · clippy `-D warnings` ·
   `cargo test --workspace` (core 140 · workflow 47 · faces_ai 12 · subject_mask 7 · backup 3 · preview_parity 3 · remove_people 3 · body_slim 2 ·
   puri-faces 6 · แอป 1) — ผ่านทั้งหมด (รันซ้ำหลังเพิ่มช่องขยายในเทสต์ `remove_people` `body_slim` `subject_mask`: จำนวนเท่าเดิม ผ่าน)
