@@ -185,7 +185,7 @@ export function FaceSearchPage() {
         {target && search.isError && !expired && <ErrorState error={search.error} title="ค้นด้วยใบหน้านี้ไม่สำเร็จ" onRetry={() => void search.refetch()} />}
         {search.data && query && (
           <>
-            <Findings search={search.data} refreshing={search.isFetching} onRefresh={() => void search.refetch()} />
+            <Findings search={search.data} scoped={scoped} refreshing={search.isFetching} onRefresh={() => void search.refetch()} />
             <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="ขอบเขตของผล">
               <span className="text-sm text-muted">ดูเฉพาะ</span>
               <EventChips selected={scope.eventIds} onChange={(eventIds) => updateScope({ eventIds })} />
@@ -385,7 +385,7 @@ function CatalogSample({ search, faceId, action }: { search: FaceSearch | undefi
 }
 
 /** สิ่งที่ผู้ใช้ควรรู้ก่อนดูผล: ชื่อของใบหน้าที่พบ (ยืนยันแล้วแยกจากที่ AI เสนอ) และความครบของการค้น */
-function Findings({ search, refreshing, onRefresh }: { search: FaceSearch; refreshing: boolean; onRefresh: () => void }) {
+function Findings({ search, scoped, refreshing, onRefresh }: { search: FaceSearch; scoped: boolean; refreshing: boolean; onRefresh: () => void }) {
   const { coverage } = search;
   const confirmed = search.people.filter((p) => p.confirmed);
   const suggested = search.people.filter((p) => !p.confirmed);
@@ -393,7 +393,13 @@ function Findings({ search, refreshing, onRefresh }: { search: FaceSearch; refre
     <div className="mb-3 space-y-2.5" data-testid="face-search-findings">
       {search.photos > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-card border border-line bg-surface px-4 py-3 text-sm text-ink shadow-card" data-testid="face-search-people">
-          <span className="font-semibold">ใบหน้าที่พบ</span>
+          {/* ตัวเลขในแถบนี้เป็นของผลค้นทั้งหมด: เมื่อกรองกิจกรรม/วันที่อยู่ต้องบอก ไม่ให้ขัดกับจำนวนรูปใต้ตัวกรอง */}
+          <span className="font-semibold">{scoped ? 'ใบหน้าที่พบทั้งคลัง' : 'ใบหน้าที่พบ'}</span>
+          {scoped && (
+            <span className="text-muted" data-testid="face-search-people-scope">
+              ({formatCount(search.photos)} รูป ก่อนกรองกิจกรรมหรือช่วงวันที่)
+            </span>
+          )}
           {confirmed.map((p) => (
             <Link key={`c-${p.person.id}`} to={`/people/${p.person.id}`} title={`เปิดหน้าของ ${p.person.displayName}`} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface py-0.5 pr-2.5 pl-1 font-semibold hover:bg-sunken" data-testid="face-search-confirmed">
               <FaceAvatar asset={p.person.coverAsset} name={p.person.displayName} decorative className="size-6 text-[10px]" />

@@ -66,7 +66,7 @@ UI ยังคง retry สองครั้งและปุ่ม `review-r
 
 **S06 ค้นหา** — `search-input` · `search-add-person` · `search-person-chip` (`data-person-id`) · `search-person-mode-all` `search-person-mode-any` (แท็บ `aria-selected`) · `search-add-event` `search-event-chip` · `search-date` · `search-clear` `search-switch-any` · `search-total` · `search-coverage`
 
-**S07 ค้นด้วยใบหน้า** — ทางเข้า `home-face-search` `search-by-face` `face-search-similar` (เมนูของใบหน้าในตัวดูภาพ) · `face-search-unavailable` · `face-search-start` `face-search-pick` `face-search-prepare-error` · `face-search-sample` `face-search-hint` `face-search-box` (ปุ่มเลือกใบหน้า `aria-checked`) · `face-search-findings` `face-search-people` `face-search-confirmed` `face-search-suggested` `face-search-coverage` `face-search-again` · `face-search-clear-scope` · `face-search-total` · บนภาพย่อ `photo-card-face-match` (`data-level` = `close|check`, `data-naming`)
+**S07 ค้นด้วยใบหน้า** — ทางเข้า `home-face-search` `search-by-face` `face-search-similar` (เมนูของใบหน้าในตัวดูภาพ) · `face-search-unavailable` · `face-search-start` `face-search-pick` `face-search-prepare-error` · `face-search-sample` `face-search-hint` `face-search-box` (ปุ่มเลือกใบหน้า `aria-checked`) · `face-search-findings` `face-search-people` `face-search-people-scope` (มีเมื่อกรองอยู่) `face-search-confirmed` `face-search-suggested` `face-search-coverage` `face-search-again` · `face-search-clear-scope` · `face-search-total` · บนภาพย่อ `photo-card-face-match` (`data-level` = `close|check`, `data-naming`)
 
 **S18 ส่งออก** — `export-button` (ในแถบเลือก) / `viewer-export` · `export-pick-destination` · `export-plan` · `export-confirm` · `export-progress` · `export-report` · `export-done`
 

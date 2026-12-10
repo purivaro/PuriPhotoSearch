@@ -90,20 +90,49 @@ fn results_are_kept_per_search_and_an_unknown_or_old_token_matches_nothing() {
     assert_eq!(names(&hits(&lib, &second["token"], json!({ "sort": "filename" }))), ["b1.jpg", "b2.jpg"]);
     assert_eq!(names(&hits(&lib, &first["token"], json!({ "sort": "filename" }))), ["a1.jpg", "a2.jpg", "a3.jpg"]);
 
-    // เก็บไว้แค่ไม่กี่ครั้งล่าสุด: ค้นต่ออีกสองครั้ง ผลของครั้งแรกสุดถูกทิ้ง ครั้งที่ยังเก็บอยู่ยังใช้ได้
-    let third = lib.call("run_face_search", json!({ "faceId": face_id(&lib, "c1.jpg") }));
-    let fourth = lib.call("run_face_search", json!({ "faceId": face_id(&lib, "a2.jpg") }));
+    // เก็บไว้ 16 ครั้งล่าสุด: ค้นต่ออีก 15 ครั้ง (รวม 17) ผลของครั้งแรกสุดถูกทิ้ง ครั้งที่สองซึ่งยังอยู่ในโควตายังใช้ได้
+    let c1 = face_id(&lib, "c1.jpg");
+    let mut last = Value::Null;
+    for _ in 0..15 {
+        last = lib.call("run_face_search", json!({ "faceId": c1 }));
+    }
     assert_eq!(hits(&lib, &first["token"], json!({}))["total"], 0);
     assert_eq!(names(&hits(&lib, &second["token"], json!({ "sort": "filename" }))), ["b1.jpg", "b2.jpg"]);
-    assert_eq!(names(&hits(&lib, &third["token"], json!({}))), ["c1.jpg"]);
-    assert_eq!(hits(&lib, &fourth["token"], json!({}))["total"], 3);
+    assert_eq!(names(&hits(&lib, &last["token"], json!({}))), ["c1.jpg"]);
 
     // เปิดแอปใหม่: ผลค้นไม่ถูกเก็บลงคลัง
     let lib = lib.reopen();
-    assert_eq!(hits(&lib, &fourth["token"], json!({}))["total"], 0);
+    assert_eq!(hits(&lib, &last["token"], json!({}))["total"], 0);
 
     // เรียงตามความคล้ายใช้ได้เฉพาะผลค้นด้วยใบหน้า
     assert_eq!(lib.try_call("query_photos", json!({ "sort": "similarity" })).unwrap_err().code, "INVALID_INPUT");
+}
+
+/// คำสั่งของแอปรันพร้อมกันได้ (src-tauri ส่งแต่ละคำสั่งไป thread ของตัวเอง): ผู้ใช้กดเปลี่ยนใบหน้าในภาพหมู่รัว ๆ = หลายการค้นซ้อนกัน
+/// และเสร็จไม่ตามลำดับที่สั่ง — ทุก token ที่ได้คืนต้องยังได้ผลของตัวเองครบ ไม่ว่าการค้นไหนเขียนผลทีหลัง
+#[test]
+fn searches_running_at_the_same_time_each_keep_their_own_results() {
+    let (lib, _) = ready();
+    let faces: Vec<String> = ["a1.jpg", "b1.jpg", "c1.jpg", "a2.jpg", "b2.jpg", "a3.jpg", "c1.jpg", "b1.jpg"]
+        .iter()
+        .map(|name| face_id(&lib, name))
+        .collect();
+    let app = &lib.app;
+    let found: Vec<Value> = std::thread::scope(|scope| {
+        let running: Vec<_> = faces
+            .iter()
+            .map(|face| {
+                scope
+                    .spawn(move || puri_core::api::dispatch(app, "run_face_search", json!({ "faceId": face })).unwrap())
+            })
+            .collect();
+        running.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let expected = [3, 2, 1, 3, 2, 3, 1, 2];
+    for (search, expected) in found.iter().zip(expected) {
+        assert_eq!(search["photos"], expected);
+        assert_eq!(hits(&lib, &search["token"], json!({}))["total"], expected, "ผลของการค้นนี้ถูกการค้นอื่นลบ");
+    }
 }
 
 #[test]
