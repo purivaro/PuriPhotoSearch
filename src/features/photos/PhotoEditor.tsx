@@ -201,11 +201,14 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   };
   const ratio = ratioOf(aspect);
 
-  // then = 'next': บันทึกแล้วไปรูปถัดไปของชุด (หน้าแต่งภาพเปิดต่อให้)
+  // then = 'next': บันทึกแล้วไปรูปถัดไปของชุด (หน้าแต่งภาพเปิดต่อให้) — ไปรูปถัดไปของตอนกด ไม่ใช่ของตอนผลมาถึง:
+  // แอปแจ้งว่ารูปเปลี่ยนก่อนคืนผลการบันทึก ชุดที่มา (เช่น "ยังไม่แต่ง") จึงอาจโหลดใหม่จนรูปนี้หลุดจากชุดก่อน แล้ว `next` เป็น null
+  const nextOnSave = useRef<typeof next>(null);
   const save = useMutation({
     mutationFn: (_then: 'close' | 'next') => call('save_photo_edit', { photoId: details.id, settings }),
     onSuccess: (result, then) => {
-      if (then === 'next' && next) next(result);
+      const go = then === 'next' ? nextOnSave.current : null;
+      if (go) go(result);
       else onSaved(result);
       toast.success(result.edit ? 'บันทึกการแต่งแล้ว ไฟล์ต้นฉบับไม่ถูกแตะ' : 'กลับเป็นภาพต้นฉบับแล้ว');
     },
@@ -454,7 +457,17 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
           บันทึก
         </Button>
         {next && (
-          <Button size="sm" variant="primary" disabled={!dirty || save.isPending} busy={save.isPending && save.variables === 'next'} onClick={() => save.mutate('next')} data-testid="editor-save-next">
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!dirty || save.isPending}
+            busy={save.isPending && save.variables === 'next'}
+            onClick={() => {
+              nextOnSave.current = next;
+              save.mutate('next');
+            }}
+            data-testid="editor-save-next"
+          >
             บันทึก แล้วไปรูปถัดไป
           </Button>
         )}
