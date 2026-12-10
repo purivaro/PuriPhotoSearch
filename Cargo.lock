@@ -3373,7 +3373,7 @@ dependencies = [
 
 [[package]]
 name = "puri-core"
-version = "2.0.0-alpha.12"
+version = "2.0.0-alpha.13"
 dependencies = [
  "image",
  "jpeg-decoder",
@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "puri-devbridge"
-version = "2.0.0-alpha.12"
+version = "2.0.0-alpha.13"
 dependencies = [
  "puri-core",
  "puri-faces",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "puri-faces"
-version = "2.0.0-alpha.12"
+version = "2.0.0-alpha.13"
 dependencies = [
  "image",
  "jpeg-decoder",
@@ -3424,7 +3424,7 @@ dependencies = [
 
 [[package]]
 name = "puri-photo-search"
-version = "2.0.0-alpha.12"
+version = "2.0.0-alpha.13"
 dependencies = [
  "puri-core",
  "puri-faces",
