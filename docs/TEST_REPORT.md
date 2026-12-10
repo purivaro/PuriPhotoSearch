@@ -520,6 +520,17 @@ workflow `Release` ผ่านทุก job (job `update-windows` รัน `e2
 `e2e/update-published.sh` (หลังแก้ให้ลองกดซ้ำ) alpha.8 → alpha.9 ผ่านรอบแรก: toast 13 วินาที, อัปเดตเป็น 2.0.0-alpha.9 (`spctl` รับ) เปิดใหม่เอง
 การไปรุ่นล่าสุดในครั้งเดียวมีผลตั้งแต่แอป alpha.9 จึงยังไม่ได้พิสูจน์กับไฟล์ที่เผยแพร่ (พิสูจน์ได้เมื่อออกรุ่นถัดไปสองรุ่นติดกันระหว่างแอปถือรุ่นแรกไว้)
 
+### รุ่น 2.0.0-alpha.13 ที่เผยแพร่ (10 ธ.ค. 2569)
+
+workflow `Release` ผ่านทุก job (`macos` `windows` `update-windows` `manifest` `publish`) · `latest.json` บน branch `updates` ชี้ 2.0.0-alpha.13
+- **ตรวจไฟล์ที่เผยแพร่ (ดาวน์โหลดจากหน้า Releases · ไม่ได้เปิดแอป):** `PuriPhotoSearch-mac.dmg` 28,116,278 ไบต์ และ `PuriPhotoSearch-mac.app.tar.gz`
+  27,858,998 ไบต์ ตรงกับ `SHA256SUMS.txt` · `stapler validate` ผ่าน · `codesign --verify --deep --strict` ผ่าน · `spctl` ตอบ
+  "accepted, source=Notarized Developer ID" · รุ่นใน bundle 2.0.0-alpha.13 · universal (x86_64 + arm64) · ตัวติดตั้ง Windows 12,903,535 ไบต์ (ไม่ได้ดาวน์โหลดมาตรวจ)
+- **ยังไม่ได้รัน: `e2e/update-published.sh` (แอป alpha.12 ตัวที่เผยแพร่อัปเดตตัวเองเป็น alpha.13)** — สคริปต์ต้องใช้จอที่ไม่ล็อก ตอนออกรุ่นจอเครื่องล็อกอยู่
+  การอัปเดตในแอปจาก alpha.12 บน macOS จึง**ยังไม่ได้พิสูจน์กับไฟล์ที่เผยแพร่** (Windows: job `update-windows` บน runner ผ่าน)
+- การอัปเกรดคลัง v5 → v12 พิสูจน์ด้วยเทสต์ Rust กับคลังที่จัดให้อยู่ในรูปของ alpha.12 ไม่ใช่คลังที่แอป alpha.12 ตัวที่เผยแพร่เขียนเอง (หมวด "อัปเกรดคลังของรุ่น 2.0.0-alpha.12")
+- ยังไม่ได้ติดตั้งและเปิดแอป alpha.13 ตัวที่เผยแพร่บนเครื่องใด
+
 ### รุ่น 2.0.0-alpha.12 ที่เผยแพร่ (20 พ.ย. 2569)
 
 workflow `Release` ผ่านทุก job (รวม `update-windows`) · `e2e/update-published.sh` alpha.11 → alpha.12 ผ่านรอบแรก:
