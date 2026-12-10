@@ -318,6 +318,16 @@ impl Lib {
         Lib { tmp, app, ai, subject }
     }
 
+    /// ปิดคลัง ทำ `between` กับโฟลเดอร์ของคลัง (เช่น เปลี่ยนไฟล์คลังเป็นของรุ่นเก่า) แล้วเปิดใหม่
+    pub fn reopen_after(self, between: impl FnOnce(&Path)) -> Self {
+        let Lib { tmp, app, ai, subject } = self;
+        app.shutdown();
+        drop(app);
+        between(tmp.path());
+        let app = open(tmp.path(), ai, subject);
+        Lib { tmp, app, ai, subject }
+    }
+
     /// โฟลเดอร์สำหรับวางรูปทดสอบ (canonical path เหมือนที่แอปเห็น)
     pub fn photos(&self) -> PathBuf {
         let p = self.tmp.path().join("Photos");

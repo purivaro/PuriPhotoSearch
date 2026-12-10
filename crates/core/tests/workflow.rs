@@ -2854,3 +2854,104 @@ fn raw_and_jpeg_of_one_shot_become_one_photo_edited_from_the_raw() {
     let (_, report) = run_export(&lib, json!({ "kind": "explicit", "photoIds": [id] }), &dest);
     assert_eq!(report["failed"].as_i64(), Some(1), "{report}");
 }
+
+/// เปลี่ยนไฟล์คลังให้เป็นแบบที่ 2.0.0-alpha.12 เขียน (schema v5): สร้างฐานใหม่ด้วย migration 1–5 แล้วย้ายทุกแถวของตารางที่รุ่นนั้นมี
+fn as_alpha12_library(base: &Path) {
+    let (current, old) = (base.join("data/library.sqlite"), base.join("data/v5.sqlite"));
+    {
+        let conn = rusqlite::Connection::open(&old).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        for sql in [
+            include_str!("../migrations/0001_init.sql"),
+            include_str!("../migrations/0002_faces.sql"),
+            include_str!("../migrations/0003_export_resize.sql"),
+            include_str!("../migrations/0004_shrink_originals.sql"),
+            include_str!("../migrations/0005_watermarks.sql"),
+        ] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute("ATTACH DATABASE ?1 AS cur", [current.to_str().unwrap()]).unwrap();
+        let names = |sql: &str| -> Vec<String> {
+            conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let tables = names("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
+        assert!(tables.len() > 10, "{tables:?}");
+        for t in tables {
+            let cols = names(&format!("SELECT name FROM main.pragma_table_info('{t}')")).join(", ");
+            conn.execute_batch(&format!(
+                "DELETE FROM main.{t}; INSERT INTO main.{t} ({cols}) SELECT {cols} FROM cur.{t};"
+            ))
+            .unwrap_or_else(|e| panic!("ย้ายตาราง {t}: {e}"));
+        }
+        conn.execute_batch("DETACH DATABASE cur; PRAGMA application_id = 1347768905; PRAGMA user_version = 5;")
+            .unwrap();
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(base.join(format!("data/library.sqlite{suffix}")));
+    }
+    std::fs::rename(old, current).unwrap();
+}
+
+#[test]
+fn library_from_alpha12_with_photos_people_and_jobs_upgrades_in_place() {
+    // คลังที่มีข้อมูลจริง (กิจกรรม รูป ใบหน้า บุคคล งานนำเข้าและส่งออก) ในรูปของ schema v5 = รุ่นที่เผยแพร่ล่าสุด
+    let lib = Lib::new();
+    let (root, dest) = export_fixture(&lib);
+    let before_files = tree_state(&root);
+    let photo = lib.query(json!({}))["items"][0]["id"].as_str().unwrap().to_string();
+    lib.call(
+        "create_manual_face",
+        json!({ "requestId": new_id(), "photoId": photo, "bbox": { "x": 0.2, "y": 0.2, "w": 0.3, "h": 0.4 }, "newPersonName": "คุณเดิม" }),
+    );
+    let ids: Vec<Value> = arr(&lib.query(json!({}))["items"]).iter().map(|i| i["id"].clone()).collect();
+    let (_, report) = run_export(&lib, json!({ "kind": "explicit", "photoIds": ids }), &dest);
+    let export_job = report["jobId"].clone();
+    let names = lib.filenames(json!({}));
+    let person = lib.call("list_people", json!({}))[0]["id"].clone();
+    let of_person = lib.filenames(json!({ "personIds": [person] }));
+    assert_eq!((names.len(), of_person.len()), (3, 1));
+    let events = arr(&lib.call("list_events", json!({}))).len();
+
+    let lib = lib.reopen_after(as_alpha12_library);
+
+    // เปิดได้ เป็น schema ล่าสุด ข้อมูลเดิมครบ
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 12);
+    assert_eq!(lib.filenames(json!({})), names);
+    assert_eq!(arr(&lib.call("list_events", json!({}))).len(), events);
+    assert_eq!(lib.call("list_people", json!({}))[0]["displayName"], "คุณเดิม");
+    assert_eq!(lib.filenames(json!({ "personIds": [person] })), of_person);
+    let details = lib.call("get_photo_details", json!({ "photoId": photo }));
+    assert_eq!(arr(&details["faces"]).len(), 1, "{details}");
+    let old_report = lib.call("get_export_report", json!({ "jobId": export_job }));
+    assert_eq!((old_report["copied"].as_i64(), old_report["failed"].as_i64()), (report["copied"].as_i64(), Some(0)));
+
+    // ก่อนเปลี่ยน schema คลังเดิมถูกสำรองไว้เป็นรุ่น 5 พร้อมข้อมูล
+    let kept = lib.call("get_backup_status", json!({}));
+    let safety = &kept["automatic"][0];
+    assert_eq!(
+        (safety["kind"].as_str(), safety["schemaVersion"].as_i64()),
+        (Some("before_upgrade"), Some(5)),
+        "{kept}"
+    );
+    assert_eq!(
+        (safety["counts"]["persons"].as_i64(), safety["counts"]["events"].as_i64()),
+        (Some(1), Some(events as i64))
+    );
+
+    // ของที่เพิ่มหลัง alpha.12 ใช้ได้กับคลังที่อัปเกรด: แต่งภาพ (Mask แปรง) คัดรูป และงานชนิดใหม่ (AI ช่วยคัด)
+    let stroke = json!({ "radius": 0.1, "points": [[0.5, 0.5]] });
+    let mask = json!({ "id": "b1", "area": { "kind": "brush" }, "adjust": { "exposure": 0.5 }, "amount": 100, "strokes": [stroke] });
+    lib.call("save_photo_edit", json!({ "photoId": photo, "settings": { "masks": [mask] } }));
+    lib.call("set_photo_flags", json!({ "selection": { "kind": "explicit", "photoIds": [photo] }, "flag": "pick" }));
+    let details = lib.call("get_photo_details", json!({ "photoId": photo }));
+    assert_eq!(
+        (details["flag"].as_str(), details["edit"]["settings"]["masks"][0]["id"].as_str()),
+        (Some("pick"), Some("b1"))
+    );
+    let event = lib.call("list_events", json!({}))[0]["id"].clone();
+    let cull = lib.call("start_cull_analysis", json!({ "eventId": event }));
+    assert_eq!(cull["kind"], "cull", "{cull}");
+    lib.run_jobs();
+    assert_eq!(lib.call("get_job", json!({ "jobId": cull["id"] }))["state"], "completed");
+    assert_eq!(tree_state(&root), before_files, "อัปเกรดคลังไม่แตะไฟล์ต้นฉบับ");
+}
