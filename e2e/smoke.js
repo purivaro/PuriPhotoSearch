@@ -332,7 +332,15 @@
     await click(tid('export-done'), 'ปิดรายงาน');
 
     // ── ค้นด้วยชื่อไฟล์ข้ามกิจกรรม → เลือกผลค้นหาทั้งหมด → ส่งออกซ้ำที่เดิม (ชื่อชนต้องไม่ถูกเขียนทับ)
-    location.hash = '#/search?q=IMG_0248';
+    // ค้นผ่าน ⌘K: พิมพ์แล้ว Enter = "ค้นรูปด้วยคำว่า …" (เคยไม่มีรายการถูกเลือก กด Enter แล้วไม่เกิดอะไร)
+    const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true };
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true, ...mod }));
+    const paletteInput = await see('global-search-input', 'ช่องค้นหาของ ⌘K');
+    await type(paletteInput, 'IMG_0248');
+    await waitFor(() => tid('palette-search-text')?.getAttribute('aria-selected') === 'true' && text(tid('palette-search-text')).includes('IMG_0248'), 'พิมพ์แล้วรายการ "ค้นรูปด้วยคำว่า" ถูกเลือก');
+    paletteInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await waitFor(() => location.hash.startsWith('#/search') && decodeURIComponent(location.hash).includes('IMG_0248'), 'Enter ใน ⌘K เปิดหน้าค้นหาด้วยคำที่พิมพ์');
+    await waitFor(() => !tid('global-search-input'), '⌘K ปิดหลังเลือก');
     // รอผลของคำค้นใหม่จริง ๆ (ไม่ใช่การ์ดของผลก่อนหน้า) และรอให้รายการที่เลือกไว้ถูกล้างเพราะตัวกรองเปลี่ยน
     const labels = () => tids('photo-card').map((c) => tid('photo-card-open', c).getAttribute('aria-label'));
     await waitFor(() => labels().length === 2 && labels().every((l) => l.includes('IMG_0248.jpg')) && new Set(labels()).size === 2, 'IMG_0248.jpg มีในสองกิจกรรม');
