@@ -33,7 +33,7 @@ function undoMerge(qc: QueryClient, operationId: string, target: string) {
     });
 }
 
-/** S17 — รวมบุคคลที่ซ้ำเข้ากับคนที่เปิดอยู่: เลือกคน ดูว่าจะย้ายอะไร แล้วยืนยัน · เลิกทำได้จาก toast (DECISIONS ข้อ 58) */
+/** S17 — รวมบุคคลที่ซ้ำเข้ากับคนที่เปิดอยู่: เลือกคน ดูว่าจะย้ายอะไร แล้วยืนยัน · เลิกทำได้จาก toast และจากแท็บ "การแก้ข้อมูล" (DECISIONS ข้อ 58–59) */
 export function MergePeopleDialog({ open, onOpenChange, target, initial = [] }: MergePeopleDialogProps) {
   const qc = useQueryClient();
   const [chosen, setChosen] = useState<PersonSummary[]>(initial);
@@ -148,7 +148,7 @@ export function MergePeopleDialog({ open, onOpenChange, target, initial = [] }: 
         </ul>
         <p className="flex items-start gap-2 text-[13px] font-semibold text-warn" data-testid="merge-undo-note">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-          รวมแล้วแยกกลับไม่ได้ นอกจากกด “เลิกทำ” ในแถบแจ้งผลที่ขึ้นหลังรวม (อยู่ 10 วินาที) ตรวจให้แน่ใจว่าเป็นคนเดียวกัน
+          ตรวจให้แน่ใจว่าเป็นคนเดียวกัน · รวมผิดแยกกลับได้ที่ “เลิกทำ” ในแถบแจ้งผล หรือทีหลังที่ งานและประวัติ › การแก้ข้อมูล แต่สิ่งที่แก้หลังรวมจะไม่ถูกย้อนตาม
         </p>
         {merge.isError && (
           <p role="alert" className="text-sm text-danger" data-testid="merge-failed">

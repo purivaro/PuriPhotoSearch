@@ -22,6 +22,7 @@ pub mod error;
 pub mod export;
 pub mod face_search;
 pub mod faces;
+pub mod history;
 pub mod import;
 pub mod jobs;
 pub mod legacy;

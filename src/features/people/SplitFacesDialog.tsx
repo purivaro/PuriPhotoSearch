@@ -43,7 +43,7 @@ function undoSplit(qc: QueryClient, result: SplitResult, from: string) {
 
 /**
  * S17 — แยกใบหน้าที่ผิดออกจากบุคคล: ดูใบหน้าที่จะย้าย (ตัดใบที่ไม่ได้ตั้งใจออกได้) → เลือกว่าเป็นใคร → ย้ายในขั้นเดียว
- * ใบหน้าที่ย้ายออกถูกจำว่า "ไม่ใช่คนนี้" (AI ไม่จัดกลับ) · เลิกทำได้ทั้งชุดจาก toast
+ * ใบหน้าที่ย้ายออกถูกจำว่า "ไม่ใช่คนนี้" (AI ไม่จัดกลับ) · เลิกทำได้ทั้งชุดจาก toast และจากแท็บ "การแก้ข้อมูล" (DECISIONS ข้อ 59)
  */
 export function SplitFacesDialog({ open, onOpenChange, person, photoIds, onDone }: SplitFacesDialogProps) {
   const qc = useQueryClient();
@@ -271,7 +271,7 @@ export function SplitFacesDialog({ open, onOpenChange, person, photoIds, onDone 
         <ul className="list-disc space-y-1 pl-5 text-[13px] text-muted">
           <li>แอปจะจำว่าใบหน้าที่ย้ายไม่ใช่ {person.displayName} และ AI จะไม่จัดกลับมาให้อีก</li>
           <li>ใบหน้าที่ไม่ได้ติ๊กและรูปอื่นของ {person.displayName} อยู่ที่เดิม · รูปต้นฉบับไม่ถูกแตะ</li>
-          <li>ย้ายแล้วกด “เลิกทำ” ที่แถบแจ้งผลเพื่อคืนทั้งชุดได้</li>
+          <li>ย้ายผิดคืนทั้งชุดได้: กด “เลิกทำ” ที่แถบแจ้งผล หรือทีหลังที่ งานและประวัติ › การแก้ข้อมูล</li>
         </ul>
         {split.isError && (
           <p role="alert" className="text-sm text-danger" data-testid="split-failed">

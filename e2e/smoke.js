@@ -284,6 +284,7 @@
     }
 
     // ── S17: ย้ายใบหน้าที่ผิดไปคนอื่นจากหน้าบุคคล แล้วเลิกทำ (DECISIONS ข้อ 57) — ขั้นต่อไปเห็นข้อมูลเหมือนเดิม
+    let sharedPhotoId = null; // รูปที่มีทั้งคุณกานต์และคุณเมย์ (ใช้ต่อในขั้นประวัติการแก้)
     {
       await click(tid('nav-people'), 'เมนูบุคคล');
       await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
@@ -306,7 +307,8 @@
       await click(undoButton, 'เลิกทำ');
       await waitFor(async () => (await rpc('get_person', { personId: kan.id })).confirmedPhotoCount === 2, 'คืนรูปให้คุณกานต์');
       await waitFor(() => photoCard('IMG_0248.jpg'), 'รูปกลับมาในหน้าคุณกานต์');
-      const faces = (await rpc('get_photo_details', { photoId: photoCard('IMG_0248.jpg').dataset.photoId })).faces;
+      sharedPhotoId = photoCard('IMG_0248.jpg').dataset.photoId;
+      const faces = (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces;
       expect(faces.filter((f) => f.person?.displayName === 'คุณกานต์').length === 1 && faces.filter((f) => f.person?.displayName === 'คุณเมย์').length === 1, 'รูปกลับเป็นคุณกานต์หนึ่ง คุณเมย์หนึ่ง');
       await stage('split-undo');
     }
@@ -340,6 +342,61 @@
       expect(after.join() === before.join(), `จำนวนรูปและหมุดของสองคนกลับเป็นอย่างเดิม ${before.join()} → ${after.join()}`);
       await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('แยก 1 คนกลับออกจาก คุณกานต์')), 'แถบแจ้งว่าแยกกลับแล้ว');
       await stage('merge-undo', { before, after });
+    }
+
+    // ── S19: แท็บ "การแก้ข้อมูล" — รวมอีกครั้งแล้วปล่อยให้แถบแจ้งผลหายไป ย้อนจากรายการได้ (DECISIONS ข้อ 59)
+    {
+      const merged = await rpc('merge_persons', { targetId: kan.id, sourceIds: [may.id], requestId: crypto.randomUUID() });
+      expect((await rpc('list_people', {})).length === 1, 'รวมอีกครั้งเหลือคนเดียว');
+      location.hash = '#/activity?tab=edits';
+      await see('edit-history-list', 'รายการแก้ข้อมูล');
+      const rowOf = (id) => tids('edit-row').find((r) => r.dataset.operationId === id);
+      const row = await waitFor(() => rowOf(merged.operationId), 'แถวของการรวมครั้งล่าสุด');
+      expect(tids('edit-row')[0] === row, 'รายการใหม่สุดอยู่บนสุด');
+      expect(text(tid('edit-row-title', row)) === 'รวม คุณเมย์ เข้ากับ คุณกานต์', `ประโยคของการรวม: ${text(tid('edit-row-title', row))}`);
+      // การรวมและการย้ายที่เลิกทำไปแล้วในขั้นก่อน: บอกว่าย้อนแล้ว ไม่มีปุ่มย้อน
+      const states = tids('edit-row').map((r) => `${r.dataset.kind}:${r.dataset.undo}`);
+      expect(states.filter((s) => s === 'merge_persons:undone').length === 1 && states.filter((s) => s === 'split_faces:undone').length === 1, `รายการที่ย้อนแล้ว: ${states.join(' ')}`);
+      expect(tids('edit-row').filter((r) => tid('edit-row-undo', r)).length === 1, 'ปุ่มย้อนมีเฉพาะรายการที่ยังย้อนได้');
+      await click(tid('edit-history-undoable'), 'เฉพาะรายการที่ย้อนได้');
+      await waitFor(() => tids('edit-row').length === 1 && rowOf(merged.operationId), 'เหลือรายการเดียวที่ย้อนได้');
+      await click(tid('edit-row-undo', rowOf(merged.operationId)), 'ย้อน');
+      const dialog = await waitFor(() => all('[role="alertdialog"], [role="dialog"]').find((d) => text(d).includes('แยก คุณเมย์ กลับออกจาก คุณกานต์?')), 'หน้าต่างถามยืนยันบอกว่าใครจะกลับมา');
+      await stage('edit-history-confirm', { states });
+      await click(all('button', dialog).find((b) => text(b) === 'แยกกลับ'), 'แยกกลับ');
+      await waitFor(async () => (await rpc('list_people', {})).length === 2, 'คุณเมย์กลับมาในรายชื่อ');
+      await see('edit-history', 'แท็บการแก้ข้อมูล');
+      await waitFor(() => tids('edit-row').length === 0 && text(tid('edit-history')).includes('ไม่มีรายการที่ย้อนได้'), 'ไม่เหลือรายการที่ย้อนได้');
+      await click(tid('edit-history-undoable'), 'ดูทั้งหมด');
+      const undone = await waitFor(() => rowOf(merged.operationId)?.dataset.undo === 'undone' && rowOf(merged.operationId), 'รายการเดิมบอกว่าย้อนแล้ว');
+      expect(!tid('edit-row-undo', undone), 'รายการที่ย้อนแล้วไม่มีปุ่มย้อน');
+      expect(text(tid('edit-row-title', tids('edit-row')[0])) === 'เลิกทำ: รวม คุณเมย์ เข้ากับ คุณกานต์', `รายการบนสุดคือการเลิกทำ: ${text(tid('edit-row-title', tids('edit-row')[0]))}`);
+      const kanNow = await rpc('get_person', { personId: kan.id });
+      const mayNow = await rpc('get_person', { personId: may.id });
+      expect(kanNow.confirmedPhotoCount === 2 && mayNow.confirmedPhotoCount === 1, `รูปของสองคนกลับเป็นอย่างเดิม ${kanNow.confirmedPhotoCount}/${mayNow.confirmedPhotoCount}`);
+      await stage('edit-history', { rows: tids('edit-row').map((r) => text(tid('edit-row-title', r))) });
+
+      // ย้อนไม่ได้: ย้ายใบหน้าของคุณกานต์ไปรอตั้งชื่อ แล้วมีคนใส่ชื่อคุณเมย์ให้ใบนั้น — แอปต้องไม่ย้อน บอกเหตุผล และไม่เปลี่ยนอะไร
+      const kanFace = (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.find((f) => f.person?.displayName === 'คุณกานต์').id;
+      const moved = await rpc('split_faces', { requestId: crypto.randomUUID(), personId: kan.id, faceIds: [kanFace], destination: { kind: 'unnamed' } });
+      await rpc('assign_faces', { requestId: crypto.randomUUID(), faceIds: [kanFace], personId: may.id });
+      const movedRow = await waitFor(() => rowOf(moved.operationId), 'แถวของการย้ายใบหน้า');
+      expect(text(tid('edit-row-title', movedRow)) === 'ย้าย 1 ใบหน้าออกจาก คุณกานต์ ไปรอตั้งชื่อ', `ประโยคของการย้าย: ${text(tid('edit-row-title', movedRow))}`);
+      await click(tid('edit-row-undo', movedRow), 'ย้อนการย้าย');
+      const ask = await waitFor(() => all('[role="alertdialog"], [role="dialog"]').find((d) => text(d).includes('คืน 1 ใบหน้าให้ คุณกานต์?')), 'หน้าต่างถามยืนยันการคืนใบหน้า');
+      await click(all('button', ask).find((b) => text(b) === 'คืนใบหน้า'), 'คืนใบหน้า');
+      const refused = await see('edit-history-refused', 'ข้อความว่าย้อนไม่ได้');
+      expect(text(refused).includes('ถูกแก้ต่อหลังการย้ายนี้') && text(refused).includes('ไม่มีอะไรถูกเปลี่ยน'), `เหตุผลที่ย้อนไม่ได้: ${text(refused)}`);
+      const stillMay = (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.find((f) => f.id === kanFace).person?.displayName;
+      expect(stillMay === 'คุณเมย์' && (await rpc('get_person', { personId: kan.id })).confirmedPhotoCount === 1, `ย้อนไม่ได้แล้วข้อมูลไม่เปลี่ยน (${stillMay})`);
+      await stage('edit-history-refused', { refused: text(refused) });
+      await click(all('button', ask).find((b) => text(b) === 'ยกเลิก'), 'ปิดหน้าต่างถามยืนยัน');
+      await waitFor(() => !tid('edit-history-refused'), 'ปิดหน้าต่างแล้ว');
+      expect(rowOf(moved.operationId).dataset.undo === 'available' && tid('edit-row-undo', rowOf(moved.operationId)), 'รายการที่ย้อนไม่สำเร็จยังอยู่ในสถานะเดิม');
+      // คืนสภาพให้ขั้นต่อไป: ใส่ชื่อคุณกานต์กลับให้ใบนั้น
+      await rpc('assign_faces', { requestId: crypto.randomUUID(), faceIds: [kanFace], personId: kan.id });
+      const back = [await rpc('get_person', { personId: kan.id }), await rpc('get_person', { personId: may.id })].map((p) => `${p.confirmedPhotoCount}/${p.aiPhotoCount}`);
+      expect(back.join() === '2/0,1/0', `คืนสภาพก่อนขั้นต่อไป ${back.join()}`);
     }
 
     // ── S08: บุคคล — ปักหมุด + ดูเร็ว + ปรากฏร่วมในภาพ

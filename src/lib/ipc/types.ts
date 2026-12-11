@@ -408,6 +408,37 @@ export interface UndoResult {
   restoredPeople: number;
 }
 
+/** บุคคลที่รายการแก้ข้อมูลพูดถึง: name = null เมื่อไม่รู้ชื่อ (ไม่อยู่แล้วและรายการไม่ได้จดชื่อไว้) */
+export interface OperationPerson {
+  id: Id;
+  name: string | null;
+  /** ยังเปิดหน้าบุคคลได้ */
+  exists: boolean;
+}
+
+/** available = ย้อนได้จากรายการ · undone = ย้อนแล้ว · unavailable = ย้อนไม่ได้ (การรวมก่อนรุ่นที่เก็บข้อมูลย้อน · การย้ายใบหน้าที่บุคคลในรายการไม่อยู่แล้ว) · none = ชนิดที่ไม่มีการย้อน */
+export type OperationUndo = 'available' | 'undone' | 'unavailable' | 'none';
+
+export interface OperationEntry {
+  id: Id;
+  kind: string;
+  createdAt: string;
+  /** ใบหน้าที่แตะ (กิจกรรม สำหรับ relink) */
+  count: number;
+  person: OperationPerson | null;
+  /** คนที่ถูกรวมเข้ามา หรือปลายทางของการย้ายใบหน้า (ว่าง = ไปรอตั้งชื่อ) */
+  others: OperationPerson[];
+  createdPerson: boolean;
+  undo: OperationUndo;
+  /** รายการที่ถูกย้อน เมื่อ kind = undo_operation */
+  original: OperationEntry | null;
+}
+
+export interface OperationPage {
+  items: OperationEntry[];
+  nextBefore: Id | null;
+}
+
 export interface PhotoResult {
   id: Id;
   revisionId: Id;
@@ -1423,6 +1454,8 @@ export interface Commands {
   split_faces: [{ requestId: Id; personId: Id; faceIds: Id[]; destination: SplitDestination }, SplitResult];
   /** ย้อนรายการที่บันทึกไว้ (ตอนนี้ = แยกใบหน้า) ทั้งชุด — ใบหน้าที่ถูกแก้ต่อแล้วทำให้ตอบ VERSION_CONFLICT และไม่เปลี่ยนอะไร */
   undo_operation: [{ operationId: Id }, UndoResult];
+  /** S19 ประวัติการแก้ข้อมูล ใหม่ไปเก่า: before = nextBefore ของหน้าก่อน */
+  list_operations: [{ limit?: number; before?: Id; undoableOnly?: boolean }, OperationPage];
   /** เรียกเฉพาะเมื่อผู้ใช้ตั้งใจเปิดดู (เปิด S09 หรือกดดูเร็วสำเร็จ) */
   record_person_view: [{ personId: Id }, null];
   set_home_people_tab: [{ tab: 'pinned' | 'recent' }, null];

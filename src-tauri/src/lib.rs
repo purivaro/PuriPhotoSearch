@@ -93,6 +93,7 @@ domain_commands!(
     preview_split_faces,
     split_faces,
     undo_operation,
+    list_operations,
     list_groups,
     create_group,
     delete_group,

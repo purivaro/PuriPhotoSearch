@@ -8,12 +8,13 @@ import { formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { JobSnapshot } from '@/lib/ipc/types';
 import { qk } from '@/lib/queries';
+import { EditHistory } from './EditHistory';
 import { JobCard } from './JobCard';
 
-type ActivityTab = 'current' | 'history';
+type ActivityTab = 'current' | 'history' | 'edits';
 const CURRENT: JobSnapshot['state'][] = ['queued', 'running', 'pausing', 'paused', 'blocked', 'cancel_requested'];
 
-/** S19 — ศูนย์งานและประวัติ: งานเบื้องหลังทั้งหมดจากสถานะที่บันทึกไว้จริง (เปิดแอปใหม่ก็ยังเห็นงานเดิม) */
+/** S19 — ศูนย์งานและประวัติ: งานเบื้องหลังทั้งหมดจากสถานะที่บันทึกไว้จริง (เปิดแอปใหม่ก็ยังเห็นงานเดิม) และประวัติการแก้ข้อมูล */
 export function ActivityPage() {
   useDocumentTitle('งานและประวัติ');
   const [params, setParams] = useSearchParams();
@@ -33,7 +34,7 @@ export function ActivityPage() {
 
   return (
     <Page>
-      <PageHeader title="งานและประวัติ" subtitle="งานเบื้องหลังทำต่อขณะแอปเปิด ปิดหน้านี้ได้โดยไม่ยกเลิกงาน" />
+      <PageHeader title="งานและประวัติ" subtitle={tab === 'edits' ? 'สิ่งที่แก้กับใบหน้าและบุคคล ย้อนการย้ายใบหน้าและการรวมบุคคลได้จากรายการ' : 'งานเบื้องหลังทำต่อขณะแอปเปิด ปิดหน้านี้ได้โดยไม่ยกเลิกงาน'} />
       <Tabs<ActivityTab>
         label="หมวดของงาน"
         testId="activity-tab"
@@ -46,10 +47,13 @@ export function ActivityPage() {
         items={[
           { value: 'current', label: `กำลังทำ / รอคิว${current.length ? ` (${formatCount(current.length)})` : ''}` },
           { value: 'history', label: `ประวัติงาน${history.length ? ` (${formatCount(history.length)})` : ''}` },
+          { value: 'edits', label: 'การแก้ข้อมูล' },
         ]}
         className="mb-4"
       />
-      {jobs.isPending ? (
+      {tab === 'edits' ? (
+        <EditHistory />
+      ) : jobs.isPending ? (
         <LoadingBlock label="กำลังโหลดรายการงาน…" />
       ) : jobs.isError ? (
         <ErrorState error={jobs.error} title="โหลดรายการงานไม่สำเร็จ" onRetry={() => void jobs.refetch()} />
@@ -66,7 +70,7 @@ export function ActivityPage() {
           ))}
         </ul>
       )}
-      {jobs.isError && jobs.data && <p className="mt-3 text-[13px] text-warn">อัปเดตสถานะล่าสุดไม่สำเร็จ ข้อมูลที่เห็นอาจไม่ใช่ปัจจุบัน</p>}
+      {tab !== 'edits' && jobs.isError && jobs.data && <p className="mt-3 text-[13px] text-warn">อัปเดตสถานะล่าสุดไม่สำเร็จ ข้อมูลที่เห็นอาจไม่ใช่ปัจจุบัน</p>}
     </Page>
   );
 }
