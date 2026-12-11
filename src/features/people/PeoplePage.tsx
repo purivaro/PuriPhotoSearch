@@ -64,9 +64,13 @@ export function PeoplePage() {
               <Link
                 to={groupId ? `/people/groups?group=${groupId}` : '/people/groups'}
                 data-testid="people-groups"
-                className="inline-flex h-10 items-center gap-2 rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink shadow-card hover:bg-sunken"
+                aria-label="จัดกลุ่ม"
+                title="จัดกลุ่ม"
+                className="inline-flex h-10 items-center gap-2 rounded-control border border-line-strong bg-surface px-3 text-sm font-semibold text-ink shadow-card hover:bg-sunken @[1000px]/header:px-4"
               >
-                <UsersRound className="size-[18px]" aria-hidden /> จัดกลุ่ม
+                <UsersRound className="size-[18px]" aria-hidden />
+                {/* แถบบนแคบ (หน้าต่างเล็กสุดของแอป) เหลือแต่ไอคอน ให้ชื่อหน้าและปุ่มอยู่แถวเดียว */}
+                <span className="hidden @[1000px]/header:inline">จัดกลุ่ม</span>
               </Link>
             )}
             <Button icon={<UserPlus className="size-[18px]" aria-hidden />} onClick={() => setCreating(true)} data-testid="people-add">
