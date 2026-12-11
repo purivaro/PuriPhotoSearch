@@ -1,7 +1,8 @@
 //! เสิร์ฟภาพให้ UI ด้วย ID ทึบ (Blueprint 7.3): ไม่มี path จากฝั่ง UI และไม่เปิดสิทธิ์อ่านทั้งดิสก์
-//!   thumb/{photoId} · photo/{photoId} · original/{photoId} · rawframe/{photoId} · face/{faceId}
+//!   thumb/{photoId} · photo/{photoId} · full/{photoId} · original/{photoId} · rawframe/{photoId} · face/{faceId}
 //!   · draft/{previewId}/{draftId} · watermark/{watermarkId}
-//! รูปที่แต่งแล้ว: thumb/photo เป็นภาพที่แต่ง ส่วน original เป็นไฟล์ต้นฉบับเสมอ (ใช้ในหน้าแต่งภาพ)
+//! รูปที่แต่งแล้ว: thumb/photo/full เป็นภาพที่แต่ง ส่วน original เป็นไฟล์ต้นฉบับเสมอ (ใช้ในหน้าแต่งภาพ)
+//! · full = ภาพเต็มขนาดสำหรับดูที่ 100% ในตัวดูภาพ ([`full`])
 //! · rawframe = ภาพจากไฟล์ RAW คู่ในกรอบของ JPEG (ต้นทางของหน้าแต่งภาพเมื่อแต่งจาก RAW — DECISIONS ข้อ 26)
 
 use crate::error::{AppError, Result};
@@ -9,6 +10,7 @@ use crate::{media, App};
 use rusqlite::OptionalExtension;
 use sha2::Digest;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub struct Asset {
     pub bytes: Vec<u8>,
@@ -36,6 +38,7 @@ pub fn resolve(app: &App, request_path: &str) -> Result<Asset> {
                 None => unedited(app, id),
             }
         }
+        ("full", None) => full(app, id),
         ("original", None) => original(app, id),
         ("rawframe", None) => raw_frame(app, id),
         ("face", None) => face(app, id),
@@ -170,19 +173,33 @@ pub(crate) fn raw_frame_bytes(cache_dir: &Path, base: &crate::pair::RawBase, rev
     Ok(bytes)
 }
 
-/// ภาพที่แต่งแล้ว (เก็บใน cache ตามรหัสการแต่ง): ภาพย่อ หรือภาพสำหรับตัวดูภาพ
+/// ภาพที่แต่งแล้ว: ภาพย่อ หรือภาพสำหรับตัวดูภาพ (เก็บใน cache ตามรหัสการแต่ง) · `full` = เต็มขนาด จำไว้ในหน่วยความจำ ([`full`])
 fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -> Result<Asset> {
+    let full = kind == "full";
     let cached = crate::edit::cache_path(&app.cache_dir, photo_id, &stored.edit_id, kind);
-    if let Ok(bytes) = std::fs::read(&cached) {
+    let key = format!("{photo_id}-{}", stored.edit_id);
+    let hit = if full { recall(&key) } else { std::fs::read(&cached).ok() };
+    if let Some(bytes) = hit {
         return Ok(jpeg(bytes));
     }
-    let (edge, quality) = if kind == "thumb" { (media::THUMB_EDGE, 82) } else { (crate::edit::VIEW_EDGE, 90) };
+    // ภาพเต็มขนาดวาดทีละภาพ ([`FULL_TURN`]) · ได้คิวแล้วดูอีกครั้ง เผื่อคำขอก่อนหน้าวาดรูปเดียวกันให้แล้ว
+    let _turn = full.then(full_turn);
+    if let Some(bytes) = full.then(|| recall(&key)).flatten() {
+        return Ok(jpeg(bytes));
+    }
+    let (edge, quality) = match kind {
+        "thumb" => (media::THUMB_EDGE, 82),
+        "full" => (u32::MAX, FULL_QUALITY),
+        _ => (crate::edit::VIEW_EDGE, 90),
+    };
     // Mask ตัวคน (DECISIONS ข้อ 40): ภาพสำหรับตัวดูภาพคิดภาพน้ำหนักเลยถ้ายังไม่มี (ราว 7 วินาที ครั้งเดียวต่อรูป)
     // ภาพย่อใช้เฉพาะที่คิดไว้แล้ว (ตารางรูปไม่ต้องรอ) — ยังไม่มีภาพน้ำหนัก = ภาพที่ได้ยังไม่มีผลของ Mask นั้น ไม่เก็บลง cache
     let mut settings = stored.settings.clone();
     let complete = crate::subject::prepare(app, photo_id, &mut settings, kind != "thumb");
     let store = |bytes: &[u8]| {
-        if complete {
+        if complete && full {
+            remember(&key, bytes);
+        } else if complete {
             let _ = media::write_cache_file(&cached, bytes);
         }
     };
@@ -193,6 +210,13 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
         let raw = { crate::pair::raw_edit(&app.db(), photo_id)? };
         if let crate::pair::RawEdit::Ready(base) = raw {
             if let Ok(raw_bytes) = media::read_file(&base.raw_path) {
+                // เต็มขนาด = ขนาดของ JPEG ที่แต่งแล้ว แบบเดียวกับไฟล์ที่ส่งออก (แม้ RAW จะละเอียดกว่า JPEG ที่ส่งออกไว้)
+                let edge = if full {
+                    let (w, h) = crate::edit::Geometry::new(base.jpeg.0, base.jpeg.1, &stored.settings).output_size();
+                    w.max(h)
+                } else {
+                    edge
+                };
                 let img = crate::pair::render(&raw_bytes, &base, &stored.settings, edge)?;
                 let bytes = media::encode_jpeg(&image::DynamicImage::ImageRgb8(img), quality)?;
                 store(&bytes);
@@ -206,6 +230,8 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
     let profile = profile_of(&source);
     let bytes = match media::read_file(&source) {
         Ok(original) => crate::edit::preview_jpeg(&original, &stored.settings, edge, quality, profile)?,
+        // ภาพเต็มขนาดต้องเป็นพิกเซลจริง: ต้นฉบับไม่พร้อม = บอกตามจริง ไม่ส่งภาพที่ขยายจากภาพย่อมาแทน
+        Err(_) if full => return Err(AppError::source_unavailable()),
         // ต้นฉบับไม่พร้อม (ไดรฟ์ไม่ได้ต่อ): แต่งจากภาพย่อของแอปแทน ภาพเล็กลงแต่ตัด/หมุนถูก — ไม่เก็บลง cache
         Err(_) => {
             let thumb = plain_thumb(app, photo_id)?;
@@ -213,6 +239,70 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
         }
     };
     store(&bytes);
+    Ok(jpeg(bytes))
+}
+
+/// คุณภาพ JPEG ของภาพเต็มขนาด = ของไฟล์ที่ส่งออก (ภาพเดียวกัน เข้ารหัสเหมือนกัน — ดูที่ 100% คือดูไฟล์ที่จะได้)
+const FULL_QUALITY: u8 = media::EXPORT_QUALITY;
+/// ภาพเต็มขนาดจำได้กี่ภาพ (ภาพละราว 5–15 MB)
+const FULL_KEEP: usize = 4;
+/// ภาพเต็มขนาดที่จำไว้ ตามรูปและรุ่นของการแต่ง/ไฟล์ (ใช้ล่าสุดอยู่ท้าย)
+static FULL: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
+/// คิววาดภาพเต็มขนาด: RAW 24 ล้านพิกเซลใช้หน่วยความจำราว 1 GB ระหว่างวาด — ไล่รูปเร็ว ๆ ที่ 100% แล้วหลายภาพวาดซ้อนกัน
+/// หน่วยความจำจะพุ่ง จึงวาดทีละภาพ (ภาพของรูปถัดไปรอภาพก่อนหน้าเสร็จ)
+static FULL_TURN: Mutex<()> = Mutex::new(());
+
+fn full_turn() -> std::sync::MutexGuard<'static, ()> {
+    FULL_TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn recall(key: &str) -> Option<Vec<u8>> {
+    let mut kept = FULL.lock().unwrap_or_else(|e| e.into_inner());
+    let i = kept.iter().position(|(k, _)| k == key)?;
+    let hit = kept.remove(i);
+    let bytes = hit.1.clone();
+    kept.push(hit);
+    Some(bytes)
+}
+
+fn remember(key: &str, bytes: &[u8]) {
+    let mut kept = FULL.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|(k, _)| k != key);
+    kept.push((key.to_string(), bytes.to_vec()));
+    if kept.len() > FULL_KEEP {
+        kept.remove(0);
+    }
+}
+
+/// ภาพเต็มขนาดสำหรับดูที่ 100% ในตัวดูภาพ: ภาพ `photo` ของรูปที่แต่งแล้วและรูป RAW ย่อเหลือด้านยาว
+/// [`crate::edit::VIEW_EDGE`] ขยายดูความคมและนอยส์จริงไม่ได้ · ใช้สูตรเดียวกับภาพ `photo` โดยไม่ย่อ = พิกเซลของไฟล์ที่ส่งออกเต็มขนาด
+/// · ไม่เขียนลงดิสก์ (ภาพละหลาย MB และดูทีละรูปตอนคัดรูป) จำ [`FULL_KEEP`] ภาพล่าสุดไว้ในหน่วยความจำ ย้อนไปมาระหว่างรูปที่ถ่ายรัวได้ทันที
+/// · รูปอื่น (JPEG ฯลฯ ที่ยังไม่แต่ง) = ไฟล์ต้นฉบับ ซึ่งเต็มขนาดอยู่แล้ว
+fn full(app: &App, photo_id: &str) -> Result<Asset> {
+    // อ่านค่าที่แต่งให้เสร็จก่อน (ปล่อยฐานข้อมูล) เพราะ edited() ต้องใช้ฐานข้อมูลอีก
+    let stored = crate::edit::load(&app.db(), photo_id)?;
+    if let Some(stored) = stored {
+        return edited(app, photo_id, &stored, "full");
+    }
+    let path = PathBuf::from(crate::catalog::photo_path(&app.db(), photo_id)?);
+    if !crate::raw::is_raw_path(&path) {
+        return unedited(app, photo_id);
+    }
+    let revision_id: String =
+        app.db().query_row("SELECT current_revision_id FROM photos WHERE id = ?1", [photo_id], |r| r.get(0))?;
+    let key = format!("{photo_id}-{revision_id}");
+    if let Some(bytes) = recall(&key) {
+        return Ok(jpeg(bytes));
+    }
+    let _turn = full_turn();
+    if let Some(bytes) = recall(&key) {
+        return Ok(jpeg(bytes));
+    }
+    let original = media::read_file(&path).map_err(|_| AppError::source_unavailable())?;
+    // รูป RAW ที่ยังไม่แต่ง = ภาพที่ค่าตั้งต้นของ RAW (DECISIONS ข้อ 50) แบบเดียวกับไฟล์ที่ส่งออก
+    let img = crate::raw::render(&original, &crate::raw::start_settings(), u32::MAX)?;
+    let bytes = media::encode_jpeg(&image::DynamicImage::ImageRgb8(img), FULL_QUALITY)?;
+    remember(&key, &bytes);
     Ok(jpeg(bytes))
 }
 

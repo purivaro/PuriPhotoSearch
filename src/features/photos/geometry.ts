@@ -39,13 +39,50 @@ export function clampPan(container: Size, image: Size, zoom: number, pan: Point)
   return { x: Math.min(maxX, Math.max(-maxX, pan.x)), y: Math.min(maxY, Math.max(-maxY, pan.y)) };
 }
 
-export function clampZoom(zoom: number): number {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+/** `max` = zoom สูงสุดของภาพนี้ ([`maxZoom`]) */
+export function clampZoom(zoom: number, max = MAX_ZOOM): number {
+  return Math.min(max, Math.max(MIN_ZOOM, zoom));
+}
+
+/**
+ * zoom ที่ 1 พิกเซลของภาพ = 1 พิกเซลของจอ (100% แบบ Lightroom) · `pixels` = ขนาดเต็มของภาพ (พิกเซลของไฟล์ที่ส่งออก)
+ * · `dpr` = พิกเซลของจอต่อ 1 px ของ CSS (จอ Retina = 2) · ไม่รู้ขนาด = null
+ */
+export function actualZoom(container: Size, image: Size, pixels: Size, dpr: number): number | null {
+  const fitted = fitScale(container, image) * image.w;
+  if (fitted <= 0 || pixels.w <= 0 || dpr <= 0) return null;
+  return pixels.w / (fitted * dpr);
+}
+
+/** zoom สูงสุด: ขยายได้ถึง 200% ของภาพเต็มขนาดเสมอ แม้ภาพใหญ่กว่าจอมากกว่า MAX_ZOOM เท่า */
+export function maxZoom(actual: number | null): number {
+  return Math.max(MAX_ZOOM, actual === null ? 0 : actual * 2);
+}
+
+/** จุดบนภาพ (สัดส่วน) ที่อยู่กลางพื้นที่ */
+export function viewCenter(container: Size, image: Size, zoom: number, pan: Point): Point {
+  const rect = imageRect(container, image, zoom, pan);
+  if (rect.w <= 0 || rect.h <= 0) return { x: 0.5, y: 0.5 };
+  return { x: (container.w / 2 - rect.x) / rect.w, y: (container.h / 2 - rect.y) / rect.h };
+}
+
+/** pan ที่ให้จุด `center` (สัดส่วนบนภาพ) อยู่กลางพื้นที่ — เลยขอบภาพไม่ได้ จึงชิดขอบแทน */
+export function panToCenter(container: Size, image: Size, zoom: number, center: Point): Point {
+  const rect = imageRect(container, image, zoom, { x: 0, y: 0 });
+  return clampPan(container, image, zoom, { x: (0.5 - center.x) * rect.w, y: (0.5 - center.y) * rect.h });
 }
 
 /** เปลี่ยน zoom โดยให้จุดใต้ตัวชี้ (พิกัดใน container) อยู่ที่เดิม */
-export function zoomAround(container: Size, image: Size, zoom: number, pan: Point, nextZoom: number, focus: Point): { zoom: number; pan: Point } {
-  const target = clampZoom(nextZoom);
+export function zoomAround(
+  container: Size,
+  image: Size,
+  zoom: number,
+  pan: Point,
+  nextZoom: number,
+  focus: Point,
+  max = MAX_ZOOM,
+): { zoom: number; pan: Point } {
+  const target = clampZoom(nextZoom, max);
   const before = imageRect(container, image, zoom, pan);
   if (before.w <= 0 || before.h <= 0) return { zoom: target, pan: { x: 0, y: 0 } };
   const u = (focus.x - before.x) / before.w;

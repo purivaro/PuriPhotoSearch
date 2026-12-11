@@ -55,6 +55,13 @@ export function PhotoViewer() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [selectedFaceId, setSelectedFaceId] = useState<Id | null>(null);
   const [zoom, setZoom] = useState(1);
+  // zoom ที่เป็น 100% ของรูปนี้ (null = ยังไม่รู้ขนาด) — ตัวเลขบนปุ่มเป็นร้อยละของพิกเซลจริง แบบ Lightroom
+  const [actual, setActual] = useState<number | null>(null);
+  const onZoomChange = useCallback((next: number, one: number | null) => {
+    setZoom(next);
+    setActual(one);
+  }, []);
+  const atActual = actual !== null && Math.abs(zoom - actual) <= actual * 0.005;
   const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmRevert, setConfirmRevert] = useState(false);
@@ -209,6 +216,11 @@ export function PhotoViewer() {
           stage.current?.fit();
           break;
         default:
+          // Z = 100% ↔ พอดีหน้าต่าง แบบ Lightroom (ดูตำแหน่งปุ่ม จึงใช้ได้ขณะแป้นเป็นภาษาไทย)
+          if (event.code === 'KeyZ' && !event.shiftKey) {
+            event.preventDefault();
+            stage.current?.toggleActual();
+          }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -241,7 +253,15 @@ export function PhotoViewer() {
         <Button size="sm" icon={<ArrowLeft className="size-4" aria-hidden />} onClick={close} data-testid="viewer-close">
           {viewer.session.current.originLabel}
         </Button>
-        <p className="hidden max-w-[240px] min-w-0 truncate text-sm font-semibold text-ink min-[1280px]:block" title={data?.filename}>
+        {/* ชื่อไฟล์: แสดงเมื่อจอกว้างพอให้ปุ่มทั้งหมดอยู่แถวเดียว (แผงรายละเอียดเปิดอยู่ก็มีชื่อที่หัวแผงแล้ว) ·
+            หดตามที่ว่าง (basis-0) ไม่ดันปุ่มอื่นให้ตกแถว */}
+        <p
+          className={cn(
+            'hidden max-w-[240px] min-w-16 shrink grow-[3] basis-0 truncate text-sm font-semibold text-ink',
+            inspectorOpen ? 'min-[1700px]:block' : 'min-[1500px]:block',
+          )}
+          title={data?.filename}
+        >
           {data?.filename ?? ' '}
         </p>
         {index >= 0 && ids.length > 1 && (
@@ -314,11 +334,31 @@ export function PhotoViewer() {
             className="h-8 min-w-[96px] border-x border-line-strong px-2 text-[13px] font-semibold text-ink hover:bg-sunken"
             data-testid="viewer-fit"
           >
-            {zoom <= 1.001 ? 'พอดีหน้าต่าง' : `${Math.round(zoom * 100)}%`}
+            {zoom <= 1.001 ? 'พอดีหน้าต่าง' : `${Math.round((actual ? zoom / actual : zoom) * 100)}%`}
           </button>
           <IconButton label="ขยาย (+)" size="sm" onClick={() => stage.current?.zoomBy(1.4)}>
             <Plus className="size-4" aria-hidden />
           </IconButton>
+          <button
+            type="button"
+            onClick={() => stage.current?.toggleActual()}
+            disabled={actual === null || actual <= 1.001}
+            aria-pressed={atActual}
+            title={
+              actual !== null && actual <= 1.001
+                ? 'รูปนี้เล็กกว่าพื้นที่ แสดงเกิน 100% อยู่แล้ว'
+                : atActual
+                  ? 'กลับไปพอดีหน้าต่าง (Z)'
+                  : 'ดูขนาดจริง 100% — 1 พิกเซลของภาพเท่ากับ 1 พิกเซลของจอ ใช้ดูความคมและนอยส์ (Z หรือดับเบิลคลิกบนภาพ)'
+            }
+            className={cn(
+              'h-8 border-l border-line-strong px-2.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-45',
+              atActual ? 'bg-brand-soft text-action' : 'text-ink hover:bg-sunken',
+            )}
+            data-testid="viewer-actual"
+          >
+            100%
+          </button>
         </div>
 
         <Button
@@ -425,7 +465,7 @@ export function PhotoViewer() {
               onDrawModeChange={setDrawMode}
               selectedFaceId={selectedFaceId}
               onSelectFace={setSelectedFaceId}
-              onZoomChange={setZoom}
+              onZoomChange={onZoomChange}
             />
             {data?.flag && (
               // สถานะการคัดของรูปนี้ เห็นได้ทันทีระหว่างไล่คัด (DECISIONS ข้อ 33)

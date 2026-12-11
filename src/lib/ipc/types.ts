@@ -1480,7 +1480,7 @@ export type CommandName = keyof Commands;
  *   draft/{previewId}/{draftId} รูปตัวอย่างในหน้าตรวจรายการก่อนเพิ่ม
  *   sample/{sampleId}          ครอปใบหน้าตัวอย่างของบุคคลที่นำเข้าจากรุ่นเดิม
  */
-export type AssetKind = 'thumb' | 'photo' | 'original' | 'rawframe' | 'face' | 'draft' | 'sample' | 'watermark' | 'facequery';
+export type AssetKind = 'thumb' | 'photo' | 'full' | 'original' | 'rawframe' | 'face' | 'draft' | 'sample' | 'watermark' | 'facequery';
 
 /** Event ที่ Rust ส่งหลัง commit สำเร็จ (ในแอป Tauri); UI ต้องทำงานได้แม้ไม่ได้รับ (ใช้ polling) */
 export interface DataChangedEvent {

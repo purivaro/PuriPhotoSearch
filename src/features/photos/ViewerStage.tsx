@@ -8,12 +8,30 @@ import { cn } from '@/lib/cn';
 import { formatCount, newRequestId } from '@/lib/format';
 import { assetUrl } from '@/lib/ipc/client';
 import type { FaceBox, Id, PhotoDetails } from '@/lib/ipc/types';
-import { boxFromDrag, clampPan, clampZoom, imageRect, isUsableBox, percent, toNormalized, zoomAround, type NormalizedBox, type Point, type Size } from './geometry';
+import {
+  actualZoom,
+  boxFromDrag,
+  clampPan,
+  clampZoom,
+  imageRect,
+  isUsableBox,
+  maxZoom,
+  panToCenter,
+  percent,
+  toNormalized,
+  viewCenter,
+  zoomAround,
+  type NormalizedBox,
+  type Point,
+  type Size,
+} from './geometry';
 import { useFaceMutations } from './useFaceMutations';
 
 export interface ViewerStageHandle {
   zoomBy: (factor: number) => void;
   fit: () => void;
+  /** ไปที่ 100% (อยู่ที่ 100% แล้ว = พอดีหน้าต่าง) — ขยายรอบตัวชี้ถ้าตัวชี้อยู่บนภาพ */
+  toggleActual: () => void;
 }
 
 interface ViewerStageProps {
@@ -24,7 +42,8 @@ interface ViewerStageProps {
   onDrawModeChange: (on: boolean) => void;
   selectedFaceId: Id | null;
   onSelectFace: (faceId: Id | null) => void;
-  onZoomChange: (zoom: number) => void;
+  /** zoom เทียบกับพอดีหน้าต่าง และ zoom ที่เป็น 100% ของรูปนี้ (null = ยังไม่รู้ขนาดของรูป) */
+  onZoomChange: (zoom: number, actual: number | null) => void;
 }
 
 /**
@@ -52,16 +71,37 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
   const { createManual, assign, confirmSuggestion, rejectSuggestion } = useFaceMutations(photoId);
   // ใบหน้าที่ยังไม่มีชื่อซึ่งกำลังเปิดช่องตั้งชื่ออยู่ (คลิกกรอบแล้วตั้งชื่อได้ทันที ไม่ต้องลากกรอบเอง)
   const [namingFaceId, setNamingFaceId] = useState<Id | null>(null);
+  // ภาพเต็มขนาด (ดูที่ 100% — DECISIONS ข้อ 53): ภาพ `photo` ของรูป RAW และรูปที่แต่งแล้วย่อไว้ ขยายเกินนั้นโหลดภาพเต็มขนาดมาทับ
+  const [big, setBig] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  // ตัวชี้อยู่ตรงไหนบนพื้นที่ภาพ (กด Z แล้วขยายรอบจุดนั้น)
+  const hover = useRef<Point | null>(null);
+  // อยู่ที่ 100% ที่ผู้ใช้สั่ง (ไม่ใช่ zoom ที่บังเอิญเท่ากัน) — ไปรูปถัดไปแล้วยังเป็น 100% ของรูปนั้น
+  const actualMode = useRef(false);
+  // มุมมองที่ขยายไว้ของรูปก่อน: ไปรูปถัดไปแล้วขยายเท่าเดิมที่จุดเดิม (ไล่ดูความคมของรูปที่ถ่ายรัวแบบ Lightroom)
+  const carry = useRef<{ actual: boolean; zoom: number; center: Point } | null>(null);
+  const lastPhoto = useRef(photoId);
 
   const shown = details?.edit ? { w: details.edit.width, h: details.edit.height } : details ? { w: details.width, h: details.height } : null;
-  const image: Size = natural ?? (shown && shown.w > 0 && shown.h > 0 ? shown : { w: 3, h: 2 });
+  // ขนาดเต็มของรูป (พิกเซลของไฟล์ที่ส่งออก) — 100% เทียบกับขนาดนี้ ไม่ใช่ขนาดของภาพที่โหลดมาแสดง
+  const pixels: Size | null = shown && shown.w > 0 && shown.h > 0 ? shown : null;
+  const image: Size = natural ?? pixels ?? { w: 3, h: 2 };
+  const dpr = window.devicePixelRatio || 1;
+  const actual = pixels ? actualZoom(container, image, pixels, dpr) : null;
+  const max = maxZoom(actual);
   const rect = imageRect(container, image, zoom, pan);
-  const view = useRef({ container, image, zoom, pan });
-  view.current = { container, image, zoom, pan };
+  const view = useRef({ container, image, zoom, pan, actual, max });
+  view.current = { container, image, zoom, pan, actual, max };
 
-  // เปลี่ยนรูป (หรือแต่งรูปนี้ใหม่) = เริ่มมุมมองใหม่
+  // เปลี่ยนรูป (หรือแต่งรูปนี้ใหม่) = เริ่มมุมมองใหม่ · เปลี่ยนรูปขณะขยายอยู่ = จำไว้ว่าขยายแค่ไหน ตรงไหน แล้วตั้งให้รูปใหม่
   const editId = details?.editId ?? null;
   useEffect(() => {
+    if (lastPhoto.current !== photoId) {
+      const v = view.current;
+      carry.current = v.zoom > 1.001 ? { actual: actualMode.current, zoom: v.zoom, center: viewCenter(v.container, v.image, v.zoom, v.pan) } : null;
+      lastPhoto.current = photoId;
+    }
+    actualMode.current = false;
+    setBig('idle');
     setNatural(null);
     setFullLoaded(false);
     setFullFailed(false);
@@ -73,7 +113,34 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
     setNamingFaceId(null);
   }, [photoId, editId]);
 
-  useEffect(() => onZoomChange(zoom), [zoom, onZoomChange]);
+  // รูปใหม่รู้ขนาดแล้ว: ขยายเท่าเดิม (100% = 100% ของรูปนี้) ที่จุดเดิมบนภาพ — คิดจากขนาดของรูปใหม่ ไม่ใช่ภาพของรูปก่อนที่ยังค้างอยู่
+  useEffect(() => {
+    const c = carry.current;
+    if (!c || details?.id !== photoId || !pixels || container.w <= 0 || container.h <= 0) return;
+    carry.current = null;
+    const one = actualZoom(container, pixels, pixels, dpr);
+    const target = clampZoom(c.actual && one !== null ? Math.max(1, one) : c.zoom, maxZoom(one));
+    actualMode.current = c.actual;
+    setZoom(target);
+    setPan(panToCenter(container, pixels, target, c.center));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photoId, details?.id, pixels?.w, pixels?.h, container.w, container.h, dpr]);
+
+  // พื้นที่เปลี่ยนขนาด (ย่อ/ขยายหน้าต่าง เปิด/ปิดแผงข้าง) ขณะอยู่ที่ 100% ที่สั่ง: คงที่ 100% ตรงจุดเดิม แบบ Lightroom
+  // (ที่ 100% ภาพกว้างเท่าเดิมบนจอ pan เดิมจึงเป็นจุดเดิม) · 100% เล็กกว่าพื้นที่แล้ว = พอดีหน้าต่าง
+  useEffect(() => {
+    if (!actualMode.current || actual === null) return;
+    if (actual <= 1.001) {
+      actualMode.current = false;
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    setZoom(actual);
+    setPan((current) => clampPan(view.current.container, view.current.image, actual, current));
+  }, [actual]);
+
+  useEffect(() => onZoomChange(zoom, actual), [zoom, actual, onZoomChange]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -85,30 +152,53 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
     return () => observer.disconnect();
   }, []);
 
-  // ขนาดหน้าต่างเปลี่ยน: ดึงภาพกลับเข้าขอบ
+  // ขนาดหน้าต่างเปลี่ยน: ดึงภาพกลับเข้าขอบ · อยู่ที่ 100% ที่สั่ง = zoom กำลังเปลี่ยนเป็น 100% ของพื้นที่ใหม่ (effect ข้างบน)
+  // จำกัดตาม zoom นั้น ไม่ใช่ zoom ของพื้นที่เดิม (พื้นที่แคบลงแล้วภาพจะถูกดึงเข้ากลางเกินจริง)
   useEffect(() => {
-    setPan((current) => clampPan(container, image, zoom, current));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const v = view.current;
+    const target = actualMode.current && v.actual !== null && v.actual > 1.001 ? v.actual : v.zoom;
+    setPan((current) => clampPan(v.container, v.image, target, current));
   }, [container.w, container.h, image.w, image.h]);
 
   const applyZoom = useCallback((next: number, focus?: Point) => {
     const v = view.current;
     const point = focus ?? { x: v.container.w / 2, y: v.container.h / 2 };
-    const result = zoomAround(v.container, v.image, v.zoom, v.pan, next, point);
+    const result = zoomAround(v.container, v.image, v.zoom, v.pan, next, point, v.max);
+    actualMode.current = false;
     setZoom(result.zoom);
     setPan(result.pan);
   }, []);
 
+  const fit = useCallback(() => {
+    actualMode.current = false;
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  // 100% แบบ Lightroom (Z · ดับเบิลคลิก · ปุ่ม 100%): ไปที่ 100% รอบจุดที่ชี้ · อยู่ที่ 100% แล้ว = กลับไปพอดีหน้าต่าง
+  // · รูปที่เล็กกว่าพื้นที่ (100% เล็กกว่าพอดีหน้าต่าง) ไม่มี 100% ให้ไป
+  const toggleActual = useCallback(
+    (focus?: Point) => {
+      const v = view.current;
+      const at = v.actual !== null && Math.abs(v.zoom - v.actual) <= v.actual * 0.005;
+      if (at || v.actual === null || v.actual <= 1.001) {
+        if (v.zoom > 1.001) fit();
+        return;
+      }
+      applyZoom(v.actual, focus ?? hover.current ?? undefined);
+      actualMode.current = true;
+    },
+    [applyZoom, fit],
+  );
+
   useImperativeHandle(
     ref,
     () => ({
-      zoomBy: (factor) => applyZoom(clampZoom(view.current.zoom * factor)),
-      fit: () => {
-        setZoom(1);
-        setPan({ x: 0, y: 0 });
-      },
+      zoomBy: (factor) => applyZoom(clampZoom(view.current.zoom * factor, view.current.max)),
+      fit,
+      toggleActual: () => toggleActual(),
     }),
-    [applyZoom],
+    [applyZoom, fit, toggleActual],
   );
 
   // wheel ต้องเป็น listener แบบ non-passive จึงจะกันหน้าเลื่อนได้
@@ -125,7 +215,7 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
     return () => el.removeEventListener('wheel', onWheel);
   }, [applyZoom]);
 
-  const localPoint = (event: React.PointerEvent): Point => {
+  const localPoint = (event: { clientX: number; clientY: number }): Point => {
     const bounds = containerRef.current?.getBoundingClientRect();
     return { x: event.clientX - (bounds?.left ?? 0), y: event.clientY - (bounds?.top ?? 0) };
   };
@@ -149,6 +239,7 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const point = localPoint(event);
+    hover.current = point;
     if (drag) {
       setDrag({ start: drag.start, current: toNormalized(rect, point) });
     } else if (panStart.current) {
@@ -175,6 +266,12 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
   // ใบหน้าที่อยู่นอกกรอบตัดไม่วาดบนภาพ (ยังอยู่ในรายการคนในรูป)
   const faces = (details?.faces ?? []).filter((face) => !face.outsideCrop);
   const thumbVersion = details?.editId ?? details?.revisionId;
+  // ภาพที่โหลดมาเล็กกว่าขนาดจริง (รูป RAW / รูปที่แต่ง) และขยายจนพิกเซลของจอมากกว่าพิกเซลของภาพนั้น → โหลดภาพเต็มขนาด
+  // (โหลดแล้วใช้ต่อจนเปลี่ยนรูป แม้ย่อกลับ)
+  const needBig = fullLoaded && natural !== null && pixels !== null && natural.w < pixels.w * 0.98 && rect.w * dpr > natural.w * 1.02;
+  useEffect(() => {
+    if (needBig) setBig((current) => (current === 'idle' ? 'loading' : current));
+  }, [needBig]);
 
   return (
     <div
@@ -184,6 +281,15 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onPointerLeave={() => {
+        hover.current = null;
+      }}
+      onDoubleClick={(event) => {
+        // ดับเบิลคลิกบนภาพ = 100% ↔ พอดีหน้าต่าง · ไม่นับที่กรอบใบหน้า และช่องตั้งชื่อที่เปิดอยู่ (อยู่นอกพื้นที่นี้ใน DOM)
+        const target = event.target as Element;
+        if (drawMode || pending || !event.currentTarget.contains(target) || target.closest('button')) return;
+        toggleActual(localPoint(event));
+      }}
       className={cn(
         'relative min-h-0 flex-1 touch-none overflow-hidden select-none',
         drawMode ? 'cursor-crosshair' : zoom > 1 ? (panning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default',
@@ -220,6 +326,19 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
             }}
             onError={() => setFullFailed(true)}
             className={cn('absolute inset-0 size-full transition-opacity duration-150', fullLoaded ? 'opacity-100' : 'opacity-0')}
+          />
+        )}
+        {(big === 'loading' || big === 'ready') && (
+          <img
+            key={`big-${photoId}-${thumbVersion}`}
+            src={assetUrl('full', photoId, thumbVersion)}
+            alt=""
+            draggable={false}
+            decoding="async"
+            data-testid="viewer-full-size"
+            onLoad={() => setBig('ready')}
+            onError={() => setBig('failed')}
+            className={cn('absolute inset-0 size-full', big === 'ready' ? 'opacity-100' : 'opacity-0')}
           />
         )}
 
@@ -302,11 +421,21 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
               ? fullLoaded
                 ? details.edit
                   ? `แต่งแล้ว ${formatCount(details.edit.width)} × ${formatCount(details.edit.height)}`
-                  : `ต้นฉบับ ${formatCount(image.w)} × ${formatCount(image.h)}`
+                  : `ต้นฉบับ ${formatCount(details.width)} × ${formatCount(details.height)}`
                 : 'กำลังโหลดภาพต้นฉบับ…'
               : 'ภาพย่อ — ภาพต้นฉบับไม่พร้อม'
             : 'กำลังโหลดข้อมูลรูป…'}
         </span>
+        {big === 'loading' && (
+          <span role="status" className="rounded-md bg-black/65 px-2 py-1 text-[12.5px] font-medium text-white" data-testid="viewer-full-size-status">
+            กำลังโหลดภาพเต็มขนาด…
+          </span>
+        )}
+        {big === 'failed' && (
+          <span role="status" className="rounded-md bg-black/75 px-2 py-1 text-[12.5px] font-medium text-white" data-testid="viewer-full-size-status">
+            โหลดภาพเต็มขนาดไม่ได้ — ที่เห็นขยายจากภาพที่ย่อไว้ ความคมไม่ใช่ของจริง
+          </span>
+        )}
       </div>
     </div>
   );
