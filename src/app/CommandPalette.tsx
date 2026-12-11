@@ -28,10 +28,17 @@ export function CommandPalette() {
   const viewer = useViewer();
   const [text, setText] = useState('');
   const term = useDeferredValue(text.trim());
+  // รายการที่เลือกอยู่ ตั้งใหม่ทุกครั้งที่คำค้นเปลี่ยนหรือเปิดใหม่: พิมพ์แล้ว Enter = "ค้นรูปด้วยคำว่า …" ·
+  // ถ้าปล่อยให้ cmdk จำเอง มันค้างค่าของรายการที่หายไปตอนเริ่มพิมพ์ และไม่เลือกรายการใหม่ → Enter ไม่เกิดอะไร
+  const [active, setActive] = useState('');
 
   useEffect(() => {
     if (!open) setText('');
   }, [open]);
+
+  useEffect(() => {
+    setActive(term ? `text:${term}` : 'add-folder');
+  }, [term, open]);
 
   const suggestions = useQuery({
     queryKey: ['suggestions', term],
@@ -54,6 +61,8 @@ export function CommandPalette() {
       open={open}
       onOpenChange={setOpen}
       shouldFilter={false}
+      value={active}
+      onValueChange={setActive}
       label="ค้นหาทั้งคลัง"
       overlayClassName="anim-fade fixed inset-0 z-[75] bg-scrim"
       contentClassName="anim-pop fixed top-[12vh] left-1/2 z-[76] w-[min(92vw,620px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none"

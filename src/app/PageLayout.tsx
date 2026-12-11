@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link, useNavigationType } from 'react-router';
-import { Activity, ChevronRight, FolderPlus, Search } from 'lucide-react';
+import { Activity, ChevronRight, FolderPlus, Search, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Feedback';
 import { Tooltip } from '@/components/ui/Overlay';
@@ -104,8 +104,7 @@ export function AddFolderButton({ size = 'md', className }: { size?: 'md' | 'lg'
 export function JobIndicator() {
   const { data } = useActiveJobs();
   const active = (data ?? []).filter(isJobActive);
-  const first = active[0];
-  if (!first) {
+  if (active.length === 0) {
     return (
       <Tooltip label="งานและประวัติ">
         <Link
@@ -119,7 +118,23 @@ export function JobIndicator() {
       </Tooltip>
     );
   }
-  const text = active.length > 1 ? `กำลังทำ ${active.length} งาน` : jobProgressText(first);
+  // งานที่ค้างรอผู้ใช้แก้ (เช่นไดรฟ์ต้นทางหลุด) ไม่ได้กำลังทำ: ไม่หมุน และบอกว่ารออะไร
+  const working = active.filter((job) => job.state !== 'blocked');
+  const current = working[0];
+  if (!current) {
+    return (
+      <Link
+        to="/activity"
+        data-testid="job-indicator"
+        data-state="blocked"
+        className="inline-flex h-10 max-w-[280px] shrink-0 items-center gap-2 rounded-control border border-warn/25 bg-warn-soft px-3 text-[13px] font-semibold text-warn hover:brightness-[0.98]"
+      >
+        <TriangleAlert className="size-4 shrink-0" aria-hidden />
+        <span className="truncate">{active.length > 1 ? `${active.length} งานรอแก้ไขก่อนทำต่อ` : 'งานรอแก้ไขก่อนทำต่อ'}</span>
+      </Link>
+    );
+  }
+  const text = working.length > 1 ? `กำลังทำ ${working.length} งาน` : jobProgressText(current);
   return (
     <Link
       to="/activity"
