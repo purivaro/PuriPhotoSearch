@@ -6,6 +6,7 @@ import { ChevronDown, CircleCheck, Download, FileText, FolderOpen, History, Mini
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
 import { ErrorState, LoadingBlock, ProgressBar, StatusBadge } from '@/components/ui/Feedback';
+import { HelpLink } from '@/components/ui/HelpLink';
 import { ExportReportView } from '@/features/export/ExportDialog';
 import { ShrinkReportView } from '@/features/export/ShrinkDialog';
 import { cn } from '@/lib/cn';
@@ -87,6 +88,8 @@ export function JobCard({ job, defaultExpanded = false }: { job: JobSnapshot; de
             </div>
           )}
           {job.state === 'blocked' && job.blockedReason && <p className="mt-2 text-sm text-warn">{job.blockedReason}</p>}
+          {/* งานสแกนค้างได้เหตุเดียว คือโฟลเดอร์ต้นทางไม่พร้อม (jobs.rs) — ชี้ไปหัวข้อวิธีแก้ */}
+          {job.state === 'blocked' && job.kind === 'catalog' && <HelpLink topic="folder-missing" className="mt-1.5 flex w-fit" />}
           {job.state === 'paused' && <p className="mt-2 text-[13.5px] text-muted">งานนี้พักไว้ จะทำต่อเมื่อกด “ทำต่อ” เท่านั้น ส่วนที่ทำสำเร็จแล้วยังใช้ได้</p>}
         </div>
 

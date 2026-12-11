@@ -7,6 +7,7 @@ import { useViewer, viewerPhotoIdNow, type ViewerLocationState } from '@/app/nav
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
+import { WithoutHelpLinks } from '@/components/ui/HelpLink';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Overlay';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { cn } from '@/lib/cn';
@@ -573,15 +574,17 @@ export function PhotoViewer() {
         </div>
       )}
       {editing && data && data.width > 0 && data.originalAvailable && (
-        <PhotoEditor
-          key={photoId}
-          details={data}
-          onClose={() => setEditing(false)}
-          onSaved={applyEdited}
-          sequence={index >= 0 && total > 1 ? { index, total, next: editNext } : undefined}
-          initialTab={editorTab.current}
-          onTabChange={(next) => (editorTab.current = next)}
-        />
+        <WithoutHelpLinks>
+          <PhotoEditor
+            key={photoId}
+            details={data}
+            onClose={() => setEditing(false)}
+            onSaved={applyEdited}
+            sequence={index >= 0 && total > 1 ? { index, total, next: editNext } : undefined}
+            initialTab={editorTab.current}
+            onTabChange={(next) => (editorTab.current = next)}
+          />
+        </WithoutHelpLinks>
       )}
       <PasteEditDialog open={pasting} onOpenChange={setPasting} selection={{ kind: 'explicit', photoIds: [photoId] }} count={1} />
       <GenerateDialog open={generating} onOpenChange={setGenerating} selection={{ kind: 'explicit', photoIds: [photoId] }} count={1} />

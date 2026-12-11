@@ -2,7 +2,10 @@ import type { ReactNode } from 'react';
 import { CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { errorMessage } from '@/lib/format';
+import { helpTopicForError } from '@/lib/helpTopics';
+import { IpcError } from '@/lib/ipc/client';
 import { Button } from './Button';
+import { HelpLink, useHelpLinksOff } from './HelpLink';
 
 export function Spinner({ className }: { className?: string }) {
   return <LoaderCircle className={cn('size-5 animate-spin text-brand', className)} aria-hidden />;
@@ -50,6 +53,9 @@ interface ErrorStateProps {
 }
 
 export function ErrorState({ error, title = 'โหลดข้อมูลส่วนนี้ไม่สำเร็จ', onRetry, className, compact, extraAction }: ErrorStateProps) {
+  // ข้อผิดพลาดที่มีวิธีแก้ในหน้าวิธีใช้ (โฟลเดอร์ไม่พร้อม ไม่มีสิทธิ์ ฯลฯ) ได้ลิงก์ไปหัวข้อนั้นจากทุกหน้า
+  const helpOff = useHelpLinksOff();
+  const topic = helpOff ? null : helpTopicForError(error instanceof IpcError ? error.code : undefined);
   return (
     <div role="alert" className={cn('flex flex-col items-center justify-center text-center', compact ? 'px-4 py-6' : 'px-6 py-14', className)}>
       <div className="mb-3 flex size-12 items-center justify-center rounded-2xl bg-danger-soft text-danger">
@@ -57,7 +63,7 @@ export function ErrorState({ error, title = 'โหลดข้อมูลส�
       </div>
       <h3 className="text-[15px] font-bold text-ink">{title}</h3>
       <p className="mt-1 max-w-[460px] text-sm text-muted">{errorMessage(error)}</p>
-      {(onRetry || extraAction) && (
+      {(onRetry || extraAction || topic) && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
           {onRetry && (
             <Button size="sm" icon={<RefreshCw className="size-4" aria-hidden />} onClick={onRetry}>
@@ -65,6 +71,7 @@ export function ErrorState({ error, title = 'โหลดข้อมูลส�
             </Button>
           )}
           {extraAction}
+          {topic && <HelpLink topic={topic} className="px-2" />}
         </div>
       )}
     </div>

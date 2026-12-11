@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
-import { CircleCheck, CircleX, DatabaseBackup, Download, HardDrive, Info, Monitor, Moon, ScanFace, Sun, TriangleAlert, UsersRound } from 'lucide-react';
+import { CircleCheck, CircleX, DatabaseBackup, Download, FileSearch, HardDrive, Info, Keyboard, Monitor, Moon, ScanFace, Sun, TriangleAlert, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -16,7 +16,6 @@ import { call } from '@/lib/ipc/client';
 import type { Capabilities, FaceAnalysisStatus, LegacyImportResult, LegacyReport } from '@/lib/ipc/types';
 import { invalidatePeopleData, useCapabilities, useSummary } from '@/lib/queries';
 import { useSettings, type ThemeChoice } from '@/stores/settings';
-import { MOD_KEY } from '@/lib/platform';
 import { BackupSection } from './BackupSection';
 
 type SettingsTab = 'general' | 'library' | 'ai' | 'migration';
@@ -68,18 +67,6 @@ const THEMES: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [
   { value: 'dark', label: 'มืด', icon: Moon },
 ];
 
-const SHORTCUTS: [string, string][] = [
-  [`${MOD_KEY} K`, 'ค้นหาคน กิจกรรม หรือชื่อไฟล์จากทุกหน้า'],
-  [`${MOD_KEY} O`, 'เพิ่มโฟลเดอร์กิจกรรม'],
-  [`${MOD_KEY} F`, 'ไปที่ช่องค้นหาของหน้าปัจจุบัน'],
-  ['Space', 'บนการ์ดบุคคล: เปิด/ปิดดูเร็ว'],
-  ['← / →', 'ในตัวดูภาพ: รูปก่อนหน้า / ถัดไป'],
-  ['+ / − / 0', 'ในตัวดูภาพ: ขยาย / ย่อ / พอดีหน้าต่าง'],
-  ['Shift + คลิก', 'ใน grid รูป: เลือกเป็นช่วง'],
-  [`${MOD_KEY} A`, 'ใน grid รูป: เลือกทุกรูปที่แสดงอยู่'],
-  ['Esc', 'ปิดชั้นบนสุด หรือยกเลิกรูปที่เลือก (ไม่ยกเลิกงานเบื้องหลัง)'],
-];
-
 function GeneralTab({ capabilities }: { capabilities: Capabilities }) {
   const theme = useSettings((s) => s.theme);
   const setTheme = useSettings((s) => s.setTheme);
@@ -115,34 +102,26 @@ function GeneralTab({ capabilities }: { capabilities: Capabilities }) {
       <UpdateSection appVersion={capabilities.appVersion} />
 
       <section className={CARD}>
-        <h2 className="text-lg font-bold text-ink">แป้นพิมพ์ลัด</h2>
-        <dl className="mt-3 divide-y divide-line">
-          {SHORTCUTS.map(([keys, text]) => (
-            <div key={keys} className="flex items-center gap-4 py-2 text-sm">
-              <dt className="w-[130px] shrink-0">
-                <kbd className="rounded-md border border-line bg-sunken px-2 py-1 font-sans text-[12.5px] font-semibold text-ink">{keys}</kbd>
-              </dt>
-              <dd className="text-ink">{text}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      <section className={CARD}>
-        <h2 className="text-lg font-bold text-ink">เกี่ยวกับแอปนี้</h2>
-        <InfoRows
-          rows={[
-            ['รุ่นแอป', capabilities.appVersion],
-            ['รุ่นฐานข้อมูลของคลัง', String(capabilities.schemaVersion)],
-            ['ระบบที่ใช้งาน', capabilities.platform],
-            ['ชนิดไฟล์รูปที่เปิดได้', capabilities.imageFormats.map((f) => `.${f}`).join('  ') || 'ไม่มี'],
-            ['ไฟล์ RAW จากกล้อง', capabilities.rawFormats.map((f) => `.${f}`).join('  ') || 'ไม่มี'],
-          ]}
-        />
-        <p className="mt-2 text-[13px] text-muted">
-          ไฟล์ RAW นำเข้าเมื่อเลือก “รวมไฟล์ RAW” ตอนเพิ่มโฟลเดอร์ (กล้องบางรุ่นอาจยังเปิดไม่ได้ — แจ้งเป็นรายไฟล์) · ไฟล์ภาพชนิดอื่นจะถูกนับและรายงานว่า “ไม่รองรับ”
-          ตอนเพิ่มโฟลเดอร์ ไม่ถูกแก้ไขหรือซ่อนหาย
+        <h2 className="text-lg font-bold text-ink">วิธีใช้และข้อมูลของแอป</h2>
+        <p className="mt-0.5 text-sm text-muted">
+          รุ่น {capabilities.appVersion} · คู่มือ คำถามที่พบบ่อย แป้นพิมพ์ลัด และข้อมูลวินิจฉัยอยู่ในหน้าวิธีใช้
         </p>
+        <div className="mt-3 flex flex-wrap gap-2.5">
+          {[
+            { to: '/help?topic=shortcuts', label: 'แป้นพิมพ์ลัด', icon: Keyboard },
+            { to: '/help/about', label: 'เกี่ยวกับแอป', icon: Info },
+            { to: '/help/diagnostics', label: 'ข้อมูลวินิจฉัย', icon: FileSearch },
+          ].map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="inline-flex h-10 items-center gap-2 rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink shadow-card hover:bg-sunken"
+            >
+              <item.icon className="size-[18px]" aria-hidden />
+              {item.label}
+            </Link>
+          ))}
+        </div>
       </section>
     </>
   );

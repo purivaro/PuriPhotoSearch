@@ -2,8 +2,9 @@ import { useDeferredValue, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import { useNavigate } from 'react-router';
-import { Activity, Calendar, FolderPlus, House, Image as ImageIcon, Search, Settings, Users } from 'lucide-react';
+import { Activity, Calendar, CircleHelp, FolderPlus, House, Image as ImageIcon, Search, Settings, Users } from 'lucide-react';
 import { ErrorState, Spinner } from '@/components/ui/Feedback';
+import { WithoutHelpLinks } from '@/components/ui/HelpLink';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
 import { PhotoThumb } from '@/features/photos/PhotoThumb';
 import { personSearchPath, textSearchPath } from '@/features/search/searchParams';
@@ -87,7 +88,9 @@ export function CommandPalette() {
         )}
 
         {term && suggestions.isError && (
-          <ErrorState compact error={suggestions.error} title="ค้นหาไม่สำเร็จ" onRetry={() => void suggestions.refetch()} />
+          <WithoutHelpLinks>
+            <ErrorState compact error={suggestions.error} title="ค้นหาไม่สำเร็จ" onRetry={() => void suggestions.refetch()} />
+          </WithoutHelpLinks>
         )}
 
         {data && data.people.length > 0 && (
@@ -169,6 +172,7 @@ export function CommandPalette() {
                 { to: '/events', label: 'กิจกรรม / โฟลเดอร์', icon: Calendar },
                 { to: '/activity', label: 'งานและประวัติ', icon: Activity },
                 { to: '/settings', label: 'ตั้งค่า', icon: Settings },
+                { to: '/help', label: 'วิธีใช้และแป้นพิมพ์ลัด', icon: CircleHelp },
               ].map((item) => (
                 <Command.Item key={item.to} value={`go:${item.to}`} onSelect={run(() => navigate(item.to))} className={ITEM}>
                   <item.icon className="size-[18px] text-muted" aria-hidden /> {item.label}

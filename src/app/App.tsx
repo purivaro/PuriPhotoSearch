@@ -15,6 +15,7 @@ import { PersonGroupsPage } from '@/features/people/PersonGroupsPage';
 import { PersonDetailPage } from '@/features/people/PersonDetailPage';
 import { PhotoViewer } from '@/features/photos/PhotoViewer';
 import { ReviewPage } from '@/features/review/ReviewPage';
+import { HelpPage } from '@/features/help/HelpPage';
 import { FaceSearchPage } from '@/features/search/FaceSearchPage';
 import { SearchPage } from '@/features/search/SearchPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
@@ -138,6 +139,9 @@ function AppRoutes() {
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/activity" element={<ActivityPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/help" element={<HelpPage section="guide" />} />
+          <Route path="/help/diagnostics" element={<HelpPage section="diagnostics" />} />
+          <Route path="/help/about" element={<HelpPage section="about" />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
