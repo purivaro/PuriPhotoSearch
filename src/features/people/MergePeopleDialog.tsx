@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Merge, TriangleAlert, UserPlus, X } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -20,7 +20,20 @@ interface MergePeopleDialogProps {
   initial?: PersonSummary[];
 }
 
-/** S17 — รวมบุคคลที่ซ้ำเข้ากับคนที่เปิดอยู่: เลือกคน ดูว่าจะย้ายอะไร แล้วยืนยัน (ย้อนกลับไม่ได้) */
+/** ย้อนการรวมจากปุ่ม "เลิกทำ" ของ toast — ไม่ผูกกับ component ที่อาจปิดไปแล้ว */
+function undoMerge(qc: QueryClient, operationId: string, target: string) {
+  void call('undo_operation', { operationId })
+    .then((undone) => {
+      invalidatePeopleData(qc);
+      toast.success(`แยก ${formatCount(undone.restoredPeople)} คนกลับออกจาก ${target} แล้ว`);
+    })
+    .catch((error: unknown) => {
+      invalidatePeopleData(qc);
+      toast.error(errorMessage(error));
+    });
+}
+
+/** S17 — รวมบุคคลที่ซ้ำเข้ากับคนที่เปิดอยู่: เลือกคน ดูว่าจะย้ายอะไร แล้วยืนยัน · เลิกทำได้จาก toast (DECISIONS ข้อ 58) */
 export function MergePeopleDialog({ open, onOpenChange, target, initial = [] }: MergePeopleDialogProps) {
   const qc = useQueryClient();
   const [chosen, setChosen] = useState<PersonSummary[]>(initial);
@@ -43,7 +56,10 @@ export function MergePeopleDialog({ open, onOpenChange, target, initial = [] }: 
     onSuccess: (result) => {
       requestId.current = null;
       invalidatePeopleData(qc);
-      toast.success(`รวม ${formatCount(result.merged)} คนเข้ากับ ${target.displayName} แล้ว`);
+      toast.success(`รวม ${formatCount(result.merged)} คนเข้ากับ ${target.displayName} แล้ว`, {
+        duration: 10_000,
+        action: { label: 'เลิกทำ', onClick: () => undoMerge(qc, result.operationId, target.displayName) },
+      });
       onOpenChange(false);
     },
   });
@@ -130,9 +146,9 @@ export function MergePeopleDialog({ open, onOpenChange, target, initial = [] }: 
           <li>ชื่อของคนที่ถูกรวม ถ้าต่างจาก “{target.displayName}” จะเก็บเป็นชื่ออื่น ค้นด้วยชื่อนั้นได้ต่อ</li>
           <li>รูปต้นฉบับไม่ถูกแตะ</li>
         </ul>
-        <p className="flex items-start gap-2 text-[13px] font-semibold text-warn">
+        <p className="flex items-start gap-2 text-[13px] font-semibold text-warn" data-testid="merge-undo-note">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-          รวมแล้วแยกกลับไม่ได้ ตรวจให้แน่ใจว่าเป็นคนเดียวกัน
+          รวมแล้วแยกกลับไม่ได้ นอกจากกด “เลิกทำ” ในแถบแจ้งผลที่ขึ้นหลังรวม (อยู่ 10 วินาที) ตรวจให้แน่ใจว่าเป็นคนเดียวกัน
         </p>
         {merge.isError && (
           <p role="alert" className="text-sm text-danger" data-testid="merge-failed">

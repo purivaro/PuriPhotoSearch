@@ -338,18 +338,20 @@ pub struct UndoResult {
     pub restored: usize,
     /// บุคคลใหม่ที่รายการนั้นสร้างถูกนำออกด้วย (ยังไม่มีอะไรอื่นผูกกับคนนั้น)
     pub removed_person: bool,
+    /// คนที่กลับมาอยู่ในรายชื่อเมื่อย้อนการรวมบุคคล (0 สำหรับรายการชนิดอื่น)
+    #[serde(default)]
+    pub restored_people: usize,
 }
 
 fn person_exists(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM persons WHERE id = ?1)", [id], |r| r.get(0))?)
 }
 
-/// ย้อนรายการที่บันทึกไว้ — ตอนนี้รองรับการแยกใบหน้า (`split_faces`)
+/// ย้อนรายการที่บันทึกไว้: การแยกใบหน้า (`split_faces`) และการรวมบุคคล (`merge_persons` — กติกาอยู่ที่ [`people::undo_merge`])
 ///
-/// ย้อนทั้งชุดหรือไม่ย้อนเลย: ถ้าใบหน้าใดถูกแก้ต่อหลังรายการนั้น (ยืนยันเป็นคนอื่น เอาชื่อออก ไม่ใช่ใบหน้า) หรือบุคคลเดิม/ปลายทาง
-/// ถูกรวมหรือลบไปแล้ว ตอบ `VERSION_CONFLICT` พร้อมใบหน้าที่ขัดกันและไม่เปลี่ยนอะไร · ย้อนซ้ำได้ผลเดิม
+/// ย้อนไม่ได้ตอบ `VERSION_CONFLICT` และไม่เปลี่ยนอะไร (ไม่ย้อนครึ่งชุด) · ย้อนซ้ำได้ผลเดิม
 pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
-    let result = {
+    let (result, merge) = {
         let mut conn = app.db();
         let tx = conn.transaction()?;
         let (kind, summary): (String, String) = tx
@@ -358,7 +360,8 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
             })
             .optional()?
             .ok_or_else(|| AppError::not_found("รายการที่จะย้อน"))?;
-        if kind != KIND {
+        let merge = kind == people::MERGE_KIND;
+        if kind != KIND && !merge {
             return Err(AppError::invalid("รายการนี้ย้อนจากที่นี่ไม่ได้"));
         }
         let done: Option<String> = tx
@@ -371,109 +374,18 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
         if let Some(done) = done {
             return serde_json::from_str(&done).map_err(AppError::internal);
         }
-        let record: SplitRecord = serde_json::from_str(&summary).map_err(AppError::internal)?;
-        let gone =
-            |what: &str| AppError::new("VERSION_CONFLICT", format!("{what}ถูกรวมหรือนำออกไปแล้วหลังการย้ายนี้ จึงย้อนไม่ได้"));
-        if !person_exists(&tx, &record.person_id)? {
-            return Err(gone("บุคคลเดิม"));
-        }
-        if let Some(dest) = &record.destination_id {
-            if !person_exists(&tx, dest)? {
-                return Err(gone("บุคคลปลายทาง"));
-            }
-        }
-        // ใบหน้าต้องยังอยู่ในสภาพที่รายการนี้ทิ้งไว้ทุกใบ
-        let mut changed = vec![];
-        for face_id in &record.face_ids {
-            let active: Option<(String, String)> = tx
-                .query_row(
-                    "SELECT a.operation_id, a.person_id FROM faces f
-                     LEFT JOIN face_assignments a ON a.face_id = f.id AND a.revoked_at IS NULL
-                     WHERE f.id = ?1 AND f.status = 'active'",
-                    [face_id],
-                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
-                )
-                .optional()?
-                .map(|(op, person)| (op.unwrap_or_default(), person.unwrap_or_default()));
-            let intact = match (&active, &record.destination_id) {
-                (None, _) => false,
-                (Some((op, person)), Some(dest)) => op == operation_id && person == dest,
-                (Some((op, _)), None) => op.is_empty(),
-            };
-            if !intact {
-                changed.push(face_id.clone());
-            }
-        }
-        if !changed.is_empty() {
-            let n = changed.len();
-            return Err(AppError::new(
-                "VERSION_CONFLICT",
-                format!("ใบหน้า {n} ใบถูกแก้ต่อหลังการย้ายนี้ จึงย้อนทั้งชุดไม่ได้ แก้ทีละรูปในตัวดูภาพแทน"),
-            )
-            .ids(changed));
-        }
-
         let undo_op = util::new_id();
         let now = util::now();
-        // ถอนคำยืนยันที่รายการนี้สร้างก่อน แล้วคืนคำยืนยันเดิม (ใบหน้าหนึ่งมีคำยืนยันที่มีผลได้ใบเดียว)
-        tx.execute(
-            "UPDATE face_assignments SET revoked_at = ?2, revoked_operation_id = ?3
-             WHERE operation_id = ?1 AND revoked_at IS NULL",
-            params![operation_id, now, undo_op],
-        )?;
-        tx.execute(
-            "UPDATE face_assignments SET revoked_at = NULL, revoked_operation_id = NULL WHERE revoked_operation_id = ?1",
-            [operation_id],
-        )?;
-        for face_id in &record.new_rejections {
-            tx.execute(
-                "DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2",
-                params![face_id, record.person_id],
-            )?;
-        }
-        if let Some(dest) = &record.destination_id {
-            for face_id in &record.restored_rejections {
-                tx.execute(
-                    "INSERT OR IGNORE INTO face_rejections(face_id, person_id, created_at) VALUES (?1, ?2, ?3)",
-                    params![face_id, dest, now],
-                )?;
+        let result = if merge {
+            UndoResult {
+                operation_id: operation_id.to_string(),
+                restored: 0,
+                removed_person: false,
+                restored_people: people::undo_merge(&tx, &summary)?,
             }
-        }
-        for face_id in &record.face_ids {
-            tx.execute("UPDATE faces SET record_version = record_version + 1 WHERE id = ?1", [face_id])?;
-            // ภาพตัวแทนของคนอื่นที่ถูกตั้งเป็นใบนี้หลังการย้าย ไม่ใช่ใบหน้าของเขาแล้ว
-            tx.execute(
-                "UPDATE persons SET cover_face_id = NULL WHERE cover_face_id = ?1 AND id <> ?2",
-                params![face_id, record.person_id],
-            )?;
-        }
-        if let Some(cover) = &record.cleared_cover {
-            tx.execute(
-                "UPDATE persons SET cover_face_id = ?2 WHERE id = ?1 AND cover_face_id IS NULL",
-                params![record.person_id, cover],
-            )?;
-        }
-        // บุคคลที่รายการนี้สร้างขึ้นและยังไม่ถูกใช้ทำอย่างอื่น (แก้ข้อมูล ใบหน้าอื่น ใบหน้าตัวอย่าง กลุ่ม หมุด) ไม่ต้องค้างไว้
-        let mut removed_person = false;
-        if let (true, Some(dest)) = (record.created_person, &record.destination_id) {
-            let untouched: bool = tx.query_row(
-                "SELECT pe.record_version = 1
-                   AND NOT EXISTS(SELECT 1 FROM face_assignments a WHERE a.person_id = pe.id AND a.operation_id IS NOT ?2)
-                   AND NOT EXISTS(SELECT 1 FROM person_reference_samples s WHERE s.person_id = pe.id)
-                   AND NOT EXISTS(SELECT 1 FROM person_groups g WHERE g.person_id = pe.id)
-                   AND NOT EXISTS(SELECT 1 FROM pinned_persons p WHERE p.person_id = pe.id)
-                 FROM persons pe WHERE pe.id = ?1",
-                params![dest, operation_id],
-                |r| r.get(0),
-            )?;
-            if untouched {
-                tx.execute("DELETE FROM face_assignments WHERE person_id = ?1", [dest])?;
-                tx.execute("DELETE FROM persons WHERE id = ?1", [dest])?;
-                removed_person = true;
-            }
-        }
-        let result =
-            UndoResult { operation_id: operation_id.to_string(), restored: record.face_ids.len(), removed_person };
+        } else {
+            undo_split(&tx, operation_id, &summary, &undo_op, &now)?
+        };
         tx.execute(
             "INSERT INTO operations(id, kind, summary, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![undo_op, UNDO_KIND, serde_json::to_string(&result).map_err(AppError::internal)?, now],
@@ -481,8 +393,121 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
         db::bump_decision(&tx)?;
         db::bump_revision(&tx)?;
         tx.commit()?;
-        result
+        (result, merge)
     };
+    if merge {
+        // ใบหน้าตัวอย่างกลับไปหาเจ้าของเดิม: ผลจับคู่ต้องคิดใหม่
+        app.worker.wake();
+    }
     app.notify(&["people", "photos"]);
     Ok(result)
+}
+
+/// ย้อนการแยกใบหน้า — ทั้งชุดหรือไม่ย้อนเลย: ถ้าใบหน้าใดถูกแก้ต่อหลังรายการนั้น (ยืนยันเป็นคนอื่น เอาชื่อออก ไม่ใช่ใบหน้า)
+/// หรือบุคคลเดิม/ปลายทางถูกรวมหรือลบไปแล้ว ตอบ `VERSION_CONFLICT` พร้อมใบหน้าที่ขัดกัน
+fn undo_split(tx: &Connection, operation_id: &str, summary: &str, undo_op: &str, now: &str) -> Result<UndoResult> {
+    let record: SplitRecord = serde_json::from_str(summary).map_err(AppError::internal)?;
+    let gone = |what: &str| AppError::new("VERSION_CONFLICT", format!("{what}ถูกรวมหรือนำออกไปแล้วหลังการย้ายนี้ จึงย้อนไม่ได้"));
+    if !person_exists(tx, &record.person_id)? {
+        return Err(gone("บุคคลเดิม"));
+    }
+    if let Some(dest) = &record.destination_id {
+        if !person_exists(tx, dest)? {
+            return Err(gone("บุคคลปลายทาง"));
+        }
+    }
+    // ใบหน้าต้องยังอยู่ในสภาพที่รายการนี้ทิ้งไว้ทุกใบ
+    let mut changed = vec![];
+    for face_id in &record.face_ids {
+        let active: Option<(String, String)> = tx
+            .query_row(
+                "SELECT a.operation_id, a.person_id FROM faces f
+                 LEFT JOIN face_assignments a ON a.face_id = f.id AND a.revoked_at IS NULL
+                 WHERE f.id = ?1 AND f.status = 'active'",
+                [face_id],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?
+            .map(|(op, person)| (op.unwrap_or_default(), person.unwrap_or_default()));
+        let intact = match (&active, &record.destination_id) {
+            (None, _) => false,
+            (Some((op, person)), Some(dest)) => op == operation_id && person == dest,
+            (Some((op, _)), None) => op.is_empty(),
+        };
+        if !intact {
+            changed.push(face_id.clone());
+        }
+    }
+    if !changed.is_empty() {
+        let n = changed.len();
+        return Err(AppError::new(
+            "VERSION_CONFLICT",
+            format!("ใบหน้า {n} ใบถูกแก้ต่อหลังการย้ายนี้ จึงย้อนทั้งชุดไม่ได้ แก้ทีละรูปในตัวดูภาพแทน"),
+        )
+        .ids(changed));
+    }
+
+    // ถอนคำยืนยันที่รายการนี้สร้างก่อน แล้วคืนคำยืนยันเดิม (ใบหน้าหนึ่งมีคำยืนยันที่มีผลได้ใบเดียว)
+    tx.execute(
+        "UPDATE face_assignments SET revoked_at = ?2, revoked_operation_id = ?3
+         WHERE operation_id = ?1 AND revoked_at IS NULL",
+        params![operation_id, now, undo_op],
+    )?;
+    tx.execute(
+        "UPDATE face_assignments SET revoked_at = NULL, revoked_operation_id = NULL WHERE revoked_operation_id = ?1",
+        [operation_id],
+    )?;
+    for face_id in &record.new_rejections {
+        tx.execute(
+            "DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2",
+            params![face_id, record.person_id],
+        )?;
+    }
+    if let Some(dest) = &record.destination_id {
+        for face_id in &record.restored_rejections {
+            tx.execute(
+                "INSERT OR IGNORE INTO face_rejections(face_id, person_id, created_at) VALUES (?1, ?2, ?3)",
+                params![face_id, dest, now],
+            )?;
+        }
+    }
+    for face_id in &record.face_ids {
+        tx.execute("UPDATE faces SET record_version = record_version + 1 WHERE id = ?1", [face_id])?;
+        // ภาพตัวแทนของคนอื่นที่ถูกตั้งเป็นใบนี้หลังการย้าย ไม่ใช่ใบหน้าของเขาแล้ว
+        tx.execute(
+            "UPDATE persons SET cover_face_id = NULL WHERE cover_face_id = ?1 AND id <> ?2",
+            params![face_id, record.person_id],
+        )?;
+    }
+    if let Some(cover) = &record.cleared_cover {
+        tx.execute(
+            "UPDATE persons SET cover_face_id = ?2 WHERE id = ?1 AND cover_face_id IS NULL",
+            params![record.person_id, cover],
+        )?;
+    }
+    // บุคคลที่รายการนี้สร้างขึ้นและยังไม่ถูกใช้ทำอย่างอื่น (แก้ข้อมูล ใบหน้าอื่น ใบหน้าตัวอย่าง กลุ่ม หมุด) ไม่ต้องค้างไว้
+    let mut removed_person = false;
+    if let (true, Some(dest)) = (record.created_person, &record.destination_id) {
+        let untouched: bool = tx.query_row(
+            "SELECT pe.record_version = 1
+               AND NOT EXISTS(SELECT 1 FROM face_assignments a WHERE a.person_id = pe.id AND a.operation_id IS NOT ?2)
+               AND NOT EXISTS(SELECT 1 FROM person_reference_samples s WHERE s.person_id = pe.id)
+               AND NOT EXISTS(SELECT 1 FROM person_groups g WHERE g.person_id = pe.id)
+               AND NOT EXISTS(SELECT 1 FROM pinned_persons p WHERE p.person_id = pe.id)
+             FROM persons pe WHERE pe.id = ?1",
+            params![dest, operation_id],
+            |r| r.get(0),
+        )?;
+        if untouched {
+            tx.execute("DELETE FROM face_assignments WHERE person_id = ?1", [dest])?;
+            tx.execute("DELETE FROM persons WHERE id = ?1", [dest])?;
+            removed_person = true;
+        }
+    }
+    Ok(UndoResult {
+        operation_id: operation_id.to_string(),
+        restored: record.face_ids.len(),
+        removed_person,
+        restored_people: 0,
+    })
 }

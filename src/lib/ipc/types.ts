@@ -400,9 +400,12 @@ export interface SplitResult {
 
 export interface UndoResult {
   operationId: Id;
+  /** ใบหน้าที่คืนให้บุคคลเดิม (ย้อนการย้ายใบหน้า) */
   restored: number;
   /** บุคคลใหม่ที่รายการนั้นสร้างถูกนำออกด้วย */
   removedPerson: boolean;
+  /** คนที่กลับมาอยู่ในรายชื่อ (ย้อนการรวมบุคคล) */
+  restoredPeople: number;
 }
 
 export interface PhotoResult {
@@ -1413,8 +1416,8 @@ export interface Commands {
   set_person_cover: [{ personId: Id; faceId: Id }, PersonSummary];
   list_home_people: [{ limit?: number }, HomePeople];
   set_person_pinned: [{ personId: Id; pinned: boolean }, PersonSummary];
-  /** รวมบุคคลที่ซ้ำ (sourceIds) เข้ากับ targetId — ย้อนกลับไม่ได้; ใบหน้าตัวอย่าง คำยืนยัน กลุ่ม ชื่ออื่น และหมุดย้ายมาที่ targetId */
-  merge_persons: [{ targetId: Id; sourceIds: Id[]; requestId: Id }, { personId: Id; merged: number }];
+  /** รวมบุคคลที่ซ้ำ (sourceIds) เข้ากับ targetId — ใบหน้าตัวอย่าง คำยืนยัน กลุ่ม ชื่ออื่น และหมุดย้ายมาที่ targetId; ย้อนได้ด้วย `undo_operation` (operationId) */
+  merge_persons: [{ targetId: Id; sourceIds: Id[]; requestId: Id }, { personId: Id; merged: number; operationId: Id }];
   /** S17 ดูก่อนแยกใบหน้าที่ผิด: ใบหน้าของบุคคลนี้ในรูปที่เลือก (`destinationId` = คนในรายชื่อที่จะย้ายไป) */
   preview_split_faces: [{ personId: Id; photoIds: Id[]; destinationId?: Id | null }, SplitPreview];
   split_faces: [{ requestId: Id; personId: Id; faceIds: Id[]; destination: SplitDestination }, SplitResult];
