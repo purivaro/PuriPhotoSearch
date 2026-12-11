@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { DatabaseBackup, Pin, ScanFace, Search, SearchX, UserPlus, Users } from 'lucide-react';
+import { DatabaseBackup, Pin, ScanFace, Search, SearchX, UserPlus, Users, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
@@ -59,9 +59,24 @@ export function PeoplePage() {
         title="บุคคล"
         subtitle="คนที่ตั้งชื่อแล้ว จำนวนรูปรวมรูปที่ AI จัดให้ (เลขหลังรูปประกาย) ซึ่งยังไม่มีคนตรวจ"
         actions={
-          <Button icon={<UserPlus className="size-[18px]" aria-hidden />} onClick={() => setCreating(true)} data-testid="people-add">
-            เพิ่มบุคคล
-          </Button>
+          <>
+            {!libraryEmpty && (
+              <Link
+                to={groupId ? `/people/groups?group=${groupId}` : '/people/groups'}
+                data-testid="people-groups"
+                aria-label="จัดกลุ่ม"
+                title="จัดกลุ่ม"
+                className="inline-flex h-10 items-center gap-2 rounded-control border border-line-strong bg-surface px-3 text-sm font-semibold text-ink shadow-card hover:bg-sunken @[1000px]/header:px-4"
+              >
+                <UsersRound className="size-[18px]" aria-hidden />
+                {/* แถบบนแคบ (หน้าต่างเล็กสุดของแอป) เหลือแต่ไอคอน ให้ชื่อหน้าและปุ่มอยู่แถวเดียว */}
+                <span className="hidden @[1000px]/header:inline">จัดกลุ่ม</span>
+              </Link>
+            )}
+            <Button icon={<UserPlus className="size-[18px]" aria-hidden />} onClick={() => setCreating(true)} data-testid="people-add">
+              เพิ่มบุคคล
+            </Button>
+          </>
         }
       />
 

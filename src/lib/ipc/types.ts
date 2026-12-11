@@ -881,6 +881,14 @@ export interface GroupSummary extends GroupRef {
   memberCount: number;
 }
 
+/** ผลของการเพิ่ม/นำออกหลายคน: บอกรายคนว่าเปลี่ยน · เหมือนเดิม (สั่งซ้ำได้) · ไม่พบในคลัง */
+export interface GroupMembersResult {
+  group: GroupSummary;
+  changed: Id[];
+  unchanged: Id[];
+  missing: Id[];
+}
+
 export interface PersonSummary extends PersonRef {
   nickname: string | null;
   /** COUNT(DISTINCT photo) จากใบหน้าที่ยืนยันแล้วบน revision ปัจจุบัน */
@@ -1356,6 +1364,9 @@ export interface Commands {
   list_groups: [Record<string, never>, GroupSummary[]];
   create_group: [{ name: string }, GroupSummary];
   delete_group: [{ groupId: Id }, null];
+  rename_group: [{ groupId: Id; name: string }, GroupSummary];
+  add_group_members: [{ groupId: Id; personIds: Id[] }, GroupMembersResult];
+  remove_group_members: [{ groupId: Id; personIds: Id[] }, GroupMembersResult];
 
   create_manual_face: [CreateManualFaceArgs, FaceMutationResult];
   /** กำหนดบุคคลให้ใบหน้าที่เลือก (เปลี่ยนคน = เพิกถอนของเดิมแล้วสร้างใหม่ใน transaction เดียว) */

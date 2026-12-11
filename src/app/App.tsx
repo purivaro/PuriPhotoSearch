@@ -11,6 +11,7 @@ import { HomePage } from '@/features/home/HomePage';
 import { ImportReviewPage } from '@/features/import/ImportReviewPage';
 import { ActivityPage } from '@/features/jobs/ActivityPage';
 import { PeoplePage } from '@/features/people/PeoplePage';
+import { PersonGroupsPage } from '@/features/people/PersonGroupsPage';
 import { PersonDetailPage } from '@/features/people/PersonDetailPage';
 import { PhotoViewer } from '@/features/photos/PhotoViewer';
 import { ReviewPage } from '@/features/review/ReviewPage';
@@ -129,6 +130,7 @@ function AppRoutes() {
           <Route path="/search" element={<SearchPage />} />
           <Route path="/search/face" element={<FaceSearchPage />} />
           <Route path="/people" element={<PeoplePage />} />
+          <Route path="/people/groups" element={<PersonGroupsPage />} />
           <Route path="/people/:personId" element={<PersonDetailPage />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/events/:eventId" element={<EventDetailPage />} />

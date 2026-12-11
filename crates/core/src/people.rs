@@ -544,33 +544,140 @@ pub fn list_groups(conn: &Connection) -> Result<Vec<GroupSummary>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn create_group(app: &App, name: &str) -> Result<GroupSummary> {
+/// ชื่อกลุ่มหลัง trim: ต้องไม่ว่าง ยาวไม่เกิน 80 ตัวอักษร และไม่ซ้ำกับกลุ่มอื่นในคลัง (ไม่สนตัวพิมพ์/ช่องว่าง — `name_key`)
+fn clean_group_name(conn: &Connection, name: &str, except: Option<&str>) -> Result<(String, String)> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(AppError::invalid("ชื่อกลุ่มต้องไม่ว่างและยาวไม่เกิน 80 ตัวอักษร"));
     }
-    let conn = app.db();
     let key = util::text_key(name);
-    if conn.query_row("SELECT EXISTS(SELECT 1 FROM groups WHERE name_key = ?1)", [&key], |r| r.get::<_, bool>(0))? {
+    let taken: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM groups WHERE name_key = ?1 AND id IS NOT ?2)",
+        params![key, except],
+        |r| r.get(0),
+    )?;
+    if taken {
         return Err(AppError::invalid("มีกลุ่มชื่อนี้อยู่แล้ว"));
     }
-    let id = util::new_id();
-    conn.execute(
-        "INSERT INTO groups(id, name, name_key, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![id, name, key, util::now()],
-    )?;
-    db::bump_revision(&conn)?;
-    Ok(GroupSummary { id, name: name.to_string(), member_count: 0 })
+    Ok((name.to_string(), key))
+}
+
+fn group_summary(conn: &Connection, group_id: &str) -> Result<GroupSummary> {
+    list_groups(conn)?.into_iter().find(|g| g.id == group_id).ok_or_else(|| AppError::not_found("กลุ่ม"))
+}
+
+pub fn create_group(app: &App, name: &str) -> Result<GroupSummary> {
+    let group = {
+        let conn = app.db();
+        let (name, key) = clean_group_name(&conn, name, None)?;
+        let id = util::new_id();
+        conn.execute(
+            "INSERT INTO groups(id, name, name_key, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, name, key, util::now()],
+        )?;
+        db::bump_revision(&conn)?;
+        GroupSummary { id, name, member_count: 0 }
+    };
+    app.notify(&["people", "groups"]);
+    Ok(group)
+}
+
+/// เปลี่ยนชื่อกลุ่ม: สมาชิกไม่เปลี่ยน (คนในกลุ่มเห็นชื่อใหม่ทุกหน้า เพราะผูกกันด้วย ID)
+pub fn rename_group(app: &App, group_id: &str, name: &str) -> Result<GroupSummary> {
+    let group = {
+        let conn = app.db();
+        group_summary(&conn, group_id)?;
+        let (name, key) = clean_group_name(&conn, name, Some(group_id))?;
+        conn.execute("UPDATE groups SET name = ?2, name_key = ?3 WHERE id = ?1", params![group_id, name, key])?;
+        db::bump_revision(&conn)?;
+        group_summary(&conn, group_id)?
+    };
+    app.notify(&["people", "groups"]);
+    Ok(group)
 }
 
 /// ลบกลุ่ม = ลบเฉพาะความเป็นสมาชิกของกลุ่มนั้น บุคคลและรูปยังอยู่
 pub fn delete_group(app: &App, group_id: &str) -> Result<()> {
-    let conn = app.db();
-    if conn.execute("DELETE FROM groups WHERE id = ?1", [group_id])? == 0 {
-        return Err(AppError::not_found("กลุ่ม"));
+    {
+        let mut conn = app.db();
+        let tx = conn.transaction()?;
+        // สมาชิกภาพเป็นส่วนหนึ่งของข้อมูลบุคคล (หน้าแก้บุคคลบันทึกกลุ่มทั้งชุด): ฉบับที่เปิดค้างไว้ต้องบันทึกทับไม่ได้
+        tx.execute(
+            "UPDATE persons SET record_version = record_version + 1
+             WHERE id IN (SELECT person_id FROM person_groups WHERE group_id = ?1)",
+            [group_id],
+        )?;
+        if tx.execute("DELETE FROM groups WHERE id = ?1", [group_id])? == 0 {
+            return Err(AppError::not_found("กลุ่ม"));
+        }
+        db::bump_revision(&tx)?;
+        tx.commit()?;
     }
-    db::bump_revision(&conn)?;
+    app.notify(&["people", "groups"]);
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMembersResult {
+    pub group: GroupSummary,
+    /// คนที่เพิ่ม/นำออกในครั้งนี้
+    pub changed: Vec<String>,
+    /// เพิ่ม: เป็นสมาชิกอยู่แล้ว · นำออก: ไม่ได้เป็นสมาชิก — ไม่มีอะไรเปลี่ยน (สั่งซ้ำได้ ผลเท่าเดิม)
+    pub unchanged: Vec<String>,
+    /// ไม่พบบุคคลนี้ในคลัง
+    pub missing: Vec<String>,
+}
+
+/// เพิ่ม (`add`) หรือนำออก (`!add`) หลายคนจากกลุ่มเดียว — แตะเฉพาะความสัมพันธ์กับกลุ่มนี้ ไม่แตะกลุ่มอื่น ชื่อ ใบหน้า หรือรูป
+/// · บอกผลรายคน (เปลี่ยน · เหมือนเดิม · ไม่พบ) เพื่อให้ UI บอกได้ว่าใครสำเร็จ ใครไม่สำเร็จ
+pub fn set_group_members(app: &App, group_id: &str, person_ids: &[String], add: bool) -> Result<GroupMembersResult> {
+    if person_ids.len() > 10_000 {
+        return Err(AppError::invalid("เลือกบุคคลได้ครั้งละไม่เกิน 10,000 คน"));
+    }
+    let result = {
+        let mut conn = app.db();
+        let tx = conn.transaction()?;
+        let exists: bool =
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM groups WHERE id = ?1)", [group_id], |r| r.get(0))?;
+        if !exists {
+            return Err(AppError::not_found("กลุ่ม"));
+        }
+        let (mut changed, mut unchanged, mut missing) = (vec![], vec![], vec![]);
+        let mut seen = std::collections::HashSet::new();
+        for id in person_ids.iter().filter(|id| seen.insert(id.as_str())) {
+            let person: bool =
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM persons WHERE id = ?1)", [id], |r| r.get(0))?;
+            if !person {
+                missing.push(id.clone());
+                continue;
+            }
+            let n = if add {
+                tx.execute(
+                    "INSERT OR IGNORE INTO person_groups(person_id, group_id) VALUES (?1, ?2)",
+                    params![id, group_id],
+                )?
+            } else {
+                tx.execute("DELETE FROM person_groups WHERE person_id = ?1 AND group_id = ?2", params![id, group_id])?
+            };
+            if n == 0 {
+                unchanged.push(id.clone());
+            } else {
+                // หน้าแก้บุคคลที่เปิดค้างไว้ (บันทึกกลุ่มทั้งชุด) ต้องไม่ทับสมาชิกภาพที่เพิ่งเปลี่ยนเงียบ ๆ
+                tx.execute("UPDATE persons SET record_version = record_version + 1 WHERE id = ?1", [id])?;
+                changed.push(id.clone());
+            }
+        }
+        if !changed.is_empty() {
+            db::bump_revision(&tx)?;
+        }
+        tx.commit()?;
+        GroupMembersResult { group: group_summary(&conn, group_id)?, changed, unchanged, missing }
+    };
+    if !result.changed.is_empty() {
+        app.notify(&["people", "groups"]);
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
