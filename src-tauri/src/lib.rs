@@ -60,6 +60,8 @@ macro_rules! domain_commands {
 domain_commands!(
     get_capabilities,
     get_library_summary,
+    preview_diagnostics,
+    export_diagnostics,
     preview_import,
     cancel_import_preview,
     commit_import,

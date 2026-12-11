@@ -16,6 +16,7 @@ pub mod compose;
 pub mod cull;
 pub mod db;
 pub mod denoise;
+pub mod diagnostics;
 pub mod edit;
 pub mod error;
 pub mod export;
@@ -104,6 +105,8 @@ pub struct App {
     pub(crate) face_search: Mutex<face_search::State>,
     /// ผู้ช่วย AI: รอบการคุยที่ยังอ่าน/ย้อนได้ (DECISIONS ข้อ 22)
     pub(crate) assistant: assistant::Assistant,
+    /// รายงานวินิจฉัยฉบับที่ผู้ใช้เปิดดูล่าสุด (S22): บันทึกได้เฉพาะฉบับนี้
+    pub(crate) diagnostics: Mutex<Option<diagnostics::Stored>>,
     /// ตัวเอง (สำหรับงานเบื้องหลังที่ต้องถือ App ไว้ เช่นรอบการคุยกับ AI)
     pub(crate) me: Weak<App>,
     /// กันสอง process เปิดคลังเดียวกัน (Blueprint 8.4)
@@ -156,6 +159,7 @@ impl App {
             editor_full: Mutex::new(None),
             face_search: Mutex::new(face_search::State::default()),
             assistant: assistant::Assistant::default(),
+            diagnostics: Mutex::new(None),
             me: me.clone(),
             _lock: lock,
         });

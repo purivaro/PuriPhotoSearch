@@ -6,8 +6,8 @@
 
 use crate::error::{AppError, Result};
 use crate::{
-    ai, assets, assistant, backup, catalog, db, edit, export, faces, import, jobs, legacy, media, people, platform,
-    preset, relink, review, setup, shrink, watermark, App,
+    ai, assets, assistant, backup, catalog, db, diagnostics, edit, export, faces, import, jobs, legacy, media, people,
+    platform, preset, relink, review, setup, shrink, watermark, App,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +20,9 @@ pub use assets::Asset;
 enum Command {
     GetCapabilities {},
     GetLibrarySummary {},
+    /// S22 ข้อมูลวินิจฉัย: สร้างรายงานให้ผู้ใช้ตรวจ แล้วบันทึกฉบับนั้นลงโฟลเดอร์ที่เลือก
+    PreviewDiagnostics {},
+    ExportDiagnostics(diagnostics::ExportArgs),
 
     PreviewImport {
         path: String,
@@ -433,6 +436,8 @@ enum Command {
 pub const COMMAND_NAMES: &[&str] = &[
     "get_capabilities",
     "get_library_summary",
+    "preview_diagnostics",
+    "export_diagnostics",
     "preview_import",
     "cancel_import_preview",
     "commit_import",
@@ -587,6 +592,8 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
             cache_path: app.cache_dir.to_string_lossy().into_owned(),
         }),
         GetLibrarySummary {} => ok(catalog::library_summary(&app.db())?),
+        PreviewDiagnostics {} => ok(diagnostics::preview(app)?),
+        ExportDiagnostics(a) => ok(diagnostics::export(app, a)?),
 
         PreviewImport { path } => ok(import::preview(app, &path)?),
         CancelImportPreview { preview_id } => {
