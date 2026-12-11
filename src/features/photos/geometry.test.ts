@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boxFromDrag, boxToScreen, clampPan, fitScale, imageRect, isUsableBox, toNormalized, zoomAround } from './geometry';
+import { actualZoom, boxFromDrag, boxToScreen, clampPan, fitScale, imageRect, isUsableBox, MAX_ZOOM, maxZoom, panToCenter, toNormalized, viewCenter, zoomAround } from './geometry';
 
 const container = { w: 1000, h: 600 };
 const landscape = { w: 6000, h: 4000 };
@@ -32,6 +32,45 @@ describe('สี่เหลี่ยมภาพ', () => {
     const screen = boxToScreen(after, { ...uv, w: 0, h: 0 });
     expect(screen.x).toBeCloseTo(focus.x, 3);
     expect(screen.y).toBeCloseTo(focus.y, 3);
+  });
+});
+
+describe('ดูที่ 100%', () => {
+  it('1 พิกเซลของไฟล์ = 1 พิกเซลของจอ ทั้งจอธรรมดาและจอ Retina — ไม่ขึ้นกับขนาดของภาพที่โหลดมา', () => {
+    // พอดีหน้าต่าง: ภาพกว้าง 900 px ของ CSS · ไฟล์กว้าง 6000
+    expect(actualZoom(container, landscape, landscape, 1)).toBeCloseTo(6000 / 900);
+    expect(actualZoom(container, landscape, landscape, 2)).toBeCloseTo(6000 / 1800);
+    // ภาพที่โหลดมาย่อเหลือ 2560 (รูป RAW / รูปที่แต่ง) แต่ไฟล์จริงกว้าง 6000: 100% ยังเทียบกับไฟล์จริง
+    expect(actualZoom(container, { w: 2560, h: 1707 }, landscape, 2)).toBeCloseTo(6000 / 1800, 2);
+    // ภาพที่ zoom 100% กว้างเท่าไฟล์ (เป็นพิกเซลของจอ)
+    const zoom = actualZoom({ w: 1280, h: 760 }, portrait, portrait, 2) ?? 0;
+    expect(imageRect({ w: 1280, h: 760 }, portrait, zoom, { x: 0, y: 0 }).w * 2).toBeCloseTo(4000);
+    expect(actualZoom(container, landscape, { w: 0, h: 0 }, 2)).toBeNull();
+  });
+
+  it('ขยายได้ถึง 200% ของไฟล์เสมอ แม้ไฟล์ใหญ่กว่าจอหลายเท่า', () => {
+    expect(maxZoom(null)).toBe(MAX_ZOOM);
+    expect(maxZoom(2)).toBe(MAX_ZOOM);
+    expect(maxZoom(9.5)).toBe(19);
+    expect(zoomAround(container, landscape, 1, { x: 0, y: 0 }, 50, { x: 500, y: 300 }, maxZoom(9.5)).zoom).toBe(19);
+  });
+
+  it('จำจุดกลางของมุมมองแล้วไปตั้งที่ภาพอื่นได้ (เลื่อนไปรูปถัดไปที่ 100%) — เลยขอบภาพไม่ได้', () => {
+    const pan = clampPan(container, landscape, 4, { x: -900, y: 400 });
+    const center = viewCenter(container, landscape, 4, pan);
+    const back = panToCenter(container, landscape, 4, center);
+    expect(back.x).toBeCloseTo(pan.x, 6);
+    expect(back.y).toBeCloseTo(pan.y, 6);
+    // ภาพแนวตั้ง: จุดเดียวกันอยู่กลางพื้นที่ (ถ้าไม่ติดขอบ)
+    const p = panToCenter(container, portrait, 6, { x: 0.3, y: 0.6 });
+    const c = viewCenter(container, portrait, 6, p);
+    expect(c.x).toBeCloseTo(0.3, 6);
+    expect(c.y).toBeCloseTo(0.6, 6);
+    // มุมภาพ: ชิดขอบ ไม่เห็นพื้นที่นอกภาพ
+    const corner = imageRect(container, landscape, 4, panToCenter(container, landscape, 4, { x: 0, y: 0 }));
+    expect(corner.x).toBeCloseTo(0);
+    expect(corner.y).toBeCloseTo(0);
+    expect(viewCenter(container, landscape, 1, { x: 0, y: 0 })).toEqual({ x: 0.5, y: 0.5 });
   });
 });
 

@@ -176,6 +176,39 @@
     await sleep(300);
     await stage('viewer-labelled', { people: people.map((p) => [p.displayName, p.confirmedPhotoCount]) });
 
+    // ดูที่ 100% (Z · ดับเบิลคลิก — DECISIONS ข้อ 53): 1 พิกเซลของภาพ = 1 พิกเซลของจอ
+    // ภาพทดสอบกว้าง 1200 px — จอ Retina พอดีหน้าต่างก็เกิน 100% อยู่แล้ว (ปุ่มปิด) · จอ dpr 1 ของ runner Windows ขยายไป 100% ได้
+    {
+      const pressZ = () => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', key: 'ผ', bubbles: true, cancelable: true }));
+      const dpr = window.devicePixelRatio || 1;
+      const shownPx = () => tid('viewer-image-box').getBoundingClientRect().width * dpr;
+      const fitPx = shownPx();
+      const actualButton = tid('viewer-actual');
+      if (1200 > fitPx * 1.01) {
+        expect(!actualButton.disabled, `ปุ่ม 100% ใช้ได้เมื่อพอดีหน้าต่างแสดง ${Math.round(fitPx)} จาก 1200 px`);
+        pressZ(); // แป้นไทย: ตำแหน่ง Z คือ ผ
+        await waitFor(() => Math.abs(shownPx() - 1200) < 2 && actualButton.getAttribute('aria-pressed') === 'true', 'Z = 100%');
+        expect(text(tid('viewer-fit')) === '100%', `ป้ายขนาดบอก 100%: ${text(tid('viewer-fit'))}`);
+        await stage('viewer-actual', { dpr, fitPx: Math.round(fitPx) });
+        // ไล่ดูรูปที่ 100%: รูปก่อนหน้าก็เปิดที่ 100% ของรูปนั้น
+        await click(tid('viewer-prev'), 'รูปก่อนหน้าขณะดูที่ 100%');
+        await waitFor(() => tids('face-box').length === 2 && Math.abs(shownPx() - 1200) < 2, 'รูปก่อนหน้ายังเป็น 100%');
+        // ดับเบิลคลิกบนภาพ = กลับพอดีหน้าต่าง
+        const stageBox = tid('viewer-stage').getBoundingClientRect();
+        tid('viewer-stage').dispatchEvent(
+          new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: stageBox.left + stageBox.width / 2, clientY: stageBox.top + stageBox.height / 2 }),
+        );
+        await waitFor(() => text(tid('viewer-fit')) === 'พอดีหน้าต่าง' && Math.abs(shownPx() - fitPx) < 2, 'ดับเบิลคลิกกลับพอดีหน้าต่าง');
+        await click(tid('viewer-next'), 'กลับรูปเดิม');
+        await waitFor(() => tids('face-box').length === 1, 'กลับมารูปที่มีหนึ่งใบหน้า');
+      } else {
+        expect(actualButton.disabled, `ปุ่ม 100% ปิดเมื่อพอดีหน้าต่างก็แสดงเกิน 100% อยู่แล้ว (${Math.round(fitPx)} px)`);
+        pressZ();
+        await sleep(200);
+        expect(text(tid('viewer-fit')) === 'พอดีหน้าต่าง' && Math.abs(shownPx() - fitPx) < 1, 'Z ไม่ขยายรูปที่เล็กกว่าพื้นที่');
+      }
+    }
+
     // ปิดตัวดูภาพ: กลับหน้ากิจกรรมเดิม
     await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
     await waitFor(() => !tid('photo-viewer') && location.hash.startsWith(`#/events/${ai.id}`), 'กลับหน้ากิจกรรมเดิม');

@@ -1736,6 +1736,189 @@ fn edit_loupe_shows_the_pixels_of_the_exported_file_at_full_size() {
     assert_eq!(tree_state(&root), before, "ช่องขยายไม่แตะไฟล์ต้นฉบับ");
 }
 
+/// จำนวนไฟล์ทั้งหมดใต้โฟลเดอร์ (รวมโฟลเดอร์ย่อย)
+fn files_under(dir: &Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries.filter_map(Result::ok).map(|e| if e.path().is_dir() { files_under(&e.path()) } else { 1 }).sum()
+    })
+}
+
+/// ดูที่ 100% ในตัวดูภาพ (DECISIONS ข้อ 53): ภาพ `photo` ของรูปที่แต่งแล้วและรูป RAW ย่อเหลือด้านยาว 2560 ขยายดูความคมไม่ได้ —
+/// `full` คือภาพเต็มขนาดที่พิกเซลเท่ากับไฟล์ส่งออก · JPEG ที่ยังไม่แต่ง `full` = ไฟล์ต้นฉบับ · ไม่เขียนลงดิสก์ จำไว้ในหน่วยความจำ
+#[test]
+fn viewer_full_size_view_has_the_pixels_of_the_exported_file() {
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-11 ดูที่ 100%");
+    std::fs::create_dir_all(&root).unwrap();
+    // JPEG ใหญ่กว่าภาพของตัวดูภาพ · ตาราง 3 พิกเซลสลับสี: ภาพที่ขยายจากภาพย่อต่างจากไฟล์จริงชัดเจน
+    let scene = image::RgbImage::from_fn(3200, 2000, |x, y| {
+        let (gx, gy) = ((x * 80 / 3200) as u8, (y * 80 / 2000) as u8);
+        if (x / 3 + y / 3) % 2 == 0 {
+            image::Rgb([70 + gx, 160 - gy, 90])
+        } else {
+            image::Rgb([160 - gx, 80 + gy, 130])
+        }
+    });
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 97).encode_image(&scene).unwrap();
+    std::fs::write(root.join("big.jpg"), &bytes).unwrap();
+    // RAW ที่ไม่มี JPEG คู่ ใหญ่กว่าภาพของตัวดูภาพ
+    let (rw, rh) = (2800, 1800);
+    let raw_scene = puri_core::raw::Linear::from_fn(rw, rh, |x, y| {
+        let v = (if (x / 4) % 2 == 0 { 0.08 } else { 0.3 }) + 0.1 * y as f32 / rh as f32;
+        image::Rgb([v, v * 0.9, v * 0.8])
+    });
+    std::fs::write(root.join("R002.dng"), puri_core::raw::test_dng(&raw_scene, 1, "2026:12:11 08:00:00")).unwrap();
+    let preview = lib.preview(&root);
+    let drafts = drafts_of(&preview, "single_event", |_| true);
+    lib.call(
+        "commit_import",
+        json!({ "previewId": preview["previewId"], "requestId": new_id(), "mode": "single_event", "drafts": drafts,
+                "analyzeFaces": false, "watch": false, "includeRaw": true }),
+    );
+    lib.run_jobs();
+    let before = tree_state(&root);
+    let (jpg, raw) = (lib.photo_id("big.jpg"), lib.photo_id("R002.dng"));
+    let asset = |kind: &str, id: &str| puri_core::api::asset(&lib.app, &format!("{kind}/{id}")).unwrap().bytes;
+    let decoded = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().to_rgb8();
+    let export = |id: &str, name: &str| {
+        let dest = lib.tmp.path().join(format!("ส่งออก-{}", new_id()));
+        std::fs::create_dir_all(&dest).unwrap();
+        let plan = lib.call(
+            "preview_export",
+            json!({ "selection": { "kind": "explicit", "photoIds": [id] }, "destination": dest, "resize": { "mode": "original" } }),
+        );
+        lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
+        lib.run_jobs();
+        decoded(&std::fs::read(dest.join(name)).unwrap())
+    };
+    let mean = |img: &image::RgbImage| img.as_raw().iter().map(|v| *v as f64).sum::<f64>() / img.as_raw().len() as f64;
+
+    // JPEG ที่ยังไม่แต่ง: ตัวดูภาพได้ไฟล์ต้นฉบับเต็มขนาดอยู่แล้ว — full ก็คือไฟล์นั้น
+    assert!(asset("full", &jpg) == bytes, "JPEG ที่ยังไม่แต่ง: ภาพเต็มขนาดคือไฟล์ต้นฉบับ");
+
+    // แต่งแล้ว (ตัด + แสง + ความคม): ภาพของตัวดูภาพย่อเหลือ 2560 · ภาพเต็มขนาด = ไฟล์ส่งออก
+    let settings = json!({ "crop": { "x": 0.05, "y": 0.1, "w": 0.9, "h": 0.85 },
+                           "adjust": { "exposure": 0.3, "sharpen": { "amount": 60.0, "radius": 1.0, "detail": 25.0, "masking": 0.0 } } });
+    lib.call("save_photo_edit", json!({ "photoId": jpg, "settings": settings }));
+    let shown = decoded(&asset("photo", &jpg));
+    assert_eq!(shown.width().max(shown.height()), 2560, "ภาพของตัวดูภาพย่อไว้");
+    let cached = files_under(&lib.app.cache_dir);
+    let full_bytes = asset("full", &jpg);
+    let full = decoded(&full_bytes);
+    let out = export(&jpg, "big.jpg");
+    assert_eq!(full.dimensions(), out.dimensions());
+    assert_eq!(full.dimensions(), (2880, 1700), "เต็มขนาดหลังตัด 90% × 85%");
+    let same = patch_diff(&full, &out, (0, 0));
+    // ภาพย่อที่ขยายกลับเต็มขนาด (สิ่งที่ตัวดูภาพเคยแสดงเมื่อขยาย) ต่างจากไฟล์มาก — เทสต์นี้จึงแยกสองแบบได้จริง
+    let enlarged = image::imageops::resize(&shown, out.width(), out.height(), image::imageops::FilterType::Triangle);
+    let blurred = patch_diff(&enlarged, &out, (0, 0));
+    eprintln!("ภาพเต็มขนาดเทียบไฟล์ส่งออก: ต่างเฉลี่ย {same:.2} · ภาพย่อที่ขยาย {blurred:.2}");
+    // ภาพเดียวกัน เข้ารหัสด้วยคุณภาพเดียวกัน = พิกเซลเท่ากันทุกพิกเซล
+    assert!(same < 0.01, "ภาพเต็มขนาดต้องเท่ากับไฟล์ส่งออก: ต่างเฉลี่ย {same:.2}");
+    assert!(blurred > 5.0, "ภาพย่อที่ขยายต้องต่างจากไฟล์ชัดเจน: {blurred:.2}");
+    assert_eq!(files_under(&lib.app.cache_dir), cached, "ภาพเต็มขนาดไม่เขียนลงดิสก์");
+    assert!(asset("full", &jpg) == full_bytes, "ขอซ้ำได้ภาพเดิมที่จำไว้");
+
+    // RAW ที่ยังไม่แต่ง: ภาพเต็มขนาด = ไฟล์ส่งออกของรูปที่ยังไม่แต่ง (ค่าตั้งต้นของ RAW — ข้อ 50)
+    assert_eq!(decoded(&asset("photo", &raw)).width(), 2560, "ภาพของตัวดูภาพย่อไว้");
+    let raw_full = decoded(&asset("full", &raw));
+    assert_eq!(raw_full.dimensions(), (rw, rh));
+    let raw_same = patch_diff(&raw_full, &export(&raw, "R002.jpg"), (0, 0));
+    assert!(raw_same < 0.01, "RAW เต็มขนาดต้องเท่ากับไฟล์ส่งออก: ต่างเฉลี่ย {raw_same:.2}");
+    // แต่งแล้วได้ภาพใหม่ ไม่ใช่ภาพที่จำไว้ของก่อนแต่ง — และเท่ากับไฟล์ส่งออกของภาพที่แต่ง
+    lib.call("save_photo_edit", json!({ "photoId": raw, "settings": { "adjust": { "exposure": 0.7 } } }));
+    let brighter = decoded(&asset("full", &raw));
+    assert_eq!(brighter.dimensions(), (rw, rh));
+    assert!(mean(&brighter) > mean(&raw_full) + 8.0, "แต่งแล้ว {:.1} ก่อนแต่ง {:.1}", mean(&brighter), mean(&raw_full));
+    let edited_out = export(&raw, "R002.jpg");
+    assert_eq!(brighter.dimensions(), edited_out.dimensions());
+    let edited_same = patch_diff(&brighter, &edited_out, (0, 0));
+    assert!(edited_same < 0.01, "RAW ที่แต่ง: ภาพเต็มขนาดต้องเท่ากับไฟล์ส่งออก ต่างเฉลี่ย {edited_same:.2}");
+
+    let missing = puri_core::api::asset(&lib.app, &format!("full/{}", new_id())).err().unwrap();
+    assert_eq!(missing.code, "NOT_FOUND");
+    assert_eq!(tree_state(&root), before, "ไม่แตะไฟล์ต้นฉบับ");
+
+    // ต้นฉบับไม่พร้อม (ไดรฟ์ไม่ได้ต่อ): ภาพของตัวดูภาพยังแสดงได้จากที่เก็บไว้ แต่ภาพเต็มขนาดบอกตามจริงว่าไม่มี
+    // (ไม่ส่งภาพที่ขยายจากภาพย่อมาแทน) — แต่งใหม่ก่อน ให้ไม่มีภาพที่จำไว้ของการแต่งนี้
+    // (ภาพที่จำไว้ในหน่วยความจำเป็นพิกเซลจริง ใช้ต่อได้แม้ไดรฟ์หลุด)
+    lib.call("save_photo_edit", json!({ "photoId": jpg, "settings": { "adjust": { "exposure": 0.1 } } }));
+    lib.call("save_photo_edit", json!({ "photoId": raw, "settings": { "adjust": { "exposure": 0.6 } } }));
+    let away = lib.tmp.path().join("ย้ายออก");
+    std::fs::rename(&root, &away).unwrap();
+    let gone = puri_core::api::asset(&lib.app, &format!("full/{jpg}")).err().unwrap();
+    assert_eq!(gone.code, "SOURCE_UNAVAILABLE");
+    let gone_raw = puri_core::api::asset(&lib.app, &format!("full/{raw}")).err().unwrap();
+    assert_eq!(gone_raw.code, "SOURCE_UNAVAILABLE");
+    std::fs::rename(&away, &root).unwrap();
+}
+
+#[test]
+fn viewer_full_size_of_a_raw_pair_is_the_size_of_its_jpeg_like_the_export() {
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-11 คู่ RAW ดูที่ 100%");
+    std::fs::create_dir_all(&root).unwrap();
+    // RAW 1600×1000 กับ JPEG จากกล้องขนาดครึ่งหนึ่ง (ชื่อเดียวกัน โฟลเดอร์เดียวกัน): ไฟล์ที่ส่งออกจากรูปคู่ใช้ขนาดของ JPEG
+    // ภาพเต็มขนาดของตัวดูภาพต้องใช้ขนาดเดียวกัน ไม่ใช่ขนาดของ RAW ที่ใหญ่กว่า
+    let scene = puri_core::raw::Linear::from_fn(1600, 1000, |x, y| {
+        let v = (if (x / 3 + y / 3) % 2 == 0 { 0.08 } else { 0.28 }) + 0.12 * x as f32 / 1600.0;
+        image::Rgb([v, v * 0.85, v * 0.7])
+    });
+    let dng = puri_core::raw::test_dng(&scene, 1, "2026:12:11 09:00:00");
+    let info = puri_core::raw::info(&dng).unwrap();
+    let small = (info.width / 2, info.height / 2);
+    let base = puri_core::pair::RawBase {
+        raw_path: Default::default(),
+        frame: puri_core::pair::Frame::FULL,
+        jpeg: small,
+        start: Default::default(),
+        lens: true,
+        unsupported: vec![],
+    };
+    let settings = puri_core::edit::EditSettings { from_raw: true, ..Default::default() };
+    let img = puri_core::pair::render(&dng, &base, &settings, small.0.max(small.1)).unwrap();
+    assert_eq!(img.dimensions(), small);
+    let mut encoded = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 95).encode_image(&img).unwrap();
+    let mut camera_jpeg = encoded[..2].to_vec();
+    camera_jpeg.extend(info.exif_app1());
+    camera_jpeg.extend(&encoded[2..]);
+    std::fs::write(root.join("P003.JPG"), &camera_jpeg).unwrap();
+    std::fs::write(root.join("P003.DNG"), &dng).unwrap();
+    lib.import(&root, "single_event", |_| true);
+    let before = tree_state(&root);
+    let id = lib.photo_id("P003.JPG");
+    let details = lib.call("get_photo_details", json!({ "photoId": id }));
+    let start = details["rawPairInfo"]["start"].clone();
+    assert_eq!(start["fromRaw"], true, "{details}");
+
+    // แต่งจาก RAW: ตัด + ค่าแสง
+    let mut edit = start.clone();
+    edit["crop"] = json!({ "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8 });
+    edit["adjust"]["exposure"] = json!(0.4);
+    let saved = lib.call("save_photo_edit", json!({ "photoId": id, "settings": edit }));
+    assert_eq!(saved["edit"]["settings"]["fromRaw"], true, "{saved}");
+    let dims = (saved["edit"]["width"].as_u64().unwrap() as u32, saved["edit"]["height"].as_u64().unwrap() as u32);
+    let decoded = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().to_rgb8();
+    let full = decoded(&puri_core::api::asset(&lib.app, &format!("full/{id}")).unwrap().bytes);
+    let dest = lib.tmp.path().join("ส่งออก-คู่");
+    std::fs::create_dir_all(&dest).unwrap();
+    let plan = lib.call(
+        "preview_export",
+        json!({ "selection": { "kind": "explicit", "photoIds": [id] }, "destination": dest, "resize": { "mode": "original" } }),
+    );
+    lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
+    lib.run_jobs();
+    let out = decoded(&std::fs::read(dest.join("P003.JPG")).unwrap());
+    assert_eq!(out.dimensions(), dims, "ไฟล์ส่งออกขนาดเท่าที่ตัวดูภาพใช้เป็น 100%");
+    assert_eq!(full.dimensions(), out.dimensions(), "ขนาดของ JPEG หลังตัด ไม่ใช่ขนาดของ RAW");
+    assert!(dims.0 < info.width / 2, "เล็กกว่าภาพจาก RAW ที่ตัดแล้ว: {dims:?}");
+    let same = patch_diff(&full, &out, (0, 0));
+    assert!(same < 0.01, "รูปคู่ที่แต่ง: ภาพเต็มขนาดต้องเท่ากับไฟล์ส่งออก ต่างเฉลี่ย {same:.2}");
+    assert_eq!(tree_state(&root), before, "ไม่แตะไฟล์ต้นฉบับ");
+}
+
 #[test]
 fn edit_paste_to_many_photos_replaces_only_the_chosen_parts() {
     let lib = Lib::new();
