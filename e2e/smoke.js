@@ -283,6 +283,34 @@
       expect((await rpc('list_groups', {})).length === 0 && (await rpc('list_people', {})).length === 2, 'ลบกลุ่มแล้วบุคคลอยู่ครบ');
     }
 
+    // ── S17: ย้ายใบหน้าที่ผิดไปคนอื่นจากหน้าบุคคล แล้วเลิกทำ (DECISIONS ข้อ 57) — ขั้นต่อไปเห็นข้อมูลเหมือนเดิม
+    {
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
+      await click(tid('person-card-open', tids('person-card').find((c) => c.dataset.personId === kan.id)), 'เปิดคุณกานต์');
+      await waitFor(() => location.hash.startsWith(`#/people/${kan.id}`) && photoCard('IMG_0248.jpg'), 'หน้าคุณกานต์พร้อมรูป');
+      await click(tid('photo-card-select', photoCard('IMG_0248.jpg')), 'เลือกรูป IMG_0248.jpg');
+      await click(await see('split-selected'), 'ย้ายไปคนอื่น');
+      await waitFor(() => tids('split-face').length === 1, 'ใบหน้าของคุณกานต์ในรูปที่เลือก');
+      await type(await see('person-picker-input'), 'เมย์');
+      await click(await waitFor(() => tids('person-picker-option').find((o) => text(o).includes('คุณเมย์')), 'ตัวเลือกคุณเมย์'), 'เลือกคุณเมย์');
+      // คุณเมย์อยู่ในรูปนี้แล้ว: เตือนก่อนย้าย แต่ไม่ห้าม
+      await see('split-conflict', 'คำเตือนคนเดียวกันสองที่ในรูปเดียว');
+      await stage('split-preview');
+      await click(tid('split-confirm'), 'ย้ายใบหน้า');
+      await waitFor(() => !tid('split-dialog'), 'ปิดหน้าต่างย้ายใบหน้า');
+      // แถบแจ้งผลอยู่ 10 วินาที: จับปุ่มเลิกทำไว้ก่อน แล้วตรวจผลของการย้ายให้เสร็จในเวลาสั้น ๆ ก่อนกด
+      const undoButton = await waitFor(() => all('[data-sonner-toast] button').find((b) => text(b) === 'เลิกทำ'), 'ปุ่มเลิกทำในแถบแจ้งผล');
+      expect((await rpc('get_person', { personId: kan.id })).confirmedPhotoCount === 1, 'คุณกานต์เหลือหนึ่งรูป');
+      await waitFor(() => !photoCard('IMG_0248.jpg'), 'รูปที่ย้ายออกหายจากหน้าคุณกานต์', 4000);
+      await click(undoButton, 'เลิกทำ');
+      await waitFor(async () => (await rpc('get_person', { personId: kan.id })).confirmedPhotoCount === 2, 'คืนรูปให้คุณกานต์');
+      await waitFor(() => photoCard('IMG_0248.jpg'), 'รูปกลับมาในหน้าคุณกานต์');
+      const faces = (await rpc('get_photo_details', { photoId: photoCard('IMG_0248.jpg').dataset.photoId })).faces;
+      expect(faces.filter((f) => f.person?.displayName === 'คุณกานต์').length === 1 && faces.filter((f) => f.person?.displayName === 'คุณเมย์').length === 1, 'รูปกลับเป็นคุณกานต์หนึ่ง คุณเมย์หนึ่ง');
+      await stage('split-undo');
+    }
+
     // ── S08: บุคคล — ปักหมุด + ดูเร็ว + ปรากฏร่วมในภาพ
     await click(tid('nav-people'), 'เมนูบุคคล');
     await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
@@ -450,7 +478,15 @@
     await rpc('close_loupe', { photoId: 'e2e' });
     await stage('editor-loupe', { size: loupeSize, mean: [Math.round(loupeDark), Math.round(loupeBright)] });
 
+    const canvasAt = (fx, fy) => {
+      const c = tid('editor-preview');
+      const d = c.getContext('2d').getImageData(Math.round(c.width * fx) - 2, Math.round(c.height * fy) - 2, 5, 5).data;
+      const sum = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+      return sum.map((v) => v / (d.length / 4));
+    };
     // นำเข้า preset .xmp ผ่าน picker ของแอป (คำตอบที่ 4 ของ PURI_E2E_PICK) แล้วใช้กับรูปนี้
+    const cornerPlain = canvasAt(0.06, 0.08);
     await click(tid('editor-tab-presets'), 'แท็บ Preset');
     await click(await see('preset-import'), 'นำเข้า .xmp');
     const imported = await see('preset-imported', 'หน้าต่างผลการนำเข้า');
@@ -458,6 +494,9 @@
     expect(text(imported).includes('พื้นผิว +15') && text(imported).includes('Adobe Vivid'), `บอกส่วนที่นำเข้าได้/ไม่ได้ (ได้ "${text(imported)}")`);
     await click(tid('preset-imported-apply'), 'ใช้กับรูปนี้');
     await waitFor(() => tids('preset-item').some((b) => b.getAttribute('aria-pressed') === 'true'), 'preset ที่นำเข้าถูกใช้อยู่');
+    // รอภาพตัวอย่างวาดตาม preset ก่อนไปต่อ — ขั้นปรับเฉพาะส่วนวัดค่า "ก่อน" ที่มุมนี้ (บนจอ Retina ภาพตัวอย่างใหญ่ 4 เท่า วาดช้า
+    // เคยได้ค่าของภาพก่อนใช้ preset แล้วล้มที่ "ฉากหลังเท่าเดิม")
+    await waitFor(() => canvasAt(0.06, 0.08).some((v, k) => Math.abs(v - cornerPlain[k]) > 3), 'ภาพตัวอย่างวาดตาม preset ที่นำเข้า');
     // ปรับเพิ่มแล้วบันทึกเป็น preset ของตัวเอง
     await click(tid('editor-tab-light'), 'แท็บแสงและสี');
     // preset ที่ใช้อยู่มีค่า HSL ส่วนนี้จึงเปิดเองแล้ว (เปิดเฉพาะเมื่อยังพับอยู่)
@@ -473,13 +512,6 @@
 
     // ปรับเฉพาะส่วน (DECISIONS ข้อ 28): บริเวณใบหน้าจากกรอบที่ระบุไว้ → เปลี่ยนเฉพาะผิวหน้า ฉากหลังเท่าเดิม
     // (ผิวของรูปนี้สว่างเกือบขาวแล้วจาก preset ข้างบน "ผิวขาวใส" จึงสว่างขึ้นได้นิดเดียว — ใช้ค่าแสง −1 ของบริเวณให้เห็นผลชัด)
-    const canvasAt = (fx, fy) => {
-      const c = tid('editor-preview');
-      const d = c.getContext('2d').getImageData(Math.round(c.width * fx) - 2, Math.round(c.height * fy) - 2, 5, 5).data;
-      const sum = [0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
-      return sum.map((v) => v / (d.length / 4));
-    };
     await click(tid('editor-tab-masks'), 'แท็บเฉพาะส่วน');
     // Mask ตัวคน (DECISIONS ข้อ 40): เทสต์นี้ปิดตัวแยกตัวคน (PURI_DISABLE_FACE_ENGINE) → ปุ่มกดไม่ได้พร้อมเหตุผล ไม่ค้างหรือหายไป
     const addSubject = await see('mask-add-subject');
@@ -515,7 +547,7 @@
     );
     const back1 = canvasAt(0.06, 0.08);
     expect(back1.every((v, k) => Math.abs(v - back0[k]) <= 1), `ฉากหลังเท่าเดิม ${back0} → ${back1}`);
-    await stage('editor-masks', { skin: [skin0, skin1].map((s) => s.map(Math.round)) });
+    await stage('editor-masks', { skin: [skin0, skin1].map((s) => s.map(Math.round)), back: [back0, back1].map((s) => s.map(Math.round)), dpr: devicePixelRatio });
 
     // ไล่ระดับ (DECISIONS ข้อ 45): ลากจากขอบบนลงมาครึ่งภาพ → ค่าแสงของบริเวณ −1 ด้านบนมืดลง ด้านล่างเท่าเดิม แล้วลบ Mask นี้
     // (ขั้นถัดไปอ่านพิกเซลรอบใบหน้า)

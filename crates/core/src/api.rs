@@ -7,7 +7,7 @@
 use crate::error::{AppError, Result};
 use crate::{
     ai, assets, assistant, backup, catalog, db, diagnostics, edit, export, faces, import, jobs, legacy, media, people,
-    platform, preset, relink, review, setup, shrink, watermark, App,
+    platform, preset, relink, review, setup, shrink, split, watermark, App,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -122,6 +122,18 @@ enum Command {
         target_id: String,
         source_ids: Vec<String>,
         request_id: String,
+    },
+    /// S17 แยกใบหน้าที่ผิดออกจากบุคคล: ดูก่อน → ย้าย → ย้อนได้
+    #[serde(rename_all = "camelCase")]
+    PreviewSplitFaces {
+        person_id: String,
+        photo_ids: Vec<String>,
+        destination_id: Option<String>,
+    },
+    SplitFaces(split::SplitArgs),
+    #[serde(rename_all = "camelCase")]
+    UndoOperation {
+        operation_id: String,
     },
     ListGroups {},
     CreateGroup {
@@ -466,6 +478,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_home_people_tab",
     "get_person_quick_view",
     "merge_persons",
+    "preview_split_faces",
+    "split_faces",
+    "undo_operation",
     "list_groups",
     "create_group",
     "delete_group",
@@ -660,6 +675,11 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         MergePersons { target_id, source_ids, request_id } => {
             ok(people::merge(app, &target_id, &source_ids, &request_id)?)
         }
+        PreviewSplitFaces { person_id, photo_ids, destination_id } => {
+            ok(split::preview(app, &person_id, &photo_ids, destination_id.as_deref())?)
+        }
+        SplitFaces(a) => ok(split::split(app, a)?),
+        UndoOperation { operation_id } => ok(split::undo(app, &operation_id)?),
         ListGroups {} => ok(people::list_groups(&app.db())?),
         CreateGroup { name } => ok(people::create_group(app, &name)?),
         DeleteGroup { group_id } => ok(people::delete_group(app, &group_id)?),

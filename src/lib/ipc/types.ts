@@ -366,6 +366,45 @@ export interface PersonRef {
   coverAsset: string | null;
 }
 
+/** ปลายทางของใบหน้าที่แยกออกจากบุคคล (S17) */
+export type SplitDestination = { kind: 'person'; personId: Id } | { kind: 'newPerson'; name: string } | { kind: 'unnamed' };
+
+export interface SplitFace {
+  faceId: Id;
+  photoId: Id;
+  filename: string;
+  eventTitle: string;
+  /** ผู้ใช้ยืนยันใบหน้านี้ไว้แล้ว (false = AI จัดให้) */
+  confirmed: boolean;
+}
+
+export interface SplitPreview {
+  person: PersonRef;
+  /** เรียงตามชื่อไฟล์ */
+  faces: SplitFace[];
+  /** รูปที่เลือกแต่ไม่พบใบหน้าของบุคคลนี้แล้ว */
+  missingPhotoCount: number;
+  /** รูปที่บุคคลปลายทางมีใบหน้าอื่นอยู่แล้ว — อาจไม่ใช่คนเดียวกัน */
+  destinationPresentPhotoIds: Id[];
+}
+
+export interface SplitResult {
+  /** ใช้กับ `undo_operation` */
+  operationId: Id;
+  moved: number;
+  photoCount: number;
+  /** null = ย้ายไป "ยังไม่ทราบชื่อ" */
+  destination: PersonRef | null;
+  createdPerson: boolean;
+}
+
+export interface UndoResult {
+  operationId: Id;
+  restored: number;
+  /** บุคคลใหม่ที่รายการนั้นสร้างถูกนำออกด้วย */
+  removedPerson: boolean;
+}
+
 export interface PhotoResult {
   id: Id;
   revisionId: Id;
@@ -1376,6 +1415,11 @@ export interface Commands {
   set_person_pinned: [{ personId: Id; pinned: boolean }, PersonSummary];
   /** รวมบุคคลที่ซ้ำ (sourceIds) เข้ากับ targetId — ย้อนกลับไม่ได้; ใบหน้าตัวอย่าง คำยืนยัน กลุ่ม ชื่ออื่น และหมุดย้ายมาที่ targetId */
   merge_persons: [{ targetId: Id; sourceIds: Id[]; requestId: Id }, { personId: Id; merged: number }];
+  /** S17 ดูก่อนแยกใบหน้าที่ผิด: ใบหน้าของบุคคลนี้ในรูปที่เลือก (`destinationId` = คนในรายชื่อที่จะย้ายไป) */
+  preview_split_faces: [{ personId: Id; photoIds: Id[]; destinationId?: Id | null }, SplitPreview];
+  split_faces: [{ requestId: Id; personId: Id; faceIds: Id[]; destination: SplitDestination }, SplitResult];
+  /** ย้อนรายการที่บันทึกไว้ (ตอนนี้ = แยกใบหน้า) ทั้งชุด — ใบหน้าที่ถูกแก้ต่อแล้วทำให้ตอบ VERSION_CONFLICT และไม่เปลี่ยนอะไร */
+  undo_operation: [{ operationId: Id }, UndoResult];
   /** เรียกเฉพาะเมื่อผู้ใช้ตั้งใจเปิดดู (เปิด S09 หรือกดดูเร็วสำเร็จ) */
   record_person_view: [{ personId: Id }, null];
   set_home_people_tab: [{ tab: 'pinned' | 'recent' }, null];

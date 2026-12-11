@@ -255,10 +255,13 @@ pub fn get(conn: &Connection, person_id: &str) -> Result<PersonDetail> {
         confirmed_event_count: events.len() as i64,
         coappearances: coappearances(conn, person_id, 24)?,
         rejected_photo_count: conn.query_row(
-            "SELECT COUNT(DISTINCT p.id) FROM face_rejections x JOIN faces f ON f.id = x.face_id AND f.status = 'active'
-             JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
-             JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
-             WHERE x.person_id = ?1",
+            &format!(
+                "SELECT COUNT(DISTINCT p.id) FROM face_rejections x JOIN faces f ON f.id = x.face_id AND f.status = 'active'
+                 JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
+                 JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
+                 WHERE x.person_id = ?1 AND {}",
+                crate::catalog::REJECTION_OPEN
+            ),
             [person_id],
             |r| r.get(0),
         )?,
@@ -725,6 +728,12 @@ pub fn merge(app: &App, target: &str, sources: &[String], request_id: &str) -> R
                  SELECT r.face_id, ?2, r.created_at FROM face_rejections r WHERE r.person_id = ?1
                    AND NOT EXISTS(SELECT 1 FROM face_assignments a
                                   WHERE a.face_id = r.face_id AND a.person_id = ?2 AND a.revoked_at IS NULL)",
+                p,
+            )?;
+            // และคำแจ้งเดิมของคนที่เหลือเองต่อใบหน้าที่เพิ่งรับมาเป็นของเขา (เช่นใบที่เคยย้ายออกไปให้คนที่ซ้ำ)
+            tx.execute(
+                "DELETE FROM face_rejections WHERE person_id = ?2
+                   AND face_id IN (SELECT a.face_id FROM face_assignments a WHERE a.person_id = ?2 AND a.revoked_at IS NULL)",
                 p,
             )?;
             tx.execute("INSERT OR IGNORE INTO person_groups(person_id, group_id) SELECT ?2, group_id FROM person_groups WHERE person_id = ?1", p)?;
