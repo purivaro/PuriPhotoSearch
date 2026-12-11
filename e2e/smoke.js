@@ -478,7 +478,15 @@
     await rpc('close_loupe', { photoId: 'e2e' });
     await stage('editor-loupe', { size: loupeSize, mean: [Math.round(loupeDark), Math.round(loupeBright)] });
 
+    const canvasAt = (fx, fy) => {
+      const c = tid('editor-preview');
+      const d = c.getContext('2d').getImageData(Math.round(c.width * fx) - 2, Math.round(c.height * fy) - 2, 5, 5).data;
+      const sum = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+      return sum.map((v) => v / (d.length / 4));
+    };
     // นำเข้า preset .xmp ผ่าน picker ของแอป (คำตอบที่ 4 ของ PURI_E2E_PICK) แล้วใช้กับรูปนี้
+    const cornerPlain = canvasAt(0.06, 0.08);
     await click(tid('editor-tab-presets'), 'แท็บ Preset');
     await click(await see('preset-import'), 'นำเข้า .xmp');
     const imported = await see('preset-imported', 'หน้าต่างผลการนำเข้า');
@@ -486,6 +494,9 @@
     expect(text(imported).includes('พื้นผิว +15') && text(imported).includes('Adobe Vivid'), `บอกส่วนที่นำเข้าได้/ไม่ได้ (ได้ "${text(imported)}")`);
     await click(tid('preset-imported-apply'), 'ใช้กับรูปนี้');
     await waitFor(() => tids('preset-item').some((b) => b.getAttribute('aria-pressed') === 'true'), 'preset ที่นำเข้าถูกใช้อยู่');
+    // รอภาพตัวอย่างวาดตาม preset ก่อนไปต่อ — ขั้นปรับเฉพาะส่วนวัดค่า "ก่อน" ที่มุมนี้ (บนจอ Retina ภาพตัวอย่างใหญ่ 4 เท่า วาดช้า
+    // เคยได้ค่าของภาพก่อนใช้ preset แล้วล้มที่ "ฉากหลังเท่าเดิม")
+    await waitFor(() => canvasAt(0.06, 0.08).some((v, k) => Math.abs(v - cornerPlain[k]) > 3), 'ภาพตัวอย่างวาดตาม preset ที่นำเข้า');
     // ปรับเพิ่มแล้วบันทึกเป็น preset ของตัวเอง
     await click(tid('editor-tab-light'), 'แท็บแสงและสี');
     // preset ที่ใช้อยู่มีค่า HSL ส่วนนี้จึงเปิดเองแล้ว (เปิดเฉพาะเมื่อยังพับอยู่)
@@ -501,13 +512,6 @@
 
     // ปรับเฉพาะส่วน (DECISIONS ข้อ 28): บริเวณใบหน้าจากกรอบที่ระบุไว้ → เปลี่ยนเฉพาะผิวหน้า ฉากหลังเท่าเดิม
     // (ผิวของรูปนี้สว่างเกือบขาวแล้วจาก preset ข้างบน "ผิวขาวใส" จึงสว่างขึ้นได้นิดเดียว — ใช้ค่าแสง −1 ของบริเวณให้เห็นผลชัด)
-    const canvasAt = (fx, fy) => {
-      const c = tid('editor-preview');
-      const d = c.getContext('2d').getImageData(Math.round(c.width * fx) - 2, Math.round(c.height * fy) - 2, 5, 5).data;
-      const sum = [0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
-      return sum.map((v) => v / (d.length / 4));
-    };
     await click(tid('editor-tab-masks'), 'แท็บเฉพาะส่วน');
     // Mask ตัวคน (DECISIONS ข้อ 40): เทสต์นี้ปิดตัวแยกตัวคน (PURI_DISABLE_FACE_ENGINE) → ปุ่มกดไม่ได้พร้อมเหตุผล ไม่ค้างหรือหายไป
     const addSubject = await see('mask-add-subject');
@@ -543,7 +547,7 @@
     );
     const back1 = canvasAt(0.06, 0.08);
     expect(back1.every((v, k) => Math.abs(v - back0[k]) <= 1), `ฉากหลังเท่าเดิม ${back0} → ${back1}`);
-    await stage('editor-masks', { skin: [skin0, skin1].map((s) => s.map(Math.round)) });
+    await stage('editor-masks', { skin: [skin0, skin1].map((s) => s.map(Math.round)), back: [back0, back1].map((s) => s.map(Math.round)), dpr: devicePixelRatio });
 
     // ไล่ระดับ (DECISIONS ข้อ 45): ลากจากขอบบนลงมาครึ่งภาพ → ค่าแสงของบริเวณ −1 ด้านบนมืดลง ด้านล่างเท่าเดิม แล้วลบ Mask นี้
     // (ขั้นถัดไปอ่านพิกเซลรอบใบหน้า)

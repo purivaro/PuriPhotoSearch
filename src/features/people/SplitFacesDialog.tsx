@@ -186,11 +186,18 @@ export function SplitFacesDialog({ open, onOpenChange, person, photoIds, onDone 
                       <span className={cn('absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-md border-2', on ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface')}>
                         {on && <Check className="size-3.5" strokeWidth={3} aria-hidden />}
                       </span>
-                      {!face.confirmed && (
-                        <span className="absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-md bg-surface/90 text-action" aria-hidden>
-                          <Sparkles className="size-3.5" />
-                        </span>
-                      )}
+                      <span className="absolute top-1.5 left-1.5 flex gap-1" aria-hidden>
+                        {warn && (
+                          <span className="flex size-5 items-center justify-center rounded-md bg-warn text-on-action" data-testid="split-face-warn">
+                            <TriangleAlert className="size-3.5" />
+                          </span>
+                        )}
+                        {!face.confirmed && (
+                          <span className="flex size-5 items-center justify-center rounded-md bg-surface/90 text-action">
+                            <Sparkles className="size-3.5" />
+                          </span>
+                        )}
+                      </span>
                       <span className="block truncate px-1.5 py-1 text-[11.5px] text-muted">{many ? `${face.filename} · ${perPhoto.get(face.photoId)} ใบ` : face.filename}</span>
                     </button>
                   </li>
@@ -256,7 +263,7 @@ export function SplitFacesDialog({ open, onOpenChange, person, photoIds, onDone 
         {chosenPresent > 0 && destinationName && (
           <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />} className="[&_strong]:font-semibold" >
             <span data-testid="split-conflict">
-              <strong>{formatCount(chosenPresent)} รูป</strong>มี {destinationName} อยู่แล้ว (ใบหน้าขอบสีส้ม) คนเดียวกันไม่น่าอยู่สองที่ในรูปเดียว ตรวจใบหน้าเหล่านั้นก่อนย้าย
+              <strong>{formatCount(chosenPresent)} รูป</strong>มี {destinationName} อยู่แล้ว (ใบหน้าที่มีเครื่องหมาย <TriangleAlert className="inline size-3.5 align-[-2px]" aria-hidden />) คนเดียวกันไม่น่าอยู่สองที่ในรูปเดียว ตรวจใบหน้าเหล่านั้นก่อนย้าย
             </span>
           </InlineNotice>
         )}
