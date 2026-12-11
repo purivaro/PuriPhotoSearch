@@ -283,6 +283,34 @@
       expect((await rpc('list_groups', {})).length === 0 && (await rpc('list_people', {})).length === 2, 'ลบกลุ่มแล้วบุคคลอยู่ครบ');
     }
 
+    // ── S17: ย้ายใบหน้าที่ผิดไปคนอื่นจากหน้าบุคคล แล้วเลิกทำ (DECISIONS ข้อ 57) — ขั้นต่อไปเห็นข้อมูลเหมือนเดิม
+    {
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
+      await click(tid('person-card-open', tids('person-card').find((c) => c.dataset.personId === kan.id)), 'เปิดคุณกานต์');
+      await waitFor(() => location.hash.startsWith(`#/people/${kan.id}`) && photoCard('IMG_0248.jpg'), 'หน้าคุณกานต์พร้อมรูป');
+      await click(tid('photo-card-select', photoCard('IMG_0248.jpg')), 'เลือกรูป IMG_0248.jpg');
+      await click(await see('split-selected'), 'ย้ายไปคนอื่น');
+      await waitFor(() => tids('split-face').length === 1, 'ใบหน้าของคุณกานต์ในรูปที่เลือก');
+      await type(await see('person-picker-input'), 'เมย์');
+      await click(await waitFor(() => tids('person-picker-option').find((o) => text(o).includes('คุณเมย์')), 'ตัวเลือกคุณเมย์'), 'เลือกคุณเมย์');
+      // คุณเมย์อยู่ในรูปนี้แล้ว: เตือนก่อนย้าย แต่ไม่ห้าม
+      await see('split-conflict', 'คำเตือนคนเดียวกันสองที่ในรูปเดียว');
+      await stage('split-preview');
+      await click(tid('split-confirm'), 'ย้ายใบหน้า');
+      await waitFor(() => !tid('split-dialog'), 'ปิดหน้าต่างย้ายใบหน้า');
+      // แถบแจ้งผลอยู่ 10 วินาที: จับปุ่มเลิกทำไว้ก่อน แล้วตรวจผลของการย้ายให้เสร็จในเวลาสั้น ๆ ก่อนกด
+      const undoButton = await waitFor(() => all('[data-sonner-toast] button').find((b) => text(b) === 'เลิกทำ'), 'ปุ่มเลิกทำในแถบแจ้งผล');
+      expect((await rpc('get_person', { personId: kan.id })).confirmedPhotoCount === 1, 'คุณกานต์เหลือหนึ่งรูป');
+      await waitFor(() => !photoCard('IMG_0248.jpg'), 'รูปที่ย้ายออกหายจากหน้าคุณกานต์', 4000);
+      await click(undoButton, 'เลิกทำ');
+      await waitFor(async () => (await rpc('get_person', { personId: kan.id })).confirmedPhotoCount === 2, 'คืนรูปให้คุณกานต์');
+      await waitFor(() => photoCard('IMG_0248.jpg'), 'รูปกลับมาในหน้าคุณกานต์');
+      const faces = (await rpc('get_photo_details', { photoId: photoCard('IMG_0248.jpg').dataset.photoId })).faces;
+      expect(faces.filter((f) => f.person?.displayName === 'คุณกานต์').length === 1 && faces.filter((f) => f.person?.displayName === 'คุณเมย์').length === 1, 'รูปกลับเป็นคุณกานต์หนึ่ง คุณเมย์หนึ่ง');
+      await stage('split-undo');
+    }
+
     // ── S08: บุคคล — ปักหมุด + ดูเร็ว + ปรากฏร่วมในภาพ
     await click(tid('nav-people'), 'เมนูบุคคล');
     await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');

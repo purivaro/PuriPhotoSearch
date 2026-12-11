@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, Calendar, CircleCheck, EllipsisVertical, Image as ImageIcon, Merge, Pencil, Pin, SlidersHorizontal, Sparkles, Undo2, UserRoundSearch, Users, UserX } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRightLeft, Calendar, CircleCheck, EllipsisVertical, Image as ImageIcon, Merge, Pencil, Pin, SlidersHorizontal, Sparkles, Undo2, UserRoundSearch, Users, UserX } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -15,12 +15,13 @@ import { PhotoResults } from '@/features/photos/PhotoResults';
 import { parseEditFilter, parseFlagFilter } from '@/features/search/searchParams';
 import { errorMessage, formatCount, formatThaiDate, isErrorCode } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
-import type { EditFilter, FlagFilter, PersonDetail, PhotoResult, SearchParams } from '@/lib/ipc/types';
+import type { EditFilter, FlagFilter, Id, PersonDetail, PhotoResult, SearchParams } from '@/lib/ipc/types';
 import { invalidatePeopleData, PHOTO_PAGE_SIZE, qk, usePeople, type PhotoQuery } from '@/lib/queries';
 import { CoappearanceList } from './CoappearanceList';
 import { FaceAvatar } from './FaceAvatar';
 import { PersonEditorDialog } from './PersonEditorDialog';
 import { MergePeopleDialog } from './MergePeopleDialog';
+import { SPLIT_MAX_PHOTOS, SplitFacesDialog } from './SplitFacesDialog';
 import { useSetArchived, useTogglePin } from './usePersonActions';
 
 type PersonTab = 'photos' | 'events' | 'together' | 'info';
@@ -287,6 +288,8 @@ function PersonPhotos({
   onAutoEditHandled: (opened: boolean) => void;
 }) {
   const [sort, setSort] = useState<SearchParams['sort']>('taken_desc');
+  // หน้าต่างย้ายใบหน้า (S17) อยู่นอกแถบเลือกรูป: แถบนั้นหายเมื่อล้างรูปที่เลือก
+  const [splitting, setSplitting] = useState<{ photoIds: Id[]; clear: () => void } | null>(null);
   // ค่าเริ่มต้น: รวมรูปที่ AI จัดให้ ผู้ใช้ไล่ดูแล้วแจ้งเฉพาะรูปที่ไม่ใช่
   const [chosen, setScope] = useState<PhotoScope>('all');
   // "แต่งรูปของคนนี้" ขณะดูรูปที่แจ้งว่าไม่ใช่: กลับไปรูปของคนนี้ก่อน (ไม่แต่งรูปของคนอื่น)
@@ -340,7 +343,7 @@ function PersonPhotos({
       )}
       {person.aiPhotoCount > 0 && scope === 'all' && (
         <InlineNotice tone="info" icon={<Sparkles aria-hidden />} className="mb-3.5">
-          รูปที่มีรูปประกาย <Sparkles className="inline size-3.5 align-[-2px]" aria-hidden /> คือรูปที่ AI จัดให้ ยังไม่มีคนตรวจ ถ้าเจอรูปที่ไม่ใช่ ให้ติ๊กเลือกแล้วกด “ไม่ใช่ {person.displayName}”
+          รูปที่มีรูปประกาย <Sparkles className="inline size-3.5 align-[-2px]" aria-hidden /> คือรูปที่ AI จัดให้ ยังไม่มีคนตรวจ ถ้าเจอรูปที่ไม่ใช่ ให้ติ๊กเลือกแล้วกด “ไม่ใช่ {person.displayName}” หรือ “ย้ายไปคนอื่น” เมื่อรู้ว่าเป็นใคร
         </InlineNotice>
       )}
       <PhotoResults
@@ -352,7 +355,14 @@ function PersonPhotos({
         autoEdit={autoEdit && scope !== 'rejected'}
         onAutoEditHandled={onAutoEditHandled}
         selectionActions={({ photos, clear }) =>
-          scope === 'rejected' ? <GiveBack person={person} photos={photos} onDone={clear} /> : <NotThisPerson person={person} photos={photos} onDone={clear} />
+          scope === 'rejected' ? (
+            <GiveBack person={person} photos={photos} onDone={clear} />
+          ) : (
+            <>
+              <NotThisPerson person={person} photos={photos} onDone={clear} />
+              <MoveToSomeoneElse photos={photos} onOpen={(photoIds) => setSplitting({ photoIds, clear })} />
+            </>
+          )
         }
         summary={(meta) =>
           meta.total > 0 || (meta.coverage?.eligiblePhotos ?? 0) > 0 ? (
@@ -400,6 +410,13 @@ function PersonPhotos({
             />
           )
         }
+      />
+      <SplitFacesDialog
+        open={splitting !== null}
+        onOpenChange={(open) => !open && setSplitting(null)}
+        person={person}
+        photoIds={splitting?.photoIds ?? []}
+        onDone={() => splitting?.clear()}
       />
     </div>
   );
@@ -460,11 +477,34 @@ function NotThisPerson({ person, photos, onDone }: { person: PersonDetail; photo
     photos === null
       ? 'ใช้ได้กับรูปที่ติ๊กเลือกเอง ไม่ใช่ “ผลทั้งหมด”'
       : faceIds.length === 0
-        ? 'รูปที่เลือกเป็นรูปที่ยืนยันแล้ว แก้ได้ในตัวดูภาพโดยคลิกกรอบใบหน้า'
+        ? 'รูปที่เลือกเป็นรูปที่ยืนยันแล้ว ใช้ “ย้ายไปคนอื่น” แทน (เลือก “ยังไม่รู้ว่าเป็นใคร” ได้)'
         : `แจ้งว่า ${formatCount(faceIds.length)} รูปที่ AI จัดให้นี้ไม่ใช่ ${person.displayName}`;
   return (
     <Button size="sm" variant="outline" icon={<UserX className="size-4" aria-hidden />} disabled={faceIds.length === 0} busy={reject.isPending} title={reason} onClick={() => reject.mutate()} data-testid="reject-selected">
       ไม่ใช่ {person.displayName}
+    </Button>
+  );
+}
+
+/** S17 แยกใบหน้าที่ผิด: รูปที่เลือก (ทั้งยืนยันแล้วและ AI จัดให้) เป็นคนอื่น — เปิดหน้าต่างเลือกใบหน้าและปลายทาง */
+function MoveToSomeoneElse({ photos, onOpen }: { photos: PhotoResult[] | null; onOpen: (photoIds: Id[]) => void }) {
+  const reason =
+    photos === null
+      ? 'ใช้ได้กับรูปที่ติ๊กเลือกเอง ไม่ใช่ “ผลทั้งหมด”'
+      : photos.length > SPLIT_MAX_PHOTOS
+        ? `ย้ายได้ครั้งละไม่เกิน ${formatCount(SPLIT_MAX_PHOTOS)} รูป`
+        : 'รูปที่เลือกเป็นคนอื่น: เลือกว่าเป็นใคร แล้วย้ายใบหน้าไปที่คนนั้น';
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      icon={<ArrowRightLeft className="size-4" aria-hidden />}
+      disabled={photos === null || photos.length === 0 || photos.length > SPLIT_MAX_PHOTOS}
+      title={reason}
+      onClick={() => photos && onOpen(photos.map((p) => p.id))}
+      data-testid="split-selected"
+    >
+      ย้ายไปคนอื่น
     </Button>
   );
 }

@@ -36,9 +36,14 @@ pub const PERSON_COVER_SQL: &str = "COALESCE(\
 /// เงื่อนไข "รูปนี้มีใบหน้าที่ยืนยันแล้วของ …" เมื่อมองจากแถวรูป (ความหมายเดียวกับ view v_confirmed)
 const CONFIRMED_ON_PHOTO: &str = "FROM faces f JOIN face_assignments a ON a.face_id = f.id AND a.revoked_at IS NULL \
                                   WHERE f.photo_revision_id = r.id AND f.status = 'active'";
-/// เงื่อนไข "รูปนี้มีใบหน้าที่ผู้ใช้แจ้งว่าไม่ใช่ …"
+/// ใบหน้าที่แจ้งว่าไม่ใช่ใคร "ยังค้างอยู่" เมื่อยังไม่มีคำยืนยันว่าเป็นคนอื่น: ใบที่ยืนยันเป็นคนอื่นแล้ว (เช่นย้ายไปให้เขา — S17)
+/// ไม่มีอะไรให้คืน จึงไม่อยู่ในรายการ "ที่แจ้งว่าไม่ใช่" ของคนเดิม (คำแจ้งยังอยู่ AI ไม่จัดกลับ) — ใช้กับ alias `f` ของ faces
+pub(crate) const REJECTION_OPEN: &str =
+    "NOT EXISTS (SELECT 1 FROM face_assignments ra WHERE ra.face_id = f.id AND ra.revoked_at IS NULL)";
+/// เงื่อนไข "รูปนี้มีใบหน้าที่ผู้ใช้แจ้งว่าไม่ใช่ …" (เฉพาะที่ยังค้างอยู่)
 const REJECTED_ON_PHOTO: &str = "FROM faces f JOIN face_rejections x ON x.face_id = f.id \
-                                 WHERE f.photo_revision_id = r.id AND f.status = 'active'";
+                                 WHERE f.photo_revision_id = r.id AND f.status = 'active' \
+                                 AND NOT EXISTS (SELECT 1 FROM face_assignments ra WHERE ra.face_id = f.id AND ra.revoked_at IS NULL)";
 /// เงื่อนไข "รูปนี้มีใบหน้าที่ AI จัดให้ …" (ตารางชั่วคราวที่ `review::ensure_matches` เติม)
 const AI_ON_PHOTO: &str = "FROM temp.ai_matches m WHERE m.revision_id = r.id";
 
@@ -792,10 +797,10 @@ pub fn query_photos(conn: &Connection, p: &SearchParams) -> Result<PhotoPage> {
         }
     }
     if let Some(person) = &p.rejected_person_id {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT f.id FROM faces f JOIN face_rejections x ON x.face_id = f.id
-             WHERE f.photo_revision_id = ?1 AND f.status = 'active' AND x.person_id = ?2 ORDER BY f.id",
-        )?;
+             WHERE f.photo_revision_id = ?1 AND f.status = 'active' AND x.person_id = ?2 AND {REJECTION_OPEN} ORDER BY f.id"
+        ))?;
         for item in &mut items {
             item.rejected_faces =
                 stmt.query_map(params![item.revision_id, person], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;

@@ -153,7 +153,13 @@ fn resolve_person(
 }
 
 /// ผูกใบหน้ากับบุคคล; ถ้ามีคำยืนยันเดิมของคนอื่นให้เพิกถอนก่อน (ทำภายใน transaction ของผู้เรียก)
-fn assign_one(conn: &Connection, face_id: &str, person_id: &str, origin: &str, operation_id: &str) -> Result<()> {
+pub(crate) fn assign_one(
+    conn: &Connection,
+    face_id: &str,
+    person_id: &str,
+    origin: &str,
+    operation_id: &str,
+) -> Result<()> {
     let current: Option<(String, String)> = conn
         .query_row(
             "SELECT id, person_id FROM face_assignments WHERE face_id = ?1 AND revoked_at IS NULL",
@@ -162,6 +168,8 @@ fn assign_one(conn: &Connection, face_id: &str, person_id: &str, origin: &str, o
         )
         .optional()?;
     let now = util::now();
+    // "ใช่คนนี้" ลบล้าง "ไม่ใช่คนนี้" ที่เคยแจ้งไว้กับคู่เดียวกัน: ใบหน้าเดียวไม่เป็นทั้งที่ยืนยันแล้วและที่แจ้งว่าไม่ใช่ของคนเดียวกัน
+    conn.execute("DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2", params![face_id, person_id])?;
     match current {
         Some((_, existing)) if existing == person_id => return Ok(()),
         Some((assignment_id, _)) => {

@@ -59,7 +59,8 @@ export function SelectionBar({ selection, onSelectionChange, loadedIds, total, q
   return (
     <div className="sticky bottom-4 z-10 mt-4" data-testid="selection-bar">
       <div role="region" aria-label="รูปที่เลือก" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-brand-line bg-surface px-4 py-3 shadow-pop">
-        <div className="min-w-0 flex-1">
+        {/* กว้างอย่างน้อยพอให้ข้อความไม่ถูกบีบเป็นแนวตั้ง: ปุ่มที่ไม่พอที่จะขึ้นแถวใหม่แทน */}
+        <div className="min-w-[min(100%,260px)] flex-1">
           <p className="text-[15px] font-bold text-ink" aria-live="polite" data-testid="selection-count">
             เลือก {formatCount(count)} รูป
           </p>

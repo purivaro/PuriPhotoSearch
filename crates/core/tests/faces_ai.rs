@@ -677,3 +677,159 @@ fn edit_first_scan_later_finds_faces_on_the_edited_photo() {
     assert_eq!(lib.count(pending), 0, "สแกนครบทั้งงาน");
     assert_eq!(tree_state(&root), before, "ไฟล์ต้นฉบับไม่ถูกแตะ");
 }
+
+/// S17 แยกใบหน้าที่ผิด (DECISIONS ข้อ 57): ย้ายเฉพาะใบที่เลือก AI ไม่จัดกลับคืน ย้อนได้ทั้งชุด และไม่ย้อนทับสิ่งที่แก้ต่อแล้ว
+#[test]
+fn s17_split_moves_only_chosen_faces_and_undo_restores_them() {
+    let lib = Lib::with_ai();
+    party(&lib);
+    lib.install_model();
+    let face = |name: &str| faces_of(&lib, name)[0]["id"].as_str().unwrap().to_string();
+    let created = |r: Value| r["createdPerson"]["id"].as_str().unwrap().to_string();
+    let kan = created(lib.call(
+        "assign_faces",
+        json!({ "requestId": new_id(), "faceIds": [face("a1.jpg")], "newPersonName": "คุณกานต์" }),
+    ));
+    lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [face("a2.jpg")], "personId": kan }));
+    let may =
+        created(lib.call(
+            "assign_faces",
+            json!({ "requestId": new_id(), "faceIds": [face("b1.jpg")], "newPersonName": "คุณเมย์" }),
+        ));
+    let counts = |id: &str| {
+        let p = lib.call("get_person", json!({ "personId": id }));
+        (p["confirmedPhotoCount"].as_i64().unwrap(), p["aiPhotoCount"].as_i64().unwrap())
+    };
+    let rejections = || lib.count("SELECT COUNT(*) FROM face_rejections");
+    assert_eq!(counts(&kan), (2, 1), "a1 a2 ยืนยันแล้ว · a3 AI จัดให้");
+    let a2_file = lib.photos().join("2026-11-18 งานเลี้ยง/a2.jpg");
+    let original = std::fs::read(&a2_file).unwrap();
+    // ภาพตัวแทนที่ผู้ใช้เลือกเองเป็นใบที่จะถูกย้าย: ย้ายแล้วกลับไปใช้ค่าอัตโนมัติ ย้อนแล้วได้ใบเดิมคืน
+    lib.call("set_person_cover", json!({ "personId": kan, "faceId": face("a2.jpg") }));
+    let cover_is_a2 = || {
+        let sql = format!("SELECT COUNT(*) FROM persons WHERE id = '{kan}' AND cover_face_id = '{}'", face("a2.jpg"));
+        lib.count(&sql) == 1
+    };
+    assert!(cover_is_a2());
+
+    // ดูก่อน: ใบหน้าของคุณกานต์ในรูปที่เลือก ทั้งที่ยืนยันแล้วและที่ AI จัดให้ · b1 ไม่มีคุณกานต์
+    let photos = json!([lib.photo_id("a2.jpg"), lib.photo_id("a3.jpg"), lib.photo_id("b1.jpg")]);
+    let preview = lib.call("preview_split_faces", json!({ "personId": kan, "photoIds": photos }));
+    let listed: Vec<(&str, bool)> = arr(&preview["faces"])
+        .iter()
+        .map(|f| (f["filename"].as_str().unwrap(), f["confirmed"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(listed, [("a2.jpg", true), ("a3.jpg", false)]);
+    assert_eq!(preview["missingPhotoCount"], 1);
+    let picked: Vec<Value> = arr(&preview["faces"]).iter().map(|f| f["faceId"].clone()).collect();
+
+    // ไป "ยังไม่ทราบชื่อ": ทั้งสองใบออกจากคุณกานต์และ AI ไม่จัดกลับคืน · a1 ที่ไม่ได้เลือกอยู่ที่เดิม · ไฟล์ต้นฉบับไม่ถูกแตะ
+    let args =
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": picked, "destination": { "kind": "unnamed" } });
+    let moved = lib.call("split_faces", args.clone());
+    assert_eq!(
+        (moved["moved"].as_i64(), moved["photoCount"].as_i64(), moved["destination"].is_null()),
+        (Some(2), Some(2), true)
+    );
+    assert_eq!(lib.call("split_faces", args), moved, "ส่งคำขอเดิมซ้ำได้ผลเดิม");
+    assert_eq!(counts(&kan), (1, 0));
+    assert_eq!(lib.filenames(json!({ "personIds": [kan], "includeSuggested": true })), ["a1.jpg"]);
+    assert_eq!(rejections(), 2);
+    assert!(!cover_is_a2());
+    assert_eq!(std::fs::read(&a2_file).unwrap(), original, "ไม่แตะไฟล์ต้นฉบับ");
+
+    // ย้อน: กลับเป็นเหมือนก่อนย้าย · ย้อนซ้ำได้ผลเดิมและไม่เปลี่ยนอะไรอีก
+    let op = moved["operationId"].clone();
+    let undone = lib.call("undo_operation", json!({ "operationId": op }));
+    assert_eq!((undone["restored"].as_i64(), undone["removedPerson"].as_bool()), (Some(2), Some(false)));
+    assert_eq!((counts(&kan), rejections()), ((2, 1), 0));
+    assert!(cover_is_a2());
+    assert_eq!(lib.call("undo_operation", json!({ "operationId": op })), undone);
+    assert_eq!((counts(&kan), rejections()), ((2, 1), 0));
+
+    // ไปบุคคลใหม่: ย้อนแล้วคนที่เพิ่งสร้างถูกนำออกด้วย
+    let a2 = face("a2.jpg");
+    let to_new = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [a2], "destination": { "kind": "newPerson", "name": "คุณกานต์ (น้อง)" } }),
+    );
+    assert_eq!(to_new["createdPerson"], true);
+    let little = to_new["destination"]["id"].as_str().unwrap().to_string();
+    assert_eq!((counts(&little).0, counts(&kan).0), (1, 1));
+    assert!(!cover_is_a2());
+    let undone = lib.call("undo_operation", json!({ "operationId": to_new["operationId"] }));
+    assert_eq!(undone["removedPerson"], true);
+    assert_eq!(lib.count(&format!("SELECT COUNT(*) FROM persons WHERE id = '{little}'")), 0);
+    assert_eq!(counts(&kan), (2, 1));
+    assert!(cover_is_a2(), "ย้ายไปคนอื่นแล้วย้อน ได้ภาพตัวแทนเดิมคืนเหมือนกัน");
+
+    // ย้ายออกแล้วแก้คืนเองโดยไม่ใช้ "เลิกทำ": "ใช่คนนี้" ลบล้าง "ไม่ใช่คนนี้" — รูปไม่ค้างในรายการที่แจ้งว่าไม่ใช่ของคุณกานต์
+    let rejected_photos = |id: &str| lib.call("get_person", json!({ "personId": id }))["rejectedPhotoCount"].as_i64();
+    //   ทางที่ ๑ ใส่ชื่อคืนในตัวดูภาพ
+    lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [a2], "destination": { "kind": "unnamed" } }),
+    );
+    assert_eq!((rejections(), rejected_photos(&kan)), (1, Some(1)));
+    lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [a2], "personId": kan }));
+    assert_eq!((counts(&kan), rejections(), rejected_photos(&kan)), ((2, 1), 0, Some(0)));
+    //   ทางที่ ๒ ย้ายไปคนใหม่ แล้วรวมคนใหม่นั้นกลับเข้าคุณกานต์
+    let again = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [a2], "destination": { "kind": "newPerson", "name": "คุณกานต์ (ซ้ำ)" } }),
+    );
+    lib.call(
+        "merge_persons",
+        json!({ "targetId": kan, "sourceIds": [again["destination"]["id"]], "requestId": new_id() }),
+    );
+    assert_eq!((counts(&kan), rejections(), rejected_photos(&kan)), ((2, 1), 0, Some(0)));
+
+    // ปลายทางเคยถูกแจ้งว่าไม่ใช่ใบนี้ และถูกตั้งใบนี้เป็นภาพตัวแทนหลังย้าย: ย้อนแล้วคำแจ้งเดิมกลับมา ภาพตัวแทนของปลายทางไม่ชี้ใบที่ไม่ใช่ของเขา
+    lib.call("reject_suggestions", json!({ "faceIds": [a2], "personId": may }));
+    let to_may = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [a2], "destination": { "kind": "person", "personId": may } }),
+    );
+    // ใบที่ยืนยันเป็นคนอื่นแล้วไม่ค้างในรายการ "ที่แจ้งว่าไม่ใช่" ของคุณกานต์ (ไม่มีอะไรให้คืน) แต่คำแจ้งยังอยู่
+    let rejected_for = |id: &str| lib.count(&format!("SELECT COUNT(*) FROM face_rejections WHERE person_id = '{id}'"));
+    assert_eq!((rejected_for(&kan), rejected_for(&may), rejected_photos(&kan)), (1, 0, Some(0)));
+    lib.call("set_person_cover", json!({ "personId": may, "faceId": a2 }));
+    lib.call("undo_operation", json!({ "operationId": to_may["operationId"] }));
+    assert_eq!((counts(&kan), rejected_for(&kan), rejected_for(&may)), ((2, 1), 0, 1));
+    assert_eq!((rejected_photos(&may), rejected_photos(&kan)), (Some(0), Some(0)));
+    assert_eq!(lib.count(&format!("SELECT COUNT(*) FROM persons WHERE id = '{may}' AND cover_face_id IS NULL")), 1);
+    lib.call("restore_suggestions", json!({ "faceIds": [a2], "personId": may }));
+
+    // ไปคนในรายชื่อ แล้วใบนั้นถูกแก้ต่อ: ย้อนไม่ได้ บอกใบที่ขัดกัน และไม่มีอะไรเปลี่ยน
+    let to_may = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [a2], "destination": { "kind": "person", "personId": may } }),
+    );
+    assert_eq!(lib.filenames(json!({ "personIds": [may], "sort": "filename" })), ["a2.jpg", "b1.jpg"]);
+    lib.call("unassign_faces", json!({ "faceIds": [a2] }));
+    let active = || lib.count("SELECT COUNT(*) FROM face_assignments WHERE revoked_at IS NULL");
+    let before = (active(), rejections());
+    let refused = lib.try_call("undo_operation", json!({ "operationId": to_may["operationId"] })).unwrap_err();
+    assert_eq!((refused.code, refused.affected_ids), ("VERSION_CONFLICT", Some(vec![a2.clone()])));
+    assert_eq!((active(), rejections()), before, "ไม่ย้อนครึ่งชุด");
+
+    // ปลายทางเป็นคนเดิม หรือใบหน้าเป็นของคนอื่นไปแล้ว: ไม่ย้าย
+    let same = lib.try_call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [face("a1.jpg")], "destination": { "kind": "person", "personId": kan } }),
+    );
+    assert_eq!(same.unwrap_err().code, "INVALID_INPUT");
+    let owned = lib.try_call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [face("b1.jpg")], "destination": { "kind": "unnamed" } }),
+    );
+    assert_eq!(owned.unwrap_err().code, "VERSION_CONFLICT");
+
+    // รูปที่ปลายทางมีใบหน้าอื่นอยู่แล้ว: บอกไว้ให้ตรวจก่อนย้าย (ไม่ห้าม)
+    let a1_photo = lib.photo_id("a1.jpg");
+    lib.label("a1.jpg", 0.65, ("id", &may));
+    let warn =
+        lib.call("preview_split_faces", json!({ "personId": kan, "photoIds": [a1_photo], "destinationId": may }));
+    assert_eq!(warn["destinationPresentPhotoIds"], json!([a1_photo]));
+    assert_eq!(arr(&warn["faces"]).len(), 1, "ใบหน้าของคุณเมย์ในรูปเดียวกันไม่อยู่ในรายการที่จะย้าย");
+}
