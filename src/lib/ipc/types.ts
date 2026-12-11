@@ -416,7 +416,7 @@ export interface OperationPerson {
   exists: boolean;
 }
 
-/** available = ย้อนได้จากรายการ · undone = ย้อนแล้ว · unavailable = ไม่มีข้อมูลย้อน (การรวมก่อนรุ่นที่ย้อนได้) · none = ชนิดที่ไม่มีการย้อน */
+/** available = ย้อนได้จากรายการ · undone = ย้อนแล้ว · unavailable = ย้อนไม่ได้ (การรวมก่อนรุ่นที่เก็บข้อมูลย้อน · การย้ายใบหน้าที่บุคคลในรายการไม่อยู่แล้ว) · none = ชนิดที่ไม่มีการย้อน */
 export type OperationUndo = 'available' | 'undone' | 'unavailable' | 'none';
 
 export interface OperationEntry {

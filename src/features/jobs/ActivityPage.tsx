@@ -34,7 +34,7 @@ export function ActivityPage() {
 
   return (
     <Page>
-      <PageHeader title="งานและประวัติ" subtitle="งานเบื้องหลังทำต่อขณะแอปเปิด ปิดหน้านี้ได้โดยไม่ยกเลิกงาน" />
+      <PageHeader title="งานและประวัติ" subtitle={tab === 'edits' ? 'สิ่งที่แก้กับใบหน้าและบุคคล ย้อนการย้ายใบหน้าและการรวมบุคคลได้จากรายการ' : 'งานเบื้องหลังทำต่อขณะแอปเปิด ปิดหน้านี้ได้โดยไม่ยกเลิกงาน'} />
       <Tabs<ActivityTab>
         label="หมวดของงาน"
         testId="activity-tab"

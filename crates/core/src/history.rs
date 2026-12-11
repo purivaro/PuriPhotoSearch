@@ -32,7 +32,8 @@ pub enum UndoState {
     Available,
     /// ย้อนไปแล้ว
     Undone,
-    /// ชนิดที่ย้อนได้ แต่รายการนี้ไม่มีข้อมูลย้อน (การรวมก่อนรุ่นที่ย้อนได้)
+    /// ชนิดที่ย้อนได้ แต่รายการนี้ย้อนไม่ได้: การรวมก่อนรุ่นที่เก็บข้อมูลย้อน
+    /// หรือการย้ายใบหน้าที่บุคคลเดิม/ปลายทางไม่อยู่ในรายชื่อแล้ว (กลับมาย้อนได้ถ้าคนนั้นถูกแยกกลับมา)
     Unavailable,
     /// ชนิดที่ไม่มีการย้อนจากที่นี่
     None,
@@ -137,6 +138,7 @@ fn entry(conn: &Connection, row: Raw, undone: &HashSet<String>) -> Result<Operat
     let undo = match row.kind.as_str() {
         SPLIT_KIND | MERGE_KIND if undone.contains(&row.id) => UndoState::Undone,
         MERGE_KIND if !row.has_undo_data => UndoState::Unavailable,
+        SPLIT_KIND if person.iter().chain(&others).any(|p| !p.exists) => UndoState::Unavailable,
         SPLIT_KIND | MERGE_KIND => UndoState::Available,
         _ => UndoState::None,
     };
@@ -180,7 +182,11 @@ pub fn list(conn: &Connection, limit: i64, before: Option<&str>, undoable_only: 
     }
     if undoable_only {
         filter.push(format!(
-            "(o.kind = '{SPLIT_KIND}' OR (o.kind = '{MERGE_KIND}' AND json_type(o.summary, '$.undo') IS NOT NULL))
+            "((o.kind = '{SPLIT_KIND}'
+                AND EXISTS(SELECT 1 FROM persons p WHERE p.id = json_extract(o.summary, '$.personId'))
+                AND (json_extract(o.summary, '$.destinationId') IS NULL
+                     OR EXISTS(SELECT 1 FROM persons p WHERE p.id = json_extract(o.summary, '$.destinationId'))))
+               OR (o.kind = '{MERGE_KIND}' AND json_type(o.summary, '$.undo') IS NOT NULL))
              AND o.id NOT IN (SELECT json_extract(u.summary, '$.operationId') FROM operations u
                               WHERE u.kind = '{UNDO_KIND}' AND json_extract(u.summary, '$.operationId') IS NOT NULL)"
         ));

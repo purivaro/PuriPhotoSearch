@@ -81,7 +81,7 @@ export function EditHistory() {
     <div data-testid="edit-history">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <p className="max-w-[720px] text-[13.5px] text-muted">
-          การแก้ใบหน้าและบุคคลที่แอปบันทึกไว้ ใหม่ไปเก่า ย้อนได้เฉพาะการย้ายใบหน้าและการรวมบุคคล · การเปลี่ยนชื่อ กลุ่ม หมุด และการเก็บออกจากรายชื่อยังไม่อยู่ในรายการนี้
+          เรียงจากใหม่ไปเก่า · การเปลี่ยนชื่อ กลุ่ม หมุด และการเก็บออกจากรายชื่อยังไม่อยู่ในรายการนี้
         </p>
         <label className="flex h-10 cursor-pointer items-center gap-2 px-1 text-sm text-muted">
           <input type="checkbox" checked={undoableOnly} onChange={(e) => setUndoableOnly(e.target.checked)} className="size-4 accent-[var(--action)]" data-testid="edit-history-undoable" />
@@ -175,7 +175,11 @@ function EditRow({ entry, onUndo }: { entry: OperationEntry; onUndo: () => void 
         {entry.undo === 'undone' && (
           <StatusBadge icon={<CircleCheck aria-hidden />}>ย้อนแล้ว</StatusBadge>
         )}
-        {entry.undo === 'unavailable' && <span className="max-w-[260px] text-[13px] text-muted">รวมก่อนรุ่นที่ย้อนได้ จึงย้อนจากที่นี่ไม่ได้</span>}
+        {entry.undo === 'unavailable' && (
+          <span className="max-w-[280px] text-right text-[13px] text-muted" data-testid="edit-row-unavailable">
+            {entry.kind === 'merge_persons' ? 'รวมก่อนรุ่นที่ย้อนได้ จึงย้อนจากที่นี่ไม่ได้' : 'บุคคลในรายการนี้ไม่อยู่ในรายชื่อแล้ว จึงย้อนไม่ได้'}
+          </span>
+        )}
         {entry.undo === 'available' && (
           <Button size="sm" variant="outline" icon={<Undo2 className="size-4" aria-hidden />} onClick={onUndo} data-testid="edit-row-undo">
             ย้อน

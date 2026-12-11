@@ -921,6 +921,13 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
     // รวมสองครั้งเข้าคนเดียวกัน: ต้องย้อนจากครั้งหลังก่อน — ย้อนครั้งแรกก่อนถูกปฏิเสธ ไม่มีอะไรเปลี่ยน
     let earlier = merge(&kan, &may);
     let later = merge(&kan, &fresh);
+    // ปลายทางของการย้ายใบหน้า (คนใหม่) ถูกรวมไปแล้ว: รายการนั้นบอกว่าย้อนไม่ได้ จนกว่าคนนั้นจะถูกแยกกลับมา
+    let split_undo = || {
+        let page = history(json!({}));
+        arr(&page["items"]).iter().find(|e| e["id"] == split["operationId"]).unwrap()["undo"].clone()
+    };
+    assert_eq!(split_undo(), "unavailable");
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["merge_persons", "merge_persons"]);
     let state = people_state(&lib, "-");
     let refused = undo(&earlier["operationId"]).unwrap_err();
     assert_eq!(refused.code, "VERSION_CONFLICT");
@@ -929,6 +936,8 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
     undo(&later["operationId"]).unwrap();
     undo(&earlier["operationId"]).unwrap();
     assert_eq!(lib.count("SELECT COUNT(*) FROM persons"), 3);
+    assert_eq!(split_undo(), "available");
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["split_faces"]);
 
     // ย้ายใบหน้าที่ได้มาจากการรวมออกไป แล้วย้อนการรวม: คำยืนยันเดิมของใบนั้นกลับไปเป็นของคนที่แยกออก —
     // ย้อนการย้ายต่อไม่ได้ (จะคืนใบหน้าให้ผิดคน) และไม่มีอะไรเปลี่ยน
