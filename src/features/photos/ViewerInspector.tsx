@@ -6,6 +6,7 @@ import { LevelBadge } from '@/features/faces/LevelBadge';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { InlineNotice, StatusBadge } from '@/components/ui/Feedback';
+import { HelpLink } from '@/components/ui/HelpLink';
 import { Menu, MenuContent, MenuItem, MenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Overlay';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
 import { PersonPicker } from '@/features/people/PersonPicker';
@@ -155,6 +156,7 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
         {!details.originalAvailable && (
           <InlineNotice tone="warn" className="mt-3">
             โฟลเดอร์ต้นทางไม่พร้อมใช้งาน เชื่อมต่อไดรฟ์แล้วเปิดรูปนี้อีกครั้ง ระหว่างนี้ดูภาพย่อและชื่อบุคคลได้ แต่เปิดหรือส่งออกไฟล์ต้นฉบับไม่ได้
+            <HelpLink topic="folder-missing" className="mt-1.5 flex w-fit" />
           </InlineNotice>
         )}
         {details.decodeError && (

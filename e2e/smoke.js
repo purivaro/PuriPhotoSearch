@@ -772,6 +772,25 @@
     expect(!tid('face-search-pick'), 'ไม่มีปุ่มเลือกภาพตัวอย่างเมื่อยังค้นไม่ได้');
     await stage('face-search-unavailable');
 
+    // ── S22: วิธีใช้ — เปิดจากท้ายเมนูซ้าย · เปิดตรงหัวข้อ · ข้อมูลวินิจฉัยไม่มีชื่อคน กิจกรรม หรือไฟล์ แล้วบันทึกลงโฟลเดอร์ที่เลือก (DECISIONS ข้อ 55–56)
+    await click(tid('nav-help'), 'ปุ่มวิธีใช้ท้ายเมนูซ้าย');
+    await see('help-faq-folder-missing', 'หน้าวิธีใช้');
+    expect(text(tid('help-shortcuts')).includes('100%'), 'หน้าวิธีใช้มีแป้นพิมพ์ลัด');
+    location.hash = '#/help?topic=no-faces';
+    await waitFor(() => tid('help-faq-no-faces')?.querySelector('[aria-expanded="true"]'), 'เปิดตรงหัวข้อจากลิงก์');
+    await click(await see('help-tab-diagnostics'), 'แท็บข้อมูลวินิจฉัย');
+    await waitFor(() => tids('diagnostics-section').length >= 5 && tid('diagnostics-text'), 'รายงานวินิจฉัย');
+    const diagnostics = text(tid('diagnostics-text'));
+    const eventTitles = (await rpc('list_events', {})).map((e) => e.title);
+    for (const secret of ['คุณกานต์', 'คุณเมย์', 'IMG_0250', 'DSC_0101', 'กล้อง A', ...eventTitles]) {
+      expect(!diagnostics.includes(secret), `รายงานวินิจฉัยต้องไม่มี “${secret}”`);
+    }
+    expect(diagnostics.includes(`รุ่นแอป: ${caps.appVersion}`), 'รายงานบอกรุ่นแอป');
+    await click(tid('diagnostics-save'), 'บันทึกรายงานเป็นไฟล์');
+    const saved = await see('diagnostics-saved', 'บันทึกรายงานแล้ว');
+    expect(text(saved).includes('PuriPhotoSearch-diagnostics-'), `ตำแหน่งไฟล์ที่บันทึก: ${text(saved)}`);
+    await stage('help', { events: eventTitles.length });
+
     expect(problems.length === 0, `มีปัญหาระหว่างรัน: ${problems.join(' | ')}`);
     await report('done', { summary });
   } catch (error) {

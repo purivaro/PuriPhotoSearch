@@ -7,6 +7,7 @@ import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
 import { Field, Select, Tabs, TextArea, TextInput } from '@/components/ui/Form';
+import { HelpLink } from '@/components/ui/HelpLink';
 import { JobCard, JobStrip } from '@/features/jobs/JobCard';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
 import { ThumbSizeSlider } from '@/features/photos/ThumbSizeSlider';
@@ -223,9 +224,12 @@ export function EventDetailPage() {
           icon={<CloudOff aria-hidden />}
           className="mb-4"
           action={
-            <Button size="sm" icon={<FolderSearch className="size-4" aria-hidden />} busy={relinkPreview.isPending} onClick={() => void chooseNewFolder()} data-testid="event-relink">
-              ระบุตำแหน่งใหม่…
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button size="sm" icon={<FolderSearch className="size-4" aria-hidden />} busy={relinkPreview.isPending} onClick={() => void chooseNewFolder()} data-testid="event-relink">
+                ระบุตำแหน่งใหม่…
+              </Button>
+              <HelpLink topic="folder-missing" />
+            </div>
           }
         >
           หาโฟลเดอร์ต้นทางไม่เจอ ถ้าอยู่ในไดรฟ์ภายนอก ให้เชื่อมต่อไดรฟ์แล้วเปิดกิจกรรมนี้อีกครั้ง ถ้าย้ายหรือเปลี่ยนชื่อโฟลเดอร์ไปแล้ว ให้ระบุตำแหน่งใหม่
