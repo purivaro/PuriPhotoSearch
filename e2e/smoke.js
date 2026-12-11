@@ -311,6 +311,37 @@
       await stage('split-undo');
     }
 
+    // ── S17: รวมคุณเมย์เข้ากับคุณกานต์ (สมมุติว่ากดผิด) แล้วเลิกทำ (DECISIONS ข้อ 58) — ทั้งสองคนกลับมาพร้อมรูปของตัวเอง
+    {
+      const counts = async (id) => {
+        const p = await rpc('get_person', { personId: id });
+        return `${p.confirmedPhotoCount}/${p.aiPhotoCount}/${p.pinned}`;
+      };
+      const before = [await counts(kan.id), await counts(may.id)];
+      await openMenu(await see('person-more'), 'เมนูของบุคคล');
+      await click(await see('person-merge'), 'รวมกับบุคคลที่ซ้ำ');
+      await see('merge-dialog', 'หน้าต่างรวมบุคคล');
+      await type(await see('person-picker-input'), 'เมย์');
+      await click(await waitFor(() => tids('person-picker-option').find((o) => text(o).includes('คุณเมย์')), 'ตัวเลือกคุณเมย์'), 'เลือกคุณเมย์');
+      await waitFor(() => tid('merge-chosen') && text(tid('merge-chosen')).includes('คุณเมย์'), 'คุณเมย์อยู่ในรายการที่จะรวม');
+      await see('merge-undo-note', 'คำบอกว่าเลิกทำได้');
+      await stage('merge-preview');
+      await click(tid('merge-confirm'), 'รวม');
+      await waitFor(() => !tid('merge-dialog'), 'ปิดหน้าต่างรวมบุคคล');
+      // แถบของขั้นก่อนหน้าอาจยังไม่หายจากหน้าจอ: เจาะจงแถบของการรวม
+      const undoMerge = await waitFor(() => {
+        const merged = all('[data-sonner-toast]').find((t) => text(t).includes('รวม 1 คนเข้ากับ คุณกานต์'));
+        return merged && all('button', merged).find((b) => text(b) === 'เลิกทำ');
+      }, 'ปุ่มเลิกทำหลังรวม');
+      expect((await rpc('list_people', {})).length === 1, 'รวมแล้วเหลือคนเดียว');
+      await click(undoMerge, 'เลิกทำการรวม');
+      await waitFor(async () => (await rpc('list_people', {})).length === 2, 'คุณเมย์กลับมาในรายชื่อ');
+      const after = [await counts(kan.id), await counts(may.id)];
+      expect(after.join() === before.join(), `จำนวนรูปและหมุดของสองคนกลับเป็นอย่างเดิม ${before.join()} → ${after.join()}`);
+      await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('แยก 1 คนกลับออกจาก คุณกานต์')), 'แถบแจ้งว่าแยกกลับแล้ว');
+      await stage('merge-undo', { before, after });
+    }
+
     // ── S08: บุคคล — ปักหมุด + ดูเร็ว + ปรากฏร่วมในภาพ
     await click(tid('nav-people'), 'เมนูบุคคล');
     await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');

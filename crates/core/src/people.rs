@@ -690,9 +690,106 @@ pub struct MergeResult {
     pub person_id: String,
     /// จำนวนบุคคลที่ถูกรวมเข้ามา (และถูกลบออกจากรายชื่อ)
     pub merged: usize,
+    /// ใช้กับ `undo_operation` (ว่างในผลที่เก็บไว้ก่อนรุ่นที่ย้อนการรวมได้)
+    #[serde(default)]
+    pub operation_id: String,
 }
 
-/// รวมบุคคลที่ซ้ำกัน (`sources`) เข้ากับ `target` — ย้อนกลับไม่ได้ จึงมีรหัสคำขอกันกดซ้ำ
+pub(crate) const MERGE_KIND: &str = "merge_persons";
+
+/// ข้อมูลของบุคคลที่เก็บไว้ ที่การรวมเขียนทับได้ — เก็บทั้งก่อนและหลังรวม ย้อนเฉพาะช่องที่ยังเป็นค่าที่การรวมเขียนไว้
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct TargetFields {
+    nickname: Option<String>,
+    notes: String,
+    cover_face_id: Option<String>,
+    recent: Option<String>,
+}
+
+impl TargetFields {
+    fn read(conn: &Connection, id: &str) -> Result<Self> {
+        Ok(conn.query_row(
+            "SELECT nickname, notes, cover_face_id,
+                    (SELECT last_viewed_at FROM recent_person_views WHERE person_id = persons.id)
+             FROM persons WHERE id = ?1",
+            [id],
+            |r| Ok(Self { nickname: r.get(0)?, notes: r.get(1)?, cover_face_id: r.get(2)?, recent: r.get(3)? }),
+        )?)
+    }
+}
+
+/// บุคคลที่ถูกรวมเข้ามา: ทั้งแถวของเขา และสิ่งที่การรวมย้ายหรือเพิ่มให้คนที่เก็บไว้เพราะเขา
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergedPerson {
+    id: String,
+    display_name: String,
+    name_key: String,
+    nickname: Option<String>,
+    notes: String,
+    cover_face_id: Option<String>,
+    catalog_state: String,
+    record_version: i64,
+    created_at: String,
+    /// คำยืนยันทุกแถวที่ย้ายเจ้าของ รวมแถวที่ถอนไปแล้ว (ประวัติของคนนี้ ไม่ใช่ของคนที่เก็บไว้)
+    assignments: Vec<String>,
+    samples: Vec<String>,
+    /// คำแจ้ง "ไม่ใช่" ของคนนี้เอง (ใบหน้า, เวลา) — หายไปพร้อมแถวบุคคล
+    rejections: Vec<(String, String)>,
+    /// ใบหน้าที่คำแจ้งของคนนี้ถูกคัดลอกให้คนที่เก็บไว้ (ที่เขายังไม่มีอยู่เอง)
+    rejections_added: Vec<String>,
+    /// คำแจ้งของคนที่เก็บไว้ที่ถูกลบล้าง เพราะรับใบหน้านั้นมาเป็นของตัวเอง (ใบหน้า, เวลา)
+    rejections_removed: Vec<(String, String)>,
+    groups: Vec<String>,
+    groups_added: Vec<String>,
+    /// (ชื่ออื่น, คีย์)
+    aliases: Vec<(String, String)>,
+    aliases_added: Vec<(String, String)>,
+    /// (ตำแหน่ง, เวลาที่ปัก)
+    pin: Option<(i64, String)>,
+    recent: Option<String>,
+    legacy_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeUndo {
+    before: TargetFields,
+    after: TargetFields,
+    /// หมุดที่คนที่เก็บไว้ได้จากการรวม (ตำแหน่ง, เวลาที่ปัก) — ไม่มีเมื่อเขาปักอยู่ก่อนแล้ว
+    pin_added: Option<(i64, String)>,
+    people: Vec<MergedPerson>,
+}
+
+/// `operations.summary` ของการรวม: ชื่ออยู่ชั้นบนให้รายการประวัติอ่านได้โดยไม่ต้องแตะข้อมูลย้อน (ซึ่งใหญ่ตามจำนวนรูปของคน)
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeRecord {
+    target: String,
+    sources: Vec<String>,
+    #[serde(default)]
+    target_name: String,
+    #[serde(default)]
+    source_names: Vec<String>,
+    /// ไม่มีในการรวมที่ทำก่อนรุ่นที่ย้อนได้
+    #[serde(default)]
+    undo: Option<MergeUndo>,
+}
+
+fn strings<P: rusqlite::Params>(conn: &Connection, sql: &str, args: P) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(args, |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(rows)
+}
+
+fn pairs<P: rusqlite::Params>(conn: &Connection, sql: &str, args: P) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(args, |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// รวมบุคคลที่ซ้ำกัน (`sources`) เข้ากับ `target` — มีรหัสคำขอกันกดซ้ำ และเก็บข้อมูลพอให้ย้อนได้ด้วย `undo_operation`
 ///
 /// ย้ายมาที่ `target`: คำยืนยันใบหน้า (รวมที่เพิกถอนแล้ว เพื่อให้ประวัติยังชี้คนที่มีอยู่), ใบหน้าตัวอย่าง, คำปฏิเสธข้อเสนอ,
 /// กลุ่ม, ชื่ออื่น (ชื่อของคนที่ถูกรวมที่ต่างจากของ `target` กลายเป็นชื่ออื่น), ชื่อเล่น/ภาพตัวแทน/บันทึก เมื่อ `target` ยังไม่มี,
@@ -710,42 +807,103 @@ pub fn merge(app: &App, target: &str, sources: &[String], request_id: &str) -> R
     let result = {
         let mut conn = app.db();
         let tx = conn.transaction()?;
-        summary(&tx, target)?;
+        let target_name = summary(&tx, target)?.person.display_name;
         let now = util::now();
+        let before = TargetFields::read(&tx, target)?;
+        let mut pin_added = None;
+        let mut people = vec![];
+        // ทุกอย่างที่อ่านเก็บไว้ในวงนี้ อ่านก่อนคำสั่งที่เปลี่ยนมัน — ย้อนแล้วได้คืนทุกแถว (`undo_merge`)
         for source in &ids {
-            let (name, key, nickname, notes): (String, String, Option<String>, String) = tx
-                .query_row("SELECT display_name, name_key, nickname, notes FROM persons WHERE id = ?1", [source], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })
+            let p = params![source, target];
+            let mut person = tx
+                .query_row(
+                    "SELECT display_name, name_key, nickname, notes, cover_face_id, catalog_state, record_version, created_at
+                     FROM persons WHERE id = ?1",
+                    [source],
+                    |r| {
+                        Ok(MergedPerson {
+                            id: source.to_string(),
+                            display_name: r.get(0)?,
+                            name_key: r.get(1)?,
+                            nickname: r.get(2)?,
+                            notes: r.get(3)?,
+                            cover_face_id: r.get(4)?,
+                            catalog_state: r.get(5)?,
+                            record_version: r.get(6)?,
+                            created_at: r.get(7)?,
+                            assignments: vec![],
+                            samples: vec![],
+                            rejections: vec![],
+                            rejections_added: vec![],
+                            rejections_removed: vec![],
+                            groups: vec![],
+                            groups_added: vec![],
+                            aliases: vec![],
+                            aliases_added: vec![],
+                            pin: None,
+                            recent: None,
+                            legacy_ids: vec![],
+                        })
+                    },
+                )
                 .optional()?
                 .ok_or_else(|| AppError::not_found("บุคคลที่จะรวม"))?;
-            let p = params![source, target];
+            person.assignments = strings(&tx, "SELECT id FROM face_assignments WHERE person_id = ?1", [source])?;
             tx.execute("UPDATE face_assignments SET person_id = ?2 WHERE person_id = ?1", p)?;
+            person.samples = strings(&tx, "SELECT id FROM person_reference_samples WHERE person_id = ?1", [source])?;
             tx.execute("UPDATE person_reference_samples SET person_id = ?2 WHERE person_id = ?1", p)?;
             // "ไม่ใช่คนนี้" ของคนที่ซ้ำ ใช้กับคนที่เหลือด้วย ยกเว้นใบหน้าที่ยืนยันแล้วว่าเป็นคนที่เหลือ
-            tx.execute(
-                "INSERT OR IGNORE INTO face_rejections(face_id, person_id, created_at)
-                 SELECT r.face_id, ?2, r.created_at FROM face_rejections r WHERE r.person_id = ?1
+            const COPIED: &str = "FROM face_rejections r WHERE r.person_id = ?1
                    AND NOT EXISTS(SELECT 1 FROM face_assignments a
-                                  WHERE a.face_id = r.face_id AND a.person_id = ?2 AND a.revoked_at IS NULL)",
+                                  WHERE a.face_id = r.face_id AND a.person_id = ?2 AND a.revoked_at IS NULL)";
+            person.rejections =
+                pairs(&tx, "SELECT face_id, created_at FROM face_rejections WHERE person_id = ?1", [source])?;
+            person.rejections_added = strings(
+                &tx,
+                &format!(
+                    "SELECT r.face_id {COPIED}
+                       AND NOT EXISTS(SELECT 1 FROM face_rejections t WHERE t.face_id = r.face_id AND t.person_id = ?2)"
+                ),
+                p,
+            )?;
+            tx.execute(
+                &format!(
+                    "INSERT OR IGNORE INTO face_rejections(face_id, person_id, created_at) SELECT r.face_id, ?2, r.created_at {COPIED}"
+                ),
                 p,
             )?;
             // และคำแจ้งเดิมของคนที่เหลือเองต่อใบหน้าที่เพิ่งรับมาเป็นของเขา (เช่นใบที่เคยย้ายออกไปให้คนที่ซ้ำ)
-            tx.execute(
-                "DELETE FROM face_rejections WHERE person_id = ?2
-                   AND face_id IN (SELECT a.face_id FROM face_assignments a WHERE a.person_id = ?2 AND a.revoked_at IS NULL)",
+            const OWN_NOW: &str = "FROM face_rejections WHERE person_id = ?1
+                   AND face_id IN (SELECT a.face_id FROM face_assignments a WHERE a.person_id = ?1 AND a.revoked_at IS NULL)";
+            person.rejections_removed = pairs(&tx, &format!("SELECT face_id, created_at {OWN_NOW}"), [target])?;
+            tx.execute(&format!("DELETE {OWN_NOW}"), [target])?;
+            person.groups = strings(&tx, "SELECT group_id FROM person_groups WHERE person_id = ?1", [source])?;
+            person.groups_added = strings(
+                &tx,
+                "SELECT group_id FROM person_groups WHERE person_id = ?1
+                   AND group_id NOT IN (SELECT group_id FROM person_groups WHERE person_id = ?2)",
                 p,
             )?;
             tx.execute("INSERT OR IGNORE INTO person_groups(person_id, group_id) SELECT ?2, group_id FROM person_groups WHERE person_id = ?1", p)?;
+            person.aliases = pairs(&tx, "SELECT alias, alias_key FROM person_aliases WHERE person_id = ?1", [source])?;
+            person.aliases_added = pairs(
+                &tx,
+                "SELECT alias, alias_key FROM person_aliases WHERE person_id = ?1
+                   AND alias_key NOT IN (SELECT alias_key FROM person_aliases WHERE person_id = ?2)",
+                p,
+            )?;
             tx.execute(
                 "INSERT OR IGNORE INTO person_aliases(person_id, alias, alias_key) SELECT ?2, alias, alias_key FROM person_aliases WHERE person_id = ?1",
                 p,
             )?;
-            tx.execute(
+            let named = tx.execute(
                 "INSERT OR IGNORE INTO person_aliases(person_id, alias, alias_key)
                  SELECT ?2, ?3, ?4 WHERE ?4 <> (SELECT name_key FROM persons WHERE id = ?2)",
-                params![source, target, name, key],
+                params![source, target, person.display_name, person.name_key],
             )?;
+            if named == 1 {
+                person.aliases_added.push((person.display_name.clone(), person.name_key.clone()));
+            }
             tx.execute(
                 "UPDATE persons SET
                    nickname = COALESCE(nickname, ?2),
@@ -754,35 +912,211 @@ pub fn merge(app: &App, target: &str, sources: &[String], request_id: &str) -> R
                                 WHEN notes = '' THEN ?4 ELSE notes || char(10) || ?4 END,
                    record_version = record_version + 1
                  WHERE id = ?1",
-                params![target, nickname, source, notes.trim()],
+                params![target, person.nickname, source, person.notes.trim()],
             )?;
-            tx.execute(
+            person.pin = tx
+                .query_row("SELECT position, created_at FROM pinned_persons WHERE person_id = ?1", [source], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            let pinned = tx.execute(
                 "INSERT OR IGNORE INTO pinned_persons(person_id, position, created_at)
                  SELECT ?2, position, created_at FROM pinned_persons WHERE person_id = ?1",
                 p,
             )?;
+            if pinned == 1 {
+                pin_added = person.pin.clone();
+            }
+            person.recent = tx
+                .query_row("SELECT last_viewed_at FROM recent_person_views WHERE person_id = ?1", [source], |r| {
+                    r.get(0)
+                })
+                .optional()?;
             tx.execute(
                 "INSERT INTO recent_person_views(person_id, last_viewed_at)
                  SELECT ?2, last_viewed_at FROM recent_person_views WHERE person_id = ?1
                  ON CONFLICT(person_id) DO UPDATE SET last_viewed_at = max(last_viewed_at, excluded.last_viewed_at)",
                 p,
             )?;
+            person.legacy_ids =
+                strings(&tx, "SELECT legacy_id FROM legacy_id_map WHERE kind = 'person' AND new_id = ?1", [source])?;
             tx.execute("UPDATE legacy_id_map SET new_id = ?2 WHERE kind = 'person' AND new_id = ?1", p)?;
             tx.execute("DELETE FROM persons WHERE id = ?1", [source])?;
+            people.push(person);
         }
+        let record = MergeRecord {
+            target: target.to_string(),
+            sources: ids.iter().map(|id| id.to_string()).collect(),
+            target_name,
+            source_names: people.iter().map(|p| p.display_name.clone()).collect(),
+            undo: Some(MergeUndo { before, after: TargetFields::read(&tx, target)?, pin_added, people }),
+        };
+        let operation_id = util::new_id();
         tx.execute(
-            "INSERT INTO operations(id, kind, summary, created_at) VALUES (?1, 'merge_persons', ?2, ?3)",
-            params![util::new_id(), serde_json::json!({ "target": target, "sources": ids }).to_string(), now],
+            "INSERT INTO operations(id, kind, summary, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![operation_id, MERGE_KIND, serde_json::to_string(&record).map_err(AppError::internal)?, now],
         )?;
         // คำยืนยันและใบหน้าตัวอย่างย้ายเจ้าของ: ผลจับคู่และคิวตรวจสอบที่ออกไปแล้วใช้ไม่ได้
         db::bump_decision(&tx)?;
         db::bump_revision(&tx)?;
-        let result = MergeResult { person_id: target.to_string(), merged: ids.len() };
-        remember(&tx, request_id, "merge_persons", &result)?;
+        let result = MergeResult { person_id: target.to_string(), merged: ids.len(), operation_id };
+        remember(&tx, request_id, MERGE_KIND, &result)?;
         tx.commit()?;
         result
     };
     app.worker.wake();
     app.notify(&["people"]);
     Ok(result)
+}
+
+/// ย้อนการรวม: คนที่ถูกรวมกลับมาเป็นคนเดิม (รหัสเดิม) พร้อมสิ่งที่เป็นของเขาตอนรวมและยังอยู่กับคนที่เก็บไว้
+///
+/// ย้อนตามแถว ไม่เขียนทับสิ่งที่แก้หลังรวม (DECISIONS ข้อ 58): คำยืนยัน ใบหน้าตัวอย่าง กลับไปเฉพาะแถวที่ย้ายมาและยังอยู่กับคนที่เก็บไว้ ·
+/// สิ่งที่การรวมเพิ่มให้คนที่เก็บไว้ (กลุ่ม ชื่ออื่น คำแจ้ง หมุด) ถูกนำออกเมื่อยังอยู่ · ชื่อเล่น หมายเหตุ ภาพตัวแทน เปิดล่าสุด
+/// กลับเป็นค่าก่อนรวมเฉพาะช่องที่ยังเป็นค่าที่การรวมเขียนไว้ · ปฏิเสธทั้งรายการเมื่อคนที่เก็บไว้ไม่อยู่แล้ว (ถูกรวมเข้าคนอื่นต่อ)
+/// คืนจำนวนคนที่กลับมา · ผู้เรียกเปิด transaction บันทึกรายการย้อน และแจ้งหน้าจอ
+pub(crate) fn undo_merge(tx: &Connection, summary: &str) -> Result<usize> {
+    let record: MergeRecord = serde_json::from_str(summary).map_err(AppError::internal)?;
+    let Some(undo) = record.undo else {
+        return Err(AppError::invalid("การรวมนี้ทำก่อนที่แอปจะเก็บข้อมูลสำหรับย้อน จึงย้อนไม่ได้"));
+    };
+    let target = record.target.as_str();
+    let exists = |id: &str| -> Result<bool> {
+        Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM persons WHERE id = ?1)", [id], |r| r.get(0))?)
+    };
+    if !exists(target)? {
+        return Err(AppError::new(
+            "VERSION_CONFLICT",
+            format!("{} ถูกรวมเข้ากับคนอื่นหรือนำออกไปแล้วหลังการรวมนี้ จึงย้อนไม่ได้ ย้อนการรวมครั้งหลังก่อน", record.target_name),
+        ));
+    }
+    for person in &undo.people {
+        if exists(&person.id)? {
+            return Err(AppError::new("VERSION_CONFLICT", "การรวมนี้ถูกย้อนไปแล้ว"));
+        }
+    }
+    // ใบหน้า (และกลุ่ม) อาจถูกลบไปหลังรวม: ใส่คืนเฉพาะที่ยังมี — `INSERT OR IGNORE` ไม่ข้าม foreign key ที่ขาด
+    const NOT_OWNED: &str = "EXISTS(SELECT 1 FROM faces WHERE id = ?1)
+        AND NOT EXISTS(SELECT 1 FROM face_assignments a WHERE a.face_id = ?1 AND a.person_id = ?2 AND a.revoked_at IS NULL)";
+    let reject = format!(
+        "INSERT OR IGNORE INTO face_rejections(face_id, person_id, created_at) SELECT ?1, ?2, ?3 WHERE {NOT_OWNED}"
+    );
+    // ย้อนจากคนสุดท้ายที่รวม: แต่ละคนถูกเทียบกับสภาพของคนที่เก็บไว้หลังรวมคนก่อนหน้าแล้ว
+    for person in undo.people.iter().rev() {
+        let id = person.id.as_str();
+        tx.execute(
+            "INSERT INTO persons(id, display_name, name_key, nickname, notes, cover_face_id, catalog_state, record_version, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, (SELECT id FROM faces WHERE id = ?6), ?7, ?8, ?9)",
+            params![
+                id,
+                person.display_name,
+                person.name_key,
+                person.nickname,
+                person.notes,
+                person.cover_face_id,
+                person.catalog_state,
+                person.record_version,
+                person.created_at
+            ],
+        )?;
+        for row in &person.assignments {
+            tx.execute(
+                "UPDATE face_assignments SET person_id = ?2 WHERE id = ?1 AND person_id = ?3",
+                params![row, id, target],
+            )?;
+        }
+        for row in &person.samples {
+            tx.execute(
+                "UPDATE person_reference_samples SET person_id = ?2 WHERE id = ?1 AND person_id = ?3",
+                params![row, id, target],
+            )?;
+        }
+        for legacy in &person.legacy_ids {
+            tx.execute(
+                "UPDATE legacy_id_map SET new_id = ?2 WHERE kind = 'person' AND legacy_id = ?1 AND new_id = ?3",
+                params![legacy, id, target],
+            )?;
+        }
+        for group in &person.groups_added {
+            tx.execute("DELETE FROM person_groups WHERE person_id = ?1 AND group_id = ?2", params![target, group])?;
+        }
+        for group in &person.groups {
+            tx.execute(
+                "INSERT OR IGNORE INTO person_groups(person_id, group_id) SELECT ?1, id FROM groups WHERE id = ?2",
+                params![id, group],
+            )?;
+        }
+        for (alias, key) in &person.aliases_added {
+            tx.execute(
+                "DELETE FROM person_aliases WHERE person_id = ?1 AND alias_key = ?2 AND alias = ?3",
+                params![target, key, alias],
+            )?;
+        }
+        for (alias, key) in &person.aliases {
+            tx.execute(
+                "INSERT OR IGNORE INTO person_aliases(person_id, alias, alias_key) VALUES (?1, ?2, ?3)",
+                params![id, alias, key],
+            )?;
+        }
+        for face in &person.rejections_added {
+            tx.execute("DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2", params![face, target])?;
+        }
+        // "ใช่คนนี้" ลบล้าง "ไม่ใช่คนนี้": ไม่ใส่คำแจ้งคืนให้ใบหน้าที่ตอนนี้เป็นของคนนั้น
+        for (face, at) in &person.rejections {
+            tx.execute(&reject, params![face, id, at])?;
+        }
+        for (face, at) in &person.rejections_removed {
+            tx.execute(&reject, params![face, target, at])?;
+        }
+        if let Some((position, at)) = &person.pin {
+            tx.execute(
+                "INSERT OR IGNORE INTO pinned_persons(person_id, position, created_at) VALUES (?1, ?2, ?3)",
+                params![id, position, at],
+            )?;
+        }
+        if let Some(at) = &person.recent {
+            tx.execute(
+                "INSERT OR IGNORE INTO recent_person_views(person_id, last_viewed_at) VALUES (?1, ?2)",
+                params![id, at],
+            )?;
+        }
+    }
+    if let Some((position, at)) = &undo.pin_added {
+        tx.execute(
+            "DELETE FROM pinned_persons WHERE person_id = ?1 AND position = ?2 AND created_at = ?3",
+            params![target, position, at],
+        )?;
+    }
+    let (before, after) = (&undo.before, &undo.after);
+    tx.execute(
+        "UPDATE persons SET
+           nickname = CASE WHEN nickname IS ?2 THEN ?3 ELSE nickname END,
+           notes = CASE WHEN notes = ?4 THEN ?5 ELSE notes END,
+           cover_face_id = CASE WHEN cover_face_id IS ?6 THEN (SELECT id FROM faces WHERE id = ?7) ELSE cover_face_id END,
+           record_version = record_version + 1
+         WHERE id = ?1",
+        params![target, after.nickname, before.nickname, after.notes, before.notes, after.cover_face_id, before.cover_face_id],
+    )?;
+    if before.recent != after.recent {
+        match &before.recent {
+            Some(at) => tx.execute(
+                "UPDATE recent_person_views SET last_viewed_at = ?3 WHERE person_id = ?1 AND last_viewed_at IS ?2",
+                params![target, after.recent, at],
+            )?,
+            None => tx.execute(
+                "DELETE FROM recent_person_views WHERE person_id = ?1 AND last_viewed_at IS ?2",
+                params![target, after.recent],
+            )?,
+        };
+    }
+    // ภาพตัวแทนต้องเป็นใบหน้าที่ยืนยันแล้วของคนนั้นเอง: ใบที่ถูกแก้หลังรวม (เอาชื่อออก ย้ายไปคนอื่น) ไม่ค้างเป็นภาพตัวแทน
+    for id in std::iter::once(target).chain(undo.people.iter().map(|p| p.id.as_str())) {
+        tx.execute(
+            "UPDATE persons SET cover_face_id = NULL WHERE id = ?1 AND cover_face_id IS NOT NULL AND NOT EXISTS(
+               SELECT 1 FROM face_assignments a
+               WHERE a.face_id = persons.cover_face_id AND a.person_id = persons.id AND a.revoked_at IS NULL)",
+            [id],
+        )?;
+    }
+    Ok(undo.people.len())
 }

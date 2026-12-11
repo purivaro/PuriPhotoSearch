@@ -170,7 +170,7 @@ export function PersonDetailPage() {
           </Button>
           <Menu>
             <MenuTrigger asChild>
-              <IconButton label="คำสั่งเพิ่มเติมของบุคคลนี้" className="border border-line-strong bg-surface shadow-card">
+              <IconButton label="คำสั่งเพิ่มเติมของบุคคลนี้" className="border border-line-strong bg-surface shadow-card" data-testid="person-more">
                 <EllipsisVertical className="size-[18px]" aria-hidden />
               </IconButton>
             </MenuTrigger>
@@ -184,7 +184,7 @@ export function PersonDetailPage() {
                   เก็บออกจากรายชื่อหลัก
                 </MenuItem>
               )}
-              <MenuItem icon={<Merge />} onSelect={() => setMerging('pick')}>
+              <MenuItem icon={<Merge />} onSelect={() => setMerging('pick')} data-testid="person-merge">
                 รวมกับบุคคลที่ซ้ำ…
               </MenuItem>
             </MenuContent>

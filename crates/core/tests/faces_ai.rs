@@ -636,6 +636,179 @@ fn merging_duplicate_people_keeps_samples_confirmations_groups_and_pins() {
     assert_eq!(alone.unwrap_err().code, "INVALID_INPUT");
 }
 
+/// ทุกตารางที่การรวมบุคคลแตะ เรียงแล้ว (ไม่รวม `record_version` ของบุคคลที่เก็บไว้ ซึ่งนับขึ้นทุกครั้งที่ข้อมูลเปลี่ยน)
+fn people_state(lib: &Lib, skip_version_of: &str) -> Vec<String> {
+    let conn = rusqlite::Connection::open(lib.tmp.path().join("data/library.sqlite")).unwrap();
+    let mut out = vec![];
+    for (table, sql) in [
+        (
+            "persons",
+            format!(
+                "SELECT id || '|' || display_name || '|' || name_key || '|' || ifnull(nickname, '-') || '|' || notes || '|' ||
+                        ifnull(cover_face_id, '-') || '|' || catalog_state || '|' || created_at || '|' ||
+                        CASE WHEN id = '{skip_version_of}' THEN 0 ELSE record_version END FROM persons"
+            ),
+        ),
+        ("aliases", "SELECT person_id || '|' || alias || '|' || alias_key FROM person_aliases".to_string()),
+        (
+            "assignments",
+            "SELECT id || '|' || face_id || '|' || person_id || '|' || decision_origin || '|' || operation_id || '|' ||
+                    ifnull(revoked_at, '-') || '|' || ifnull(revoked_operation_id, '-') FROM face_assignments"
+                .to_string(),
+        ),
+        ("groups", "SELECT person_id || '|' || group_id FROM person_groups".to_string()),
+        ("pins", "SELECT person_id || '|' || position || '|' || created_at FROM pinned_persons".to_string()),
+        ("recent", "SELECT person_id || '|' || last_viewed_at FROM recent_person_views".to_string()),
+        ("samples", "SELECT id || '|' || person_id FROM person_reference_samples".to_string()),
+        ("rejections", "SELECT face_id || '|' || person_id || '|' || created_at FROM face_rejections".to_string()),
+        ("legacy", "SELECT kind || '|' || legacy_id || '|' || new_id FROM legacy_id_map".to_string()),
+    ] {
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let mut rows: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        rows.sort();
+        out.extend(rows.into_iter().map(|row| format!("{table}: {row}")));
+    }
+    out
+}
+
+#[test]
+fn s17_merge_can_be_undone_and_gives_each_person_their_own_back() {
+    let lib = Lib::with_ai();
+    party(&lib);
+    lib.install_model();
+    let sql = |q: &str| {
+        let conn = rusqlite::Connection::open(lib.tmp.path().join("data/library.sqlite")).unwrap();
+        conn.execute(q, []).unwrap();
+    };
+    let face = |name: &str| faces_of(&lib, name)[0]["id"].as_str().unwrap().to_string();
+    let created = |r: Value| r["createdPerson"]["id"].as_str().unwrap().to_string();
+    let named = |file: &str, name: &str| {
+        created(
+            lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [face(file)], "newPersonName": name })),
+        )
+    };
+    let undo = |op: &Value| lib.try_call("undo_operation", json!({ "operationId": op }));
+    let (a1, a2, b1, b2, c1) = (face("a1.jpg"), face("a2.jpg"), face("b1.jpg"), face("b2.jpg"), face("c1.jpg"));
+
+    // คุณกานต์ถูกเพิ่มไว้สามครั้ง: คนที่เก็บไว้ (a1) · ซ้ำ ๑ (a2) · ซ้ำ ๒ (a3) — และคุณเมย์ (b1) ที่ไม่เกี่ยว
+    //   คำแจ้ง "ไม่ใช่" ครบทุกแบบ: ของคนที่ซ้ำอย่างเดียว (b1) · มีทั้งสองฝั่ง (b2) · ของคนที่เก็บไว้ต่อใบที่คนซ้ำยืนยัน (a2) ·
+    //   ของคนซ้ำต่อใบที่คนที่เก็บไว้ยืนยัน (a1)
+    let kan = named("a1.jpg", "คุณกานต์");
+    lib.call("reject_suggestions", json!({ "faceIds": [a2, b2], "personId": kan }));
+    let dup1 = named("a2.jpg", "คุณกานต์ (ซ้ำ)");
+    let dup2 = named("a3.jpg", "กานต์");
+    let may = named("b1.jpg", "คุณเมย์");
+    lib.call("reject_suggestions", json!({ "faceIds": [b1, b2, a1], "personId": dup1 }));
+    // คำยืนยันที่ถอนไปแล้วของคนซ้ำ (c1) ต้องกลับไปอยู่กับคนซ้ำด้วย ไม่ค้างที่คนที่เก็บไว้
+    lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [c1], "personId": dup1 }));
+    lib.call("unassign_faces", json!({ "faceIds": [c1] }));
+    lib.call("set_person_cover", json!({ "personId": dup1, "faceId": a2 }));
+    let team = lib.call("create_group", json!({ "name": "ทีมงาน" }))["id"].clone();
+    let family = lib.call("create_group", json!({ "name": "ครอบครัว" }))["id"].clone();
+    let save = |id: &str, name: &str, extra: Value| {
+        let version = lib.call("get_person", json!({ "personId": id }))["recordVersion"].clone();
+        let mut args =
+            json!({ "personId": id, "expectedVersion": version, "requestId": new_id(), "displayName": name });
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        lib.call("save_person", args);
+    };
+    save(&kan, "คุณกานต์", json!({ "notes": "เดิม", "aliases": ["พี่กานต์"], "groupIds": [team] }));
+    save(
+        &dup1,
+        "คุณกานต์ (ซ้ำ)",
+        json!({ "nickname": "กาน", "notes": "จากงานเลี้ยง", "aliases": ["พี่กานต์", "K"], "groupIds": [team, family] }),
+    );
+    lib.call("set_person_pinned", json!({ "personId": dup1, "pinned": true }));
+    lib.call("set_person_pinned", json!({ "personId": dup2, "pinned": true }));
+    lib.call("record_person_view", json!({ "personId": dup1 }));
+    sql(&format!(
+        "INSERT INTO person_reference_samples(id, person_id, thumbnail, source, created_at)
+         VALUES ('sample-1', '{dup1}', x'00', 'legacy', '2026-12-01T00:00:00Z')"
+    ));
+    sql(&format!("INSERT INTO legacy_id_map(kind, legacy_id, new_id) VALUES ('person', 'old-7', '{dup1}')"));
+
+    let start = people_state(&lib, &kan);
+    let merge_args = json!({ "targetId": kan, "sourceIds": [dup1, dup2], "requestId": new_id() });
+    let merged = lib.call("merge_persons", merge_args.clone());
+    assert_eq!(merged["merged"], 2);
+    assert_eq!(lib.call("merge_persons", merge_args)["operationId"], merged["operationId"], "ส่งซ้ำได้รหัสรายการเดิม");
+    let person = lib.call("get_person", json!({ "personId": kan }));
+    assert_eq!((person["confirmedPhotoCount"].as_i64(), person["pinned"].as_bool()), (Some(3), Some(true)));
+    assert_eq!(arr(&person["aliases"]).len(), 4, "พี่กานต์ · K · คุณกานต์ (ซ้ำ) · กานต์");
+    assert_ne!(people_state(&lib, &kan), start);
+
+    // ย้อน: ทุกตารางกลับเป็นอย่างก่อนรวม ทุกแถว · ย้อนซ้ำได้ผลเดิม
+    let undone = undo(&merged["operationId"]).unwrap();
+    assert_eq!((undone["restoredPeople"].as_i64(), undone["removedPerson"].as_bool()), (Some(2), Some(false)));
+    assert_eq!(people_state(&lib, &kan), start);
+    assert_eq!(undo(&merged["operationId"]).unwrap(), undone);
+    assert_eq!(people_state(&lib, &kan), start);
+    assert_eq!(lib.filenames(json!({ "personIds": [dup1] })), ["a2.jpg"]);
+    assert_eq!(lib.call("get_person", json!({ "personId": dup2 }))["pinned"], true);
+
+    // คนที่เก็บไว้ถูกรวมเข้าคนอื่นต่อ: ย้อนรายการแรกไม่ได้และไม่มีอะไรเปลี่ยน · ย้อนรายการหลังก่อนแล้วย้อนได้ กลับถึงจุดเริ่ม
+    let first = lib.call("merge_persons", json!({ "targetId": kan, "sourceIds": [dup1, dup2], "requestId": new_id() }));
+    let second = lib.call("merge_persons", json!({ "targetId": may, "sourceIds": [kan], "requestId": new_id() }));
+    let stuck = people_state(&lib, &may);
+    let refused = undo(&first["operationId"]).unwrap_err();
+    assert_eq!(refused.code, "VERSION_CONFLICT");
+    assert_eq!(people_state(&lib, &may), stuck, "ไม่ย้อนครึ่งชุด");
+    undo(&second["operationId"]).unwrap();
+    undo(&first["operationId"]).unwrap();
+    let back = people_state(&lib, &kan);
+    let without_may_version = |rows: &[String]| -> Vec<String> {
+        rows.iter().filter(|row| !(row.starts_with("persons: ") && row.contains(may.as_str()))).cloned().collect()
+    };
+    assert_eq!(without_may_version(&back), without_may_version(&start));
+
+    // แก้ต่อหลังรวม: ย้อนแล้วสิ่งที่แก้ทีหลังอยู่ตามที่แก้ ไม่ถูกเขียนทับ — หมายเหตุที่แก้ใหม่ · ชื่ออื่นที่ลบ ·
+    // ใบที่เอาชื่อออกแล้วใส่ชื่อคนที่เก็บไว้ใหม่ (คำยืนยันใหม่หลังรวม: อยู่กับคนที่เก็บไว้ ไม่กลับไปหาคนที่แยกออก)
+    let third = lib.call("merge_persons", json!({ "targetId": kan, "sourceIds": [dup1], "requestId": new_id() }));
+    save(&kan, "คุณกานต์", json!({ "notes": "แก้หลังรวม", "aliases": ["พี่กานต์"] }));
+    lib.call("unassign_faces", json!({ "faceIds": [a2] }));
+    lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [a2], "personId": kan }));
+    let undone = undo(&third["operationId"]).unwrap();
+    assert_eq!(undone["restoredPeople"], 1);
+    assert_eq!(lib.filenames(json!({ "personIds": [kan] })), ["a1.jpg", "a2.jpg"]);
+    let after = lib.call("get_person", json!({ "personId": kan }));
+    assert_eq!((after["notes"].as_str(), &after["aliases"]), (Some("แก้หลังรวม"), &json!(["พี่กานต์"])));
+    assert_eq!(after["nickname"], Value::Null, "ชื่อเล่นที่ได้จากการรวมและไม่ได้แก้ กลับเป็นค่าเดิม");
+    let dup = lib.call("get_person", json!({ "personId": dup1 }));
+    assert_eq!((dup["confirmedPhotoCount"].as_i64(), dup["nickname"].as_str()), (Some(0), Some("กาน")));
+    assert_eq!(arr(&dup["aliases"]).len(), 2, "ชื่ออื่นของคนที่แยกกลับครบ");
+    let covers_wrong = "SELECT COUNT(*) FROM persons p WHERE p.cover_face_id IS NOT NULL AND NOT EXISTS(
+        SELECT 1 FROM face_assignments a WHERE a.face_id = p.cover_face_id AND a.person_id = p.id AND a.revoked_at IS NULL)";
+    assert_eq!(lib.count(covers_wrong), 0, "ภาพตัวแทนไม่ชี้ใบหน้าที่ไม่ใช่ของคนนั้น");
+    let both = "SELECT COUNT(*) FROM face_rejections r JOIN face_assignments a
+                ON a.face_id = r.face_id AND a.person_id = r.person_id AND a.revoked_at IS NULL";
+    assert_eq!(lib.count(both), 0, "ไม่มีใบหน้าที่ทั้งยืนยันและแจ้งว่าไม่ใช่ของคนเดียวกัน");
+
+    // ย้ายใบหน้าไปคนใหม่ → รวมคนใหม่กลับ → ย้อนการรวม → ย้อนการย้าย: กลับถึงก่อนย้าย คนใหม่ไม่ค้าง
+    let before_split = people_state(&lib, &kan);
+    let split = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [a1], "destination": { "kind": "newPerson", "name": "คนใหม่" } }),
+    );
+    let fourth = lib.call(
+        "merge_persons",
+        json!({ "targetId": kan, "sourceIds": [split["destination"]["id"]], "requestId": new_id() }),
+    );
+    undo(&fourth["operationId"]).unwrap();
+    assert_eq!(undo(&split["operationId"]).unwrap()["removedPerson"], true);
+    assert_eq!(people_state(&lib, &kan), before_split);
+
+    // การรวมที่ทำก่อนรุ่นนี้ไม่มีข้อมูลสำหรับย้อน: บอกตรง ๆ ไม่ใช่ข้อผิดพลาดภายใน
+    sql(&format!(
+        "INSERT INTO operations(id, kind, summary, created_at)
+         VALUES ('old-merge', 'merge_persons', '{{\"target\":\"{kan}\",\"sources\":[\"gone\"]}}', '2026-11-20T00:00:00Z')"
+    ));
+    let old = undo(&json!("old-merge")).unwrap_err();
+    assert_eq!(old.code, "INVALID_INPUT");
+    assert!(old.message.contains("ย้อนไม่ได้"), "{}", old.message);
+}
+
 #[test]
 fn edit_first_scan_later_finds_faces_on_the_edited_photo() {
     // แต่งก่อน สแกนทีหลัง (หลวงพี่เลือก 21 พ.ย. 2569): เพิ่มโฟลเดอร์แบบไม่วิเคราะห์ใบหน้า → แต่งรูปมืดให้สว่าง → สแกน
@@ -793,6 +966,7 @@ fn s17_split_moves_only_chosen_faces_and_undo_restores_them() {
     // ใบที่ยืนยันเป็นคนอื่นแล้วไม่ค้างในรายการ "ที่แจ้งว่าไม่ใช่" ของคุณกานต์ (ไม่มีอะไรให้คืน) แต่คำแจ้งยังอยู่
     let rejected_for = |id: &str| lib.count(&format!("SELECT COUNT(*) FROM face_rejections WHERE person_id = '{id}'"));
     assert_eq!((rejected_for(&kan), rejected_for(&may), rejected_photos(&kan)), (1, 0, Some(0)));
+    assert_eq!(lib.query(json!({ "rejectedPersonId": kan }))["total"], 0, "รายการรูปตรงกับตัวเลขบนแท็บ");
     lib.call("set_person_cover", json!({ "personId": may, "faceId": a2 }));
     lib.call("undo_operation", json!({ "operationId": to_may["operationId"] }));
     assert_eq!((counts(&kan), rejected_for(&kan), rejected_for(&may)), ((2, 1), 0, 1));
