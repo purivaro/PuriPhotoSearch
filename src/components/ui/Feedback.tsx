@@ -5,7 +5,7 @@ import { errorMessage } from '@/lib/format';
 import { helpTopicForError } from '@/lib/helpTopics';
 import { IpcError } from '@/lib/ipc/client';
 import { Button } from './Button';
-import { HelpLink } from './HelpLink';
+import { HelpLink, useHelpLinksOff } from './HelpLink';
 
 export function Spinner({ className }: { className?: string }) {
   return <LoaderCircle className={cn('size-5 animate-spin text-brand', className)} aria-hidden />;
@@ -54,7 +54,8 @@ interface ErrorStateProps {
 
 export function ErrorState({ error, title = 'โหลดข้อมูลส่วนนี้ไม่สำเร็จ', onRetry, className, compact, extraAction }: ErrorStateProps) {
   // ข้อผิดพลาดที่มีวิธีแก้ในหน้าวิธีใช้ (โฟลเดอร์ไม่พร้อม ไม่มีสิทธิ์ ฯลฯ) ได้ลิงก์ไปหัวข้อนั้นจากทุกหน้า
-  const topic = helpTopicForError(error instanceof IpcError ? error.code : undefined);
+  const helpOff = useHelpLinksOff();
+  const topic = helpOff ? null : helpTopicForError(error instanceof IpcError ? error.code : undefined);
   return (
     <div role="alert" className={cn('flex flex-col items-center justify-center text-center', compact ? 'px-4 py-6' : 'px-6 py-14', className)}>
       <div className="mb-3 flex size-12 items-center justify-center rounded-2xl bg-danger-soft text-danger">

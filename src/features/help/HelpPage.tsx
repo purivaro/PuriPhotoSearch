@@ -76,8 +76,12 @@ function GuideView() {
     if (!topic) return;
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(`help-topic-${topic}`);
-      target?.scrollIntoView({ block: 'start' });
-      target?.querySelector<HTMLElement>('[data-help-heading]')?.focus({ preventScroll: true });
+      if (!target) return;
+      // หัวหน้าที่ติดจอสูงไม่คงที่ (จอแคบ + ปุ่มกลับ + สถานะงาน = สองแถว): เผื่อความสูงจริง หัวข้อจะไม่ถูกบัง
+      const header = target.closest('main')?.querySelector('header');
+      if (header) target.style.scrollMarginTop = `${header.offsetHeight + 12}px`;
+      target.scrollIntoView({ block: 'start' });
+      target.querySelector<HTMLElement>('[data-help-heading]')?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [topic]);
