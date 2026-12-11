@@ -582,6 +582,75 @@ fn s11_groups_add_remove_rename_and_delete_touch_only_memberships() {
 }
 
 /// สี่รูป: A เดี่ยว (สองหน้า), B เดี่ยว, A+B, ไม่มีใคร
+/// S22 Acceptance 2: รายงานวินิจฉัยไม่มีชื่อคน ชื่อเล่น กลุ่ม คลัง กิจกรรม ไฟล์ ที่อยู่โฟลเดอร์ หรือข้อความผิดพลาด
+/// บันทึกได้เฉพาะฉบับที่ผู้ใช้เปิดดู ตัวอักษรตรงกันทุกตัว และไม่เขียนทับไฟล์เดิม (DECISIONS ข้อ 55)
+#[test]
+fn s22_diagnostics_hold_no_names_paths_or_messages_and_save_exactly_what_was_shown() {
+    let lib = Lib::new();
+    // ทุกข้อความที่ห้ามหลุดมีคำ QZX: ชื่อโฟลเดอร์/กิจกรรม ชื่อไฟล์ ชื่อบุคคล ชื่อเล่น ชื่อกลุ่ม ชื่อคลัง ข้อความผิดพลาด
+    let root = lib.photos().join("2026-11-18 กิจกรรมQZXevent");
+    write_jpeg(&root.join("รูปQZXfile.jpg"), 1);
+    std::fs::write(root.join("เสียQZXbroken.jpg"), b"\xFF\xD8\xFF not a jpeg").unwrap();
+    lib.import(&root, "single_event", |_| true);
+    lib.label("รูปQZXfile.jpg", 0.1, ("name", "คุณQZXperson"));
+    let group = lib.call("create_group", json!({ "name": "กลุ่มQZXgroup" }));
+    lib.call(
+        "save_person",
+        json!({ "requestId": new_id(), "displayName": "พระQZXmonk", "nickname": "QZXnick", "aliases": ["QZXalias"], "groupIds": [group["id"]] }),
+    );
+    {
+        let conn = rusqlite::Connection::open(lib.tmp.path().join("data/library.sqlite")).unwrap();
+        let home = lib.tmp.path().to_string_lossy().into_owned();
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('name', 'คลังQZXlibrary')", []).unwrap();
+        conn.execute("UPDATE job_errors SET message = message || ' ' || ?1 || '/QZXmessage.jpg'", [&home]).unwrap();
+        conn.execute("UPDATE jobs SET blocked_reason = 'QZXreason ' || ?1", [&home]).unwrap();
+    }
+    assert_eq!(lib.count("SELECT COUNT(*) FROM job_errors WHERE message LIKE '%QZXmessage%'"), 1);
+
+    let preview = lib.call("preview_diagnostics", json!({}));
+    let everything = preview.to_string();
+    let text = preview["text"].as_str().unwrap();
+    let tmp = lib.tmp.path().to_string_lossy().into_owned();
+    let tmp_real = std::fs::canonicalize(lib.tmp.path()).unwrap().to_string_lossy().into_owned();
+    for secret in ["QZX", tmp.as_str(), tmp_real.as_str()] {
+        assert!(!everything.contains(secret), "รายงานต้องไม่มี {secret}:\n{text}");
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|h| h.len() > 1) {
+        assert!(!everything.contains(&*home.to_string_lossy()), "รายงานต้องไม่มีโฟลเดอร์ของผู้ใช้เครื่อง");
+    }
+    // ยังบอกสิ่งที่ช่วยแก้ปัญหาได้: รุ่น จำนวน และรหัสข้อผิดพลาด
+    for fact in [
+        format!("รุ่นแอป: {}", env!("CARGO_PKG_VERSION")),
+        "รูป: 2".to_string(),
+        "รูปที่อ่านไม่ได้: 1".to_string(),
+        "บุคคล: 2".to_string(),
+        "กลุ่ม: 1".to_string(),
+        "โฟลเดอร์ต้นทางที่เปิดไม่ได้ตอนนี้: 0".to_string(),
+        "DECODE_FAILED×1".to_string(),
+        "มีข้อความแจ้งเหตุ (ไม่ใส่ในรายงาน)".to_string(),
+    ] {
+        assert!(text.contains(&fact), "รายงานควรมี {fact}:\n{text}");
+    }
+
+    // บันทึก: ไฟล์ตรงกับที่แสดงทุกไบต์ · สั่งซ้ำไม่เขียนทับ · ฉบับเก่าหลังเปิดดูใหม่บันทึกไม่ได้ · โฟลเดอร์ที่ไม่มีอยู่ถูกปฏิเสธ
+    let dest = lib.tmp.path().join("รายงาน");
+    std::fs::create_dir_all(&dest).unwrap();
+    let args = json!({ "previewId": preview["previewId"], "folder": dest });
+    let saved = lib.call("export_diagnostics", args.clone());
+    let path = std::path::PathBuf::from(saved["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), dest);
+    assert_eq!(path.file_name().unwrap().to_string_lossy(), preview["fileName"].as_str().unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+    std::fs::write(&path, "ไฟล์เดิมของผู้ใช้").unwrap();
+    assert_eq!(lib.try_call("export_diagnostics", args.clone()).unwrap_err().code, "INVALID_INPUT");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ไฟล์เดิมของผู้ใช้", "ไม่เขียนทับไฟล์ที่มีอยู่");
+    let newer = lib.call("preview_diagnostics", json!({}));
+    assert_eq!(lib.try_call("export_diagnostics", args).unwrap_err().code, "PREVIEW_STALE");
+    let missing = json!({ "previewId": newer["previewId"], "folder": dest.join("ไม่มีโฟลเดอร์นี้") });
+    assert_eq!(lib.try_call("export_diagnostics", missing).unwrap_err().code, "INVALID_INPUT");
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 1, "ไม่มีไฟล์อื่นเกิดขึ้น");
+}
+
 fn people_fixture(lib: &Lib) -> (String, String) {
     let root = lib.photos().join("2026-11-18 งานอบรม AI");
     for (i, name) in ["only_a.jpg", "only_b.jpg", "both.jpg", "nobody.jpg"].iter().enumerate() {

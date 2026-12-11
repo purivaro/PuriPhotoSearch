@@ -1320,12 +1320,31 @@ export interface LegacyReport {
   notes: string[];
 }
 
+// ───────────────────────── ข้อมูลวินิจฉัย (S22) ─────────────────────────
+
+/**
+ * รายงานที่ผู้ใช้ตรวจก่อนบันทึก: มีแต่รุ่น สถานะ รหัสข้อผิดพลาด และจำนวน
+ * ไม่มีรูป ข้อมูลใบหน้า ชื่อบุคคล/กิจกรรม/ไฟล์ หรือที่อยู่โฟลเดอร์ (DECISIONS ข้อ 55)
+ */
+export interface DiagnosticsPreview {
+  previewId: Id;
+  generatedAt: string;
+  sections: { title: string; rows: { label: string; value: string }[] }[];
+  /** สิ่งที่ไม่อยู่ในรายงาน */
+  excluded: string[];
+  /** เนื้อหาไฟล์ตรงตามที่จะบันทึก */
+  text: string;
+  fileName: string;
+}
+
 // ───────────────────────── ตารางคำสั่ง ─────────────────────────
 
 /** ชื่อคำสั่ง → [args, result] ใช้กับ `call()` ใน `client.ts` */
 export interface Commands {
   get_capabilities: [Record<string, never>, Capabilities];
   get_library_summary: [Record<string, never>, LibrarySummary];
+  preview_diagnostics: [Record<string, never>, DiagnosticsPreview];
+  export_diagnostics: [{ previewId: Id; folder: string }, { path: string }];
 
   preview_import: [{ path: string }, ImportPreview];
   cancel_import_preview: [{ previewId: Id }, null];

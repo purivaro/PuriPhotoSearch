@@ -78,6 +78,33 @@ pub(crate) fn system_tool(name: &str) -> Command {
     Command::new(name)
 }
 
+/// รุ่นของระบบปฏิบัติการ เช่น "15.6 (24G84)" หรือ "10.0.26100.2605" — ใช้ในข้อมูลวินิจฉัย (S22) · อ่านไม่ได้คืน None
+pub fn os_version() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let read = |flag: &str| {
+            let out = Command::new("/usr/bin/sw_vers").arg(flag).output().ok()?;
+            let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
+            (out.status.success() && !text.is_empty()).then_some(text)
+        };
+        let version = read("-productVersion")?;
+        Some(match read("-buildVersion") {
+            Some(build) => format!("{version} ({build})"),
+            None => version,
+        })
+    }
+    #[cfg(windows)]
+    {
+        // `ver` ตอบ "Microsoft Windows [Version 10.0.26100.2605]"
+        let out = system_tool("cmd").args(["/C", "ver"]).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let inner = text.split_once('[')?.1.split_once(']')?.0;
+        Some(inner.rsplit(' ').next().unwrap_or(inner).to_string())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    None
+}
+
 fn run(mut cmd: Command) -> Result<()> {
     // เทสต์อัตโนมัติตั้งตัวแปรนี้ เพื่อไม่ให้หน้าต่าง Finder/Preview เด้งขึ้นจริง
     if std::env::var_os("PURI_DISABLE_OPEN").is_some() {
