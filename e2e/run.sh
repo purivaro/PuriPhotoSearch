@@ -45,7 +45,7 @@ echo "› สร้างโฟลเดอร์รูปทดสอบ"
 # make_fixtures สร้างโฟลเดอร์แม่ชื่อ 2569 ไว้ใต้ปลายทางที่ระบุ
 PHOTOS="$WORK/photos/2569"
 cargo run -q -p puri-core --example make_fixtures -- "$(native "$WORK/photos")" >/dev/null
-mkdir -p "$WORK/export"
+mkdir -p "$WORK/export" "$WORK/diagnostics"
 # สถานะของต้นฉบับก่อนเริ่ม: รายชื่อไฟล์ + SHA-256 + เวลาแก้ไข
 snapshot() { (cd "$PHOTOS" && find . -type f -print0 | sort -z | xargs -0 "${STAT[@]}" && find . -type f -print0 | sort -z | xargs -0 "${SHA[@]}"); }
 snapshot >"$WORK/before.txt"
@@ -77,10 +77,12 @@ XMP
 
 # native picker ขับด้วยสคริปต์ไม่ได้: debug build ตอบคำขอ pick_* ตามลำดับนี้แทน
 # (1) โฟลเดอร์ที่จะเพิ่ม  (2) ปลายทางส่งออก  (3) ปลายทางส่งออกรอบสอง (ที่เดิม เพื่อทดสอบชื่อชน)  (4) ไฟล์ preset .xmp
+# (5) โฟลเดอร์เก็บรายงานวินิจฉัย (S22)
 export PURI_E2E_PICK="$(native "$PHOTOS")
 $(native "$WORK/export")
 $(native "$WORK/export")
-$(native "$WORK/preset.xmp")"
+$(native "$WORK/preset.xmp")
+$(native "$WORK/diagnostics")"
 export PURI_DATA_DIR="$(native "$WORK/library")" PURI_DISABLE_OPEN=1 PURI_DISABLE_FACE_ENGINE=1
 # ไม่ให้ฐานของรุ่น Python บนเครื่องผู้พัฒนาทำให้หน้าต่าง "เตรียมแอปให้พร้อมใช้" เปิดขึ้นกลางเทสต์ (ทดสอบแยกใน e2e/setup.sh)
 export PURI_LEGACY_DB="$(native "$WORK/no-legacy.db")"
@@ -162,6 +164,15 @@ done
 [ "$renamed" -ge 1 ] || fail "ไม่มีไฟล์ที่ถูกเติมเลขท้าย ทั้งที่ส่งออกชื่อซ้ำไปที่เดิม"
 [ -z "$(find "$WORK/export" -name '.puri-export-*')" ] || fail "เหลือไฟล์ชั่วคราวในปลายทาง"
 echo "  · ส่งออก $exported ไฟล์ ตรงกับต้นฉบับทุก byte ($renamed ไฟล์ถูกเติมเลขท้ายแทนการเขียนทับ) ไม่เหลือไฟล์ชั่วคราว"
+
+# รายงานวินิจฉัย (S22): ไฟล์เดียว ตรงกับที่แสดง และไม่มีชื่อคน ชื่อไฟล์ หรือที่อยู่โฟลเดอร์ของรูป
+diag=$(find "$WORK/diagnostics" -type f -name 'PuriPhotoSearch-diagnostics-*.txt')
+[ "$(printf '%s\n' "$diag" | grep -c .)" = 1 ] || fail "ไม่พบไฟล์รายงานวินิจฉัย (หรือมีมากกว่าหนึ่งไฟล์)"
+for secret in 'คุณกานต์' 'คุณเมย์' 'IMG_0250' 'งานอบรม' 'ต้อนรับคณะ' "$(basename "$WORK")"; do
+  ! grep -qF "$secret" "$diag" || fail "รายงานวินิจฉัยมี “$secret”"
+done
+grep -q '^รุ่นแอป: ' "$diag" || fail "รายงานวินิจฉัยไม่มีรุ่นแอป"
+echo "  · รายงานวินิจฉัย $(basename "$diag"): ไม่มีชื่อคน ชื่อไฟล์ ชื่อกิจกรรม หรือโฟลเดอร์ของเทสต์"
 
 db="$WORK/library/data/library/library.sqlite"
 if command -v sqlite3 >/dev/null 2>&1; then

@@ -1,5 +1,5 @@
-import { NavLink } from 'react-router';
-import { Folder, HardDrive, House, Moon, PanelLeft, ScanFace, Search, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { Link, NavLink } from 'react-router';
+import { CircleHelp, Folder, HardDrive, House, Moon, PanelLeft, ScanFace, Search, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Overlay';
 import { UpdateNotice } from '@/features/update/UpdateNotice';
 import { cn } from '@/lib/cn';
@@ -127,6 +127,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
       <div className={cn('shrink-0 border-t border-line py-4', collapsed ? 'px-2.5' : 'mx-3 px-2')}>
         {collapsed ? (
           <div className="flex flex-col items-center gap-1">
+            <HelpButton collapsed />
             <ThemeToggle collapsed />
             <Tooltip label="ข้อมูลอยู่ในเครื่อง · ส่งออกไปเฉพาะสิ่งที่ผู้ช่วย AI ใช้ เมื่อคุยกับ AI" side="right">
               <div className="flex h-9 items-center justify-center text-muted" role="img" aria-label="ข้อมูลอยู่ในเครื่อง">
@@ -135,12 +136,15 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
             </Tooltip>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5 text-sm text-muted" title="รูปและชื่อบุคคลอยู่ในเครื่อง · ส่งออกไปเฉพาะสิ่งที่ผู้ช่วย AI ใช้ เมื่อคุยกับ AI">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex min-w-0 items-center gap-2 text-sm whitespace-nowrap text-muted" title="รูปและชื่อบุคคลอยู่ในเครื่อง · ส่งออกไปเฉพาะสิ่งที่ผู้ช่วย AI ใช้ เมื่อคุยกับ AI">
               <HardDrive className="size-5 shrink-0" aria-hidden />
               ข้อมูลอยู่ในเครื่อง
             </div>
-            <ThemeToggle />
+            <div className="flex shrink-0 items-center gap-0.5">
+              <HelpButton />
+              <ThemeToggle />
+            </div>
           </div>
         )}
       </div>
@@ -178,6 +182,27 @@ function AssistantToggle({ collapsed }: { collapsed: boolean }) {
   );
 }
 
+/** วิธีใช้ (S22) — เครื่องมือส่วนกลางท้ายเมนู ไม่ใช่เมนูหลักรายการที่เจ็ด (Blueprint 21.1) และไม่เพิ่มความกว้างแถบบนของทุกหน้า */
+function HelpButton({ collapsed }: { collapsed?: boolean }) {
+  const active = useBackgroundLocation().pathname.startsWith('/help');
+  return (
+    <Tooltip label="วิธีใช้" side={collapsed ? 'right' : 'top'}>
+      <Link
+        to="/help"
+        aria-label="วิธีใช้"
+        aria-current={active ? 'page' : undefined}
+        data-testid="nav-help"
+        className={cn(
+          'inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-sunken hover:text-ink',
+          active ? 'bg-selected text-action' : 'text-muted',
+        )}
+      >
+        <CircleHelp className="size-[18px]" aria-hidden />
+      </Link>
+    </Tooltip>
+  );
+}
+
 /** สลับธีมสว่าง/มืดได้จากทุกหน้า (ตัวเลือก "ตามระบบ" อยู่ในหน้าตั้งค่า) */
 function ThemeToggle({ collapsed }: { collapsed?: boolean }) {
   const theme = useSettings((s) => s.theme);
@@ -192,7 +217,7 @@ function ThemeToggle({ collapsed }: { collapsed?: boolean }) {
         aria-label={label}
         onClick={() => setTheme(dark ? 'light' : 'dark')}
         data-testid="theme-toggle"
-        className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sunken hover:text-ink"
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sunken hover:text-ink"
       >
         <Icon className="size-[18px]" aria-hidden />
       </button>

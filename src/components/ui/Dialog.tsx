@@ -3,6 +3,7 @@ import { Dialog as RadixDialog } from 'radix-ui';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { Button } from './Button';
+import { WithoutHelpLinks } from './HelpLink';
 
 interface DialogProps {
   open: boolean;
@@ -61,7 +62,7 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
               </RadixDialog.Close>
             )}
           </div>
-          {children !== undefined && <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pb-5">{children}</div>}
+          {children !== undefined && <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pb-5"><WithoutHelpLinks>{children}</WithoutHelpLinks></div>}
           {footer && <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-line px-6 py-4">{footer}</div>}
         </RadixDialog.Content>
       </RadixDialog.Portal>
@@ -135,7 +136,7 @@ export function Sheet({ open, onOpenChange, label, children, onCloseAutoFocus }:
         >
           <RadixDialog.Title className="sr-only">{label}</RadixDialog.Title>
           <RadixDialog.Description className="sr-only">{label}</RadixDialog.Description>
-          {children}
+          <WithoutHelpLinks>{children}</WithoutHelpLinks>
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
