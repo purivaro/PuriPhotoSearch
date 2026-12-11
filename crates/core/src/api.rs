@@ -128,6 +128,21 @@ enum Command {
     DeleteGroup {
         group_id: String,
     },
+    #[serde(rename_all = "camelCase")]
+    RenameGroup {
+        group_id: String,
+        name: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    AddGroupMembers {
+        group_id: String,
+        person_ids: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveGroupMembers {
+        group_id: String,
+        person_ids: Vec<String>,
+    },
 
     CreateManualFace(faces::CreateManualArgs),
     AssignFaces(faces::AssignArgs),
@@ -449,6 +464,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "list_groups",
     "create_group",
     "delete_group",
+    "rename_group",
+    "add_group_members",
+    "remove_group_members",
     "create_manual_face",
     "assign_faces",
     "unassign_faces",
@@ -638,6 +656,11 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         ListGroups {} => ok(people::list_groups(&app.db())?),
         CreateGroup { name } => ok(people::create_group(app, &name)?),
         DeleteGroup { group_id } => ok(people::delete_group(app, &group_id)?),
+        RenameGroup { group_id, name } => ok(people::rename_group(app, &group_id, &name)?),
+        AddGroupMembers { group_id, person_ids } => ok(people::set_group_members(app, &group_id, &person_ids, true)?),
+        RemoveGroupMembers { group_id, person_ids } => {
+            ok(people::set_group_members(app, &group_id, &person_ids, false)?)
+        }
 
         CreateManualFace(a) => ok(faces::create_manual(app, a)?),
         AssignFaces(a) => ok(faces::assign(app, a)?),

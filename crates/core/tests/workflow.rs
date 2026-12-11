@@ -482,6 +482,105 @@ fn t15_t16_duplicate_names_and_groups() {
     );
 }
 
+/// S11 จัดกลุ่มบุคคล (DECISIONS ข้อ 54): เพิ่ม/นำออกแตะเฉพาะความสัมพันธ์กับกลุ่มนั้น · บอกผลรายคน · สั่งซ้ำได้ผลเท่าเดิม
+#[test]
+fn s11_groups_add_remove_rename_and_delete_touch_only_memberships() {
+    let lib = Lib::new();
+    let (kan, may) = people_fixture(&lib);
+    let names = |g: &Value| {
+        let mut n: Vec<String> = arr(&lib.call("list_people", json!({ "groupId": g["id"] })))
+            .iter()
+            .map(|p| p["displayName"].as_str().unwrap().to_string())
+            .collect();
+        n.sort();
+        n
+    };
+    let save =
+        |name: &str| lib.call("save_person", json!({ "requestId": new_id(), "displayName": name }))["id"].clone();
+
+    // กลุ่มทีมงานมี 8 คน เลือก 2 คน นำออก: บุคคลและรูปยังอยู่ (Blueprint 14 · S11)
+    let team = lib.call("create_group", json!({ "name": "ทีมงาน" }));
+    let mut members: Vec<Value> = (1..=6).map(|i| save(&format!("ทีมงาน {i}"))).collect();
+    members.push(json!(kan));
+    members.push(json!(may));
+    let added = lib.call("add_group_members", json!({ "groupId": team["id"], "personIds": members }));
+    assert_eq!((arr(&added["changed"]).len(), added["group"]["memberCount"].as_i64()), (8, Some(8)));
+    let before_kan = lib.call("get_person", json!({ "personId": kan }));
+    let removed = lib.call("remove_group_members", json!({ "groupId": team["id"], "personIds": [kan, members[0]] }));
+    assert_eq!((arr(&removed["changed"]).len(), removed["group"]["memberCount"].as_i64()), (2, Some(6)));
+    assert!(!names(&team).contains(&"คุณกานต์".to_string()));
+    let after_kan = lib.call("get_person", json!({ "personId": kan }));
+    assert_eq!(
+        (&after_kan["displayName"], &after_kan["confirmedPhotoCount"], &after_kan["archived"], &after_kan["aliases"]),
+        (
+            &before_kan["displayName"],
+            &before_kan["confirmedPhotoCount"],
+            &before_kan["archived"],
+            &before_kan["aliases"]
+        ),
+        "นำออกจากกลุ่มไม่แตะชื่อ รูป หรือสถานะของบุคคล"
+    );
+    assert_eq!(lib.filenames(json!({ "personIds": [kan] })), ["both.jpg", "only_a.jpg"], "รูปของคนที่นำออกยังค้นพบ");
+    assert_eq!(
+        after_kan["recordVersion"].as_i64().unwrap(),
+        before_kan["recordVersion"].as_i64().unwrap() + 1,
+        "สมาชิกภาพเปลี่ยน = ข้อมูลบุคคลเปลี่ยน: หน้าแก้บุคคลที่เปิดค้างไว้บันทึกทับไม่ได้"
+    );
+    let stale = lib
+        .try_call(
+            "save_person",
+            json!({ "requestId": new_id(), "personId": kan, "expectedVersion": before_kan["recordVersion"], "displayName": "คุณกานต์", "groupIds": [team["id"]] }),
+        )
+        .unwrap_err();
+    assert_eq!(stale.code, "VERSION_CONFLICT");
+
+    // สั่งซ้ำ: ไม่ซ้ำสมาชิกภาพ และบอกว่าเหมือนเดิม · คนที่ไม่มีในคลังบอกแยก ส่วนคนอื่นในคำขอเดียวกันยังเพิ่มได้
+    let again = lib.call("add_group_members", json!({ "groupId": team["id"], "personIds": [may, may, "ไม่มีคนนี้", kan] }));
+    assert_eq!(again["changed"], json!([kan]));
+    assert_eq!(again["unchanged"], json!([may]));
+    assert_eq!(again["missing"], json!(["ไม่มีคนนี้"]));
+    assert_eq!(again["group"]["memberCount"], 7);
+    let none = lib.call("remove_group_members", json!({ "groupId": team["id"], "personIds": [members[0]] }));
+    assert_eq!((arr(&none["changed"]).len(), arr(&none["unchanged"]).len()), (0, 1));
+
+    // คนหนึ่งอยู่สองกลุ่ม: เพิ่มเข้ากลุ่มที่สองไม่ลบกลุ่มแรก · ลบกลุ่มแรกแล้วยังอยู่กลุ่มที่สองและยังค้นพบ (Acceptance 1)
+    let volunteers = lib.call("create_group", json!({ "name": "อาสาสมัคร" }));
+    lib.call("add_group_members", json!({ "groupId": volunteers["id"], "personIds": [may] }));
+    let both = lib.call("get_person", json!({ "personId": may }));
+    assert_eq!(arr(&both["groups"]).len(), 2, "เพิ่มเข้ากลุ่มไม่ลบสมาชิกภาพของกลุ่มอื่น");
+    let may_version = both["recordVersion"].as_i64().unwrap();
+    lib.call("delete_group", json!({ "groupId": team["id"] }));
+    let after = lib.call("get_person", json!({ "personId": may }));
+    assert_eq!(after["groups"], json!([{ "id": volunteers["id"], "name": "อาสาสมัคร" }]));
+    assert_eq!(after["recordVersion"].as_i64().unwrap(), may_version + 1);
+    assert_eq!(arr(&lib.call("list_people", json!({}))).len(), 8, "ลบกลุ่มแล้วบุคคลยังอยู่ครบ");
+    assert_eq!(lib.filenames(json!({ "personIds": [may] })), ["both.jpg", "only_b.jpg"]);
+
+    // เปลี่ยนชื่อ: ชื่อเดิมของตัวเอง (ต่างแค่ตัวพิมพ์/ช่องว่าง) ได้ · ชื่อของกลุ่มอื่น/ว่าง/ยาวเกิน ไม่ได้ · สมาชิกไม่เปลี่ยน
+    let staff = lib.call("create_group", json!({ "name": "Staff" }));
+    let renamed = lib.call("rename_group", json!({ "groupId": volunteers["id"], "name": "  อาสาสมัคร  " }));
+    assert_eq!((&renamed["name"], renamed["memberCount"].as_i64()), (&json!("อาสาสมัคร"), Some(1)));
+    lib.call("rename_group", json!({ "groupId": staff["id"], "name": "STAFF" }));
+    for bad in ["อาสาสมัคร", "  ", &"ก".repeat(81)] {
+        let err = lib.try_call("rename_group", json!({ "groupId": staff["id"], "name": bad })).unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT", "{bad}");
+    }
+    let renamed = lib.call("rename_group", json!({ "groupId": volunteers["id"], "name": "ผู้เข้าร่วม" }));
+    assert_eq!(renamed["memberCount"], 1);
+    assert_eq!(lib.call("get_person", json!({ "personId": may }))["groups"][0]["name"], "ผู้เข้าร่วม");
+    assert_eq!(names(&renamed), ["คุณเมย์"]);
+
+    // กลุ่มที่ไม่มีอยู่
+    for (cmd, args) in [
+        ("rename_group", json!({ "groupId": "ไม่มี", "name": "x" })),
+        ("add_group_members", json!({ "groupId": "ไม่มี", "personIds": [kan] })),
+        ("remove_group_members", json!({ "groupId": "ไม่มี", "personIds": [kan] })),
+        ("delete_group", json!({ "groupId": "ไม่มี" })),
+    ] {
+        assert_eq!(lib.try_call(cmd, args).unwrap_err().code, "NOT_FOUND", "{cmd}");
+    }
+}
+
 /// สี่รูป: A เดี่ยว (สองหน้า), B เดี่ยว, A+B, ไม่มีใคร
 fn people_fixture(lib: &Lib) -> (String, String) {
     let root = lib.photos().join("2026-11-18 งานอบรม AI");

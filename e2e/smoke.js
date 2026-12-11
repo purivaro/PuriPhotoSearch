@@ -213,6 +213,76 @@
     await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
     await waitFor(() => !tid('photo-viewer') && location.hash.startsWith(`#/events/${ai.id}`), 'กลับหน้ากิจกรรมเดิม');
 
+    // ── S11: จัดกลุ่มบุคคล — สร้าง · ชื่อซ้ำ · เพิ่มหลายคน · นำออก · มุมมองยังไม่จัดกลุ่ม · เปลี่ยนชื่อ · ลบ (บุคคลและรูปอยู่ครบ)
+    {
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
+      await click(tid('people-groups'), 'จัดกลุ่ม');
+      await waitFor(() => location.hash.startsWith('#/people/groups'), 'หน้าจัดกลุ่ม');
+      expect(tid('nav-people').getAttribute('aria-current') === 'page', 'เมนูบุคคลยังเป็นหน้าปัจจุบัน');
+      await waitFor(() => text(tid('group-ungrouped')).endsWith('2'), 'ยังไม่จัดกลุ่ม 2 คน');
+      expect(tids('group-item').length === 0, 'ยังไม่มีกลุ่ม');
+      const inDialog = (label) => all('[role="dialog"] button').find((b) => text(b) === label);
+      const nameDialog = async (name) => {
+        await type(await see('group-name-input'), name);
+        await click(tid('group-name-save'), 'บันทึกชื่อกลุ่ม');
+      };
+      await click(tid('group-create'), 'กลุ่มใหม่');
+      await nameDialog('ทีมงาน');
+      await waitFor(() => text(tid('group-title') ?? document.body) === 'ทีมงาน' && location.hash.includes('group='), 'เปิดกลุ่มที่เพิ่งสร้าง');
+      const teamId = tid('group-pane').dataset.groupId;
+      // ชื่อซ้ำ (ต่างแค่ช่องว่าง) ถูกบอกใต้ช่อง ไม่ปิดฟอร์ม
+      await click(tid('group-create'), 'กลุ่มใหม่อีกกลุ่ม');
+      await nameDialog('  ทีมงาน ');
+      await waitFor(() => document.getElementById('group-name-help')?.textContent.includes('มีกลุ่มชื่อนี้อยู่แล้ว'), 'บอกว่าชื่อซ้ำ');
+      await click(inDialog('ยกเลิก'), 'ยกเลิก');
+      await waitFor(() => !tid('group-name-input'), 'ปิดฟอร์ม');
+      expect(tids('group-item').length === 1, 'ไม่สร้างกลุ่มซ้ำ');
+      // เพิ่มสองคนจากหน้าต่างเลือกหลายคน (พิมพ์ค้นได้)
+      await click(tid('group-add-people'), 'เพิ่มบุคคลเข้ากลุ่ม');
+      await waitFor(() => tids('add-members-option').length === 2, 'ตัวเลือกสองคน');
+      await type(tid('add-members-input'), 'เมย์');
+      await waitFor(() => tids('add-members-option').length === 1, 'ค้นแล้วเหลือคุณเมย์');
+      await click(tids('add-members-option')[0], 'เลือกคุณเมย์');
+      await type(tid('add-members-input'), '');
+      await waitFor(() => tids('add-members-option').length === 2, 'ล้างคำค้น เห็นทั้งสองคน');
+      await click(tids('add-members-option').find((o) => o.dataset.personId === kan.id), 'เลือกคุณกานต์');
+      expect(text(tid('add-members-save')) === 'เพิ่ม 2 คน', 'ที่เลือกไว้ก่อนค้นยังอยู่');
+      await click(tid('add-members-save'), 'เพิ่มเข้ากลุ่ม');
+      await waitFor(() => tids('group-member').length === 2 && text(tids('group-item')[0]).endsWith('2'), 'สมาชิกสองคน');
+      await waitFor(() => text(tid('group-ungrouped')).endsWith('0'), 'ไม่เหลือคนที่ยังไม่จัดกลุ่ม');
+      await stage('groups-members');
+      // นำคุณกานต์ออก: บุคคลยังอยู่
+      const kanRow = () => tids('group-member').find((r) => r.dataset.personId === kan.id);
+      await click(tid('group-member-check', kanRow()), 'เลือกคุณกานต์');
+      await waitFor(() => text(tid('group-selection-count')).includes('เลือก 1 คน'), 'แถบเลือกหนึ่งคน');
+      await click(tid('group-remove-selected'), 'นำออกจากกลุ่มนี้');
+      await waitFor(() => tids('group-member').length === 1 && !kanRow(), 'เหลือคุณเมย์คนเดียว');
+      expect((await rpc('list_people', {})).length === 2, 'นำออกจากกลุ่มไม่ลบบุคคล');
+      // มุมมองยังไม่จัดกลุ่ม → เลือกคุณกานต์ → สร้างกลุ่มใหม่จากคำที่พิมพ์แล้วเพิ่ม
+      await click(tid('group-ungrouped'), 'ยังไม่จัดกลุ่ม');
+      await waitFor(() => tids('group-member').length === 1 && kanRow(), 'คุณกานต์อยู่ในยังไม่จัดกลุ่ม');
+      await click(tid('group-member-check', kanRow()), 'เลือกคุณกานต์');
+      await click(await see('group-add-to'), 'เพิ่มเข้ากลุ่ม…');
+      await type(await see('group-chooser-input'), 'อาสาสมัคร');
+      await click(await see('group-chooser-create'), 'สร้างกลุ่มอาสาสมัครแล้วเพิ่ม');
+      await waitFor(() => tids('group-item').length === 2 && tids('group-member').length === 0, 'คุณกานต์เข้ากลุ่มใหม่แล้ว');
+      const kanGroups = (await rpc('get_person', { personId: kan.id })).groups.map((g) => g.name);
+      expect(kanGroups.length === 1 && kanGroups[0] === 'อาสาสมัคร', 'คุณกานต์อยู่กลุ่มอาสาสมัคร');
+      // เปลี่ยนชื่อ แล้วลบทั้งสองกลุ่ม: บุคคลอยู่ครบ (ขั้นต่อไปของ e2e ไม่มีกลุ่ม)
+      await click(tids('group-item').find((g) => g.dataset.groupId === teamId), 'กลุ่มทีมงาน');
+      await click(await see('group-rename'), 'เปลี่ยนชื่อ');
+      await nameDialog('ทีมงานหลัก');
+      await waitFor(() => text(tid('group-title')) === 'ทีมงานหลัก', 'ชื่อกลุ่มใหม่');
+      await stage('groups');
+      for (let i = 0; i < 2; i++) {
+        await click(await see('group-delete'), 'ลบกลุ่ม');
+        await click(await waitFor(() => inDialog('ลบกลุ่ม'), 'ปุ่มยืนยันลบกลุ่ม'), 'ยืนยันลบกลุ่ม');
+        await waitFor(() => tids('group-item').length === 1 - i, `เหลือ ${1 - i} กลุ่ม`);
+      }
+      expect((await rpc('list_groups', {})).length === 0 && (await rpc('list_people', {})).length === 2, 'ลบกลุ่มแล้วบุคคลอยู่ครบ');
+    }
+
     // ── S08: บุคคล — ปักหมุด + ดูเร็ว + ปรากฏร่วมในภาพ
     await click(tid('nav-people'), 'เมนูบุคคล');
     await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
