@@ -21,6 +21,7 @@ export const qk = {
   groups: ['groups'] as const,
   jobsActive: ['jobs', 'active'] as const,
   jobsAll: ['jobs', 'all'] as const,
+  operations: (undoableOnly: boolean) => ['operations', undoableOnly] as const,
   job: (id: Id) => ['jobs', 'detail', id] as const,
   jobErrors: (id: Id) => ['jobs', 'errors', id] as const,
   reviewOverview: (eventId: Id | null) => ['review', 'overview', eventId ?? ''] as const,
@@ -29,7 +30,7 @@ export const qk = {
 
 /** หลังแก้ข้อมูลบุคคล/ใบหน้า: จำนวนรูปและรายชื่อในทุกหน้าต้องตามให้ทัน */
 export function invalidatePeopleData(qc: QueryClient) {
-  for (const key of [['people'], ['photos'], ['photo'], ['events'], ['summary'], ['groups'], ['review'], ['setup']]) {
+  for (const key of [['people'], ['photos'], ['photo'], ['events'], ['summary'], ['groups'], ['review'], ['setup'], ['operations']]) {
     void qc.invalidateQueries({ queryKey: key });
   }
 }
@@ -168,6 +169,7 @@ export function useJobWatcher() {
         } else if (scope === 'people') {
           void qc.invalidateQueries({ queryKey: ['people'] });
           void qc.invalidateQueries({ queryKey: ['review'] });
+          void qc.invalidateQueries({ queryKey: ['operations'] });
         } else {
           void qc.invalidateQueries({ queryKey: [scope] });
         }

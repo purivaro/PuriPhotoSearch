@@ -6,8 +6,8 @@
 
 use crate::error::{AppError, Result};
 use crate::{
-    ai, assets, assistant, backup, catalog, db, diagnostics, edit, export, faces, import, jobs, legacy, media, people,
-    platform, preset, relink, review, setup, shrink, split, watermark, App,
+    ai, assets, assistant, backup, catalog, db, diagnostics, edit, export, faces, history, import, jobs, legacy, media,
+    people, platform, preset, relink, review, setup, shrink, split, watermark, App,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,6 +134,13 @@ enum Command {
     #[serde(rename_all = "camelCase")]
     UndoOperation {
         operation_id: String,
+    },
+    /// S19 ประวัติการแก้ข้อมูล: ใหม่ไปเก่า ทีละหน้า
+    #[serde(rename_all = "camelCase")]
+    ListOperations {
+        limit: Option<i64>,
+        before: Option<String>,
+        undoable_only: Option<bool>,
     },
     ListGroups {},
     CreateGroup {
@@ -481,6 +488,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "preview_split_faces",
     "split_faces",
     "undo_operation",
+    "list_operations",
     "list_groups",
     "create_group",
     "delete_group",
@@ -680,6 +688,9 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         }
         SplitFaces(a) => ok(split::split(app, a)?),
         UndoOperation { operation_id } => ok(split::undo(app, &operation_id)?),
+        ListOperations { limit, before, undoable_only } => {
+            ok(history::list(&app.db(), limit.unwrap_or(50), before.as_deref(), undoable_only.unwrap_or(false))?)
+        }
         ListGroups {} => ok(people::list_groups(&app.db())?),
         CreateGroup { name } => ok(people::create_group(app, &name)?),
         DeleteGroup { group_id } => ok(people::delete_group(app, &group_id)?),

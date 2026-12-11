@@ -974,8 +974,9 @@ pub fn merge(app: &App, target: &str, sources: &[String], request_id: &str) -> R
 /// ย้อนตามแถว ไม่เขียนทับสิ่งที่แก้หลังรวม (DECISIONS ข้อ 58): คำยืนยัน ใบหน้าตัวอย่าง กลับไปเฉพาะแถวที่ย้ายมาและยังอยู่กับคนที่เก็บไว้ ·
 /// สิ่งที่การรวมเพิ่มให้คนที่เก็บไว้ (กลุ่ม ชื่ออื่น คำแจ้ง หมุด) ถูกนำออกเมื่อยังอยู่ · ชื่อเล่น หมายเหตุ ภาพตัวแทน เปิดล่าสุด
 /// กลับเป็นค่าก่อนรวมเฉพาะช่องที่ยังเป็นค่าที่การรวมเขียนไว้ · ปฏิเสธทั้งรายการเมื่อคนที่เก็บไว้ไม่อยู่แล้ว (ถูกรวมเข้าคนอื่นต่อ)
+/// หรือมีการรวมเข้าคนเดียวกันครั้งหลังที่ยังไม่ได้ย้อน (ต้องย้อนจากครั้งหลังสุดก่อน — ข้อ 59)
 /// คืนจำนวนคนที่กลับมา · ผู้เรียกเปิด transaction บันทึกรายการย้อน และแจ้งหน้าจอ
-pub(crate) fn undo_merge(tx: &Connection, summary: &str) -> Result<usize> {
+pub(crate) fn undo_merge(tx: &Connection, operation_id: &str, summary: &str) -> Result<usize> {
     let record: MergeRecord = serde_json::from_str(summary).map_err(AppError::internal)?;
     let Some(undo) = record.undo else {
         return Err(AppError::invalid("การรวมนี้ทำก่อนที่แอปจะเก็บข้อมูลสำหรับย้อน จึงย้อนไม่ได้"));
@@ -994,6 +995,22 @@ pub(crate) fn undo_merge(tx: &Connection, summary: &str) -> Result<usize> {
         if exists(&person.id)? {
             return Err(AppError::new("VERSION_CONFLICT", "การรวมนี้ถูกย้อนไปแล้ว"));
         }
+    }
+    // ย้อนจากครั้งหลังสุดก่อนเสมอ: การรวมครั้งหลังเข้าคนเดียวกันต่อยอดจากผลของครั้งนี้ (กลุ่ม ชื่ออื่น หมายเหตุที่ซ้ำกัน)
+    // ย้อนครั้งนี้ก่อนจะนำของที่คนจากครั้งหลังมีเหมือนกันออกไปด้วย
+    let newer: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM operations o
+           WHERE o.kind = ?1 AND o.id > ?2 AND json_extract(o.summary, '$.target') = ?3
+             AND o.id NOT IN (SELECT json_extract(u.summary, '$.operationId') FROM operations u
+                              WHERE u.kind = 'undo_operation'))",
+        params![MERGE_KIND, operation_id, target],
+        |r| r.get(0),
+    )?;
+    if newer {
+        return Err(AppError::new(
+            "VERSION_CONFLICT",
+            format!("มีการรวมคนอื่นเข้ากับ {} หลังจากครั้งนี้ที่ยังไม่ได้ย้อน ย้อนการรวมครั้งหลังก่อน", record.target_name),
+        ));
     }
     // ใบหน้า (และกลุ่ม) อาจถูกลบไปหลังรวม: ใส่คืนเฉพาะที่ยังมี — `INSERT OR IGNORE` ไม่ข้าม foreign key ที่ขาด
     const NOT_OWNED: &str = "EXISTS(SELECT 1 FROM faces WHERE id = ?1)

@@ -810,6 +810,141 @@ fn s17_merge_can_be_undone_and_gives_each_person_their_own_back() {
 }
 
 #[test]
+fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
+    let lib = Lib::with_ai();
+    party(&lib);
+    lib.install_model();
+    let sql = |q: &str| {
+        let conn = rusqlite::Connection::open(lib.tmp.path().join("data/library.sqlite")).unwrap();
+        conn.execute(q, []).unwrap();
+    };
+    let face = |name: &str| faces_of(&lib, name)[0]["id"].as_str().unwrap().to_string();
+    let named = |file: &str, name: &str| {
+        lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [face(file)], "newPersonName": name }))
+            ["createdPerson"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let history = |args: Value| lib.call("list_operations", args);
+    let kinds = |page: &Value| -> Vec<String> {
+        arr(&page["items"]).iter().map(|e| e["kind"].as_str().unwrap().to_string()).collect()
+    };
+    let undo = |op: &Value| lib.try_call("undo_operation", json!({ "operationId": op }));
+    let merge = |target: &str, source: &str| {
+        lib.call("merge_persons", json!({ "targetId": target, "sourceIds": [source], "requestId": new_id() }))
+    };
+    assert_eq!(history(json!({}))["items"], json!([]), "คลังใหม่ยังไม่มีการแก้ข้อมูล");
+
+    let kan = named("a1.jpg", "คุณกานต์");
+    lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [face("a2.jpg")], "personId": kan }));
+    let may = named("b1.jpg", "คุณเมย์");
+    lib.call("reject_suggestions", json!({ "faceIds": [face("b2.jpg")], "personId": may }));
+    let split = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [face("a2.jpg")], "destination": { "kind": "newPerson", "name": "คนใหม่" } }),
+    );
+    let fresh = split["destination"]["id"].as_str().unwrap().to_string();
+    let merged = merge(&kan, &may);
+
+    // ใหม่ไปเก่า · แต่ละชนิดบอกว่าแตะกี่ใบหน้า ของใคร ไปหาใคร และย้อนได้ไหม
+    let page = history(json!({}));
+    assert_eq!(
+        kinds(&page),
+        ["merge_persons", "split_faces", "reject_suggestions", "assign_faces", "assign_faces", "assign_faces"]
+    );
+    assert_eq!(page["nextBefore"], Value::Null);
+    let items = arr(&page["items"]);
+    let who = |id: &str, name: Value, exists: bool| json!({ "id": id, "name": name, "exists": exists });
+    assert_eq!(items[0]["id"], merged["operationId"]);
+    assert_eq!(
+        (&items[0]["person"], &items[0]["others"], &items[0]["undo"]),
+        (&who(&kan, json!("คุณกานต์"), true), &json!([who(&may, json!("คุณเมย์"), false)]), &json!("available")),
+        "คนที่ถูกรวมไม่อยู่แล้ว แต่รายการจดชื่อไว้"
+    );
+    assert_eq!(
+        (&items[1]["count"], &items[1]["person"], &items[1]["others"], &items[1]["createdPerson"], &items[1]["undo"]),
+        (
+            &json!(1),
+            &who(&kan, json!("คุณกานต์"), true),
+            &json!([who(&fresh, json!("คนใหม่"), true)]),
+            &json!(true),
+            &json!("available")
+        )
+    );
+    assert_eq!(
+        (&items[2]["count"], &items[2]["person"], &items[2]["undo"]),
+        (&json!(1), &who(&may, Value::Null, false), &json!("none")),
+        "รายการเก่าที่ไม่ได้จดชื่อ ของคนที่ไม่อยู่แล้ว: ไม่รู้ชื่อ ไม่ใช่ข้อผิดพลาด"
+    );
+    assert_eq!((&items[3]["person"]["id"], &items[3]["undo"]), (&json!(may), &json!("none")));
+
+    // แบ่งหน้า: มีรายการใหม่เข้ามาระหว่างสองหน้า หน้าถัดไปยังต่อจากที่เดิม ไม่ซ้ำ ไม่ข้าม
+    let first = history(json!({ "limit": 2 }));
+    assert_eq!(
+        (kinds(&first), &first["nextBefore"]),
+        (vec!["merge_persons".into(), "split_faces".into()], &items[1]["id"])
+    );
+    lib.call("unassign_faces", json!({ "faceIds": [face("a1.jpg")] }));
+    let second = history(json!({ "limit": 2, "before": first["nextBefore"] }));
+    assert_eq!((&second["items"][0]["id"], &second["items"][1]["id"]), (&items[2]["id"], &items[3]["id"]));
+    assert_eq!(history(json!({ "limit": 2, "before": second["nextBefore"] }))["nextBefore"], Value::Null);
+    assert_eq!(kinds(&history(json!({ "limit": 1 }))), ["unassign_faces"]);
+
+    // เฉพาะที่ย้อนได้ → ย้อนการรวมจากรายการ → รายการนั้นเป็น "ย้อนแล้ว" และมีรายการเลิกทำที่บอกว่าเลิกทำอะไร
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["merge_persons", "split_faces"]);
+    undo(&merged["operationId"]).unwrap();
+    let page = history(json!({}));
+    let items = arr(&page["items"]);
+    assert_eq!(
+        (items[0]["kind"].as_str(), items[0]["original"]["kind"].as_str()),
+        (Some("undo_operation"), Some("merge_persons"))
+    );
+    assert_eq!(items[0]["original"]["others"], json!([who(&may, json!("คุณเมย์"), true)]), "คนที่แยกกลับมาเปิดได้อีก");
+    let merge_row = items.iter().find(|e| e["id"] == merged["operationId"]).unwrap();
+    assert_eq!(merge_row["undo"], "undone");
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["split_faces"]);
+
+    // การรวมก่อนรุ่นที่ย้อนได้: อยู่ในรายการ บอกว่าย้อนไม่ได้ และไม่อยู่ใน "เฉพาะที่ย้อนได้" (รหัสที่ไม่ใช่ UUID เรียงอยู่บนสุด)
+    sql(&format!(
+        "INSERT INTO operations(id, kind, summary, created_at)
+         VALUES ('old-merge', 'merge_persons', '{{\"target\":\"{kan}\",\"sources\":[\"gone\"]}}', '2026-11-20T00:00:00Z')"
+    ));
+    let old = &history(json!({ "limit": 1 }))["items"][0];
+    assert_eq!(
+        (&old["id"], &old["undo"], &old["others"]),
+        (&json!("old-merge"), &json!("unavailable"), &json!([who("gone", Value::Null, false)]))
+    );
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["split_faces"]);
+    sql("DELETE FROM operations WHERE id = 'old-merge'");
+
+    // รวมสองครั้งเข้าคนเดียวกัน: ต้องย้อนจากครั้งหลังก่อน — ย้อนครั้งแรกก่อนถูกปฏิเสธ ไม่มีอะไรเปลี่ยน
+    let earlier = merge(&kan, &may);
+    let later = merge(&kan, &fresh);
+    let state = people_state(&lib, "-");
+    let refused = undo(&earlier["operationId"]).unwrap_err();
+    assert_eq!(refused.code, "VERSION_CONFLICT");
+    assert!(refused.message.contains("ย้อนการรวมครั้งหลังก่อน"), "{}", refused.message);
+    assert_eq!(people_state(&lib, "-"), state);
+    undo(&later["operationId"]).unwrap();
+    undo(&earlier["operationId"]).unwrap();
+    assert_eq!(lib.count("SELECT COUNT(*) FROM persons"), 3);
+
+    // ย้ายใบหน้าที่ได้มาจากการรวมออกไป แล้วย้อนการรวม: คำยืนยันเดิมของใบนั้นกลับไปเป็นของคนที่แยกออก —
+    // ย้อนการย้ายต่อไม่ได้ (จะคืนใบหน้าให้ผิดคน) และไม่มีอะไรเปลี่ยน
+    let merged = merge(&kan, &may);
+    let moved = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": kan, "faceIds": [face("b1.jpg")], "destination": { "kind": "unnamed" } }),
+    );
+    undo(&merged["operationId"]).unwrap();
+    let state = people_state(&lib, "-");
+    let refused = undo(&moved["operationId"]).unwrap_err();
+    assert_eq!(refused.code, "VERSION_CONFLICT");
+    assert_eq!(people_state(&lib, "-"), state);
+}
+
+#[test]
 fn edit_first_scan_later_finds_faces_on_the_edited_photo() {
     // แต่งก่อน สแกนทีหลัง (หลวงพี่เลือก 21 พ.ย. 2569): เพิ่มโฟลเดอร์แบบไม่วิเคราะห์ใบหน้า → แต่งรูปมืดให้สว่าง → สแกน
     // ตัววิเคราะห์เห็นภาพที่แต่งแล้ว (แสงสี ไม่ตัด) · รูปที่ไม่ได้แต่งหาจากไฟล์ตามเดิม · ไฟล์ต้นฉบับไม่ถูกแตะ

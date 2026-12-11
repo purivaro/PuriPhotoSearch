@@ -381,7 +381,7 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
                 operation_id: operation_id.to_string(),
                 restored: 0,
                 removed_person: false,
-                restored_people: people::undo_merge(&tx, &summary)?,
+                restored_people: people::undo_merge(&tx, operation_id, &summary)?,
             }
         } else {
             undo_split(&tx, operation_id, &summary, &undo_op, &now)?
@@ -445,6 +445,20 @@ fn undo_split(tx: &Connection, operation_id: &str, summary: &str, undo_op: &str,
             format!("ใบหน้า {n} ใบถูกแก้ต่อหลังการย้ายนี้ จึงย้อนทั้งชุดไม่ได้ แก้ทีละรูปในตัวดูภาพแทน"),
         )
         .ids(changed));
+    }
+
+    // คำยืนยันเดิมที่จะคืนต้องยังเป็นของบุคคลเดิม: การย้อนการรวมบุคคลหลังการย้ายนี้พาแถวเหล่านั้นกลับไปหาคนที่ถูกแยกออก
+    // (ย้อนต่อไปจะคืนใบหน้าให้ผิดคน และบอกผู้ใช้ผิดว่าคืนให้ใคร)
+    let moved: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM face_assignments WHERE revoked_operation_id = ?1 AND person_id <> ?2",
+        params![operation_id, record.person_id],
+        |r| r.get(0),
+    )?;
+    if moved > 0 {
+        return Err(AppError::new(
+            "VERSION_CONFLICT",
+            "ใบหน้าที่ย้ายออกกลับไปเป็นของคนอื่นแล้ว (มีการย้อนการรวมบุคคลหลังการย้ายนี้) จึงย้อนไม่ได้ แก้ทีละรูปในตัวดูภาพแทน",
+        ));
     }
 
     // ถอนคำยืนยันที่รายการนี้สร้างก่อน แล้วคืนคำยืนยันเดิม (ใบหน้าหนึ่งมีคำยืนยันที่มีผลได้ใบเดียว)
