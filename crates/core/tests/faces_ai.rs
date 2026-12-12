@@ -874,9 +874,10 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
     );
     assert_eq!(
         (&items[2]["count"], &items[2]["person"], &items[2]["undo"]),
-        (&json!(1), &who(&may, Value::Null, false), &json!("none")),
-        "รายการเก่าที่ไม่ได้จดชื่อ ของคนที่ไม่อยู่แล้ว: ไม่รู้ชื่อ ไม่ใช่ข้อผิดพลาด"
+        (&json!(1), &who(&may, json!("คุณเมย์"), false), &json!("none")),
+        "คนที่ถูกแจ้งถูกรวมไปแล้ว: รายการยังบอกชื่อที่จดไว้ตอนแจ้ง"
     );
+    assert_eq!(items[3]["person"], who(&may, json!("คุณเมย์"), false), "การยืนยันก็จดชื่อไว้");
     assert_eq!(
         (&items[3]["person"]["id"], &items[3]["undo"], &items[3]["undoBlocked"]),
         (&json!(may), &json!("unavailable"), &json!("gone")),
@@ -928,6 +929,12 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
         (&json!("old-merge"), &json!("unavailable"), &json!([who("gone", Value::Null, false)]))
     );
     assert_eq!(old["undoBlocked"], "old");
+    // รายการของรุ่นก่อนที่ไม่ได้จดชื่อ ของคนที่ไม่อยู่แล้ว: ไม่รู้ชื่อ ไม่ใช่ข้อผิดพลาด
+    sql("INSERT INTO operations(id, kind, summary, created_at)
+         VALUES ('old-reject', 'reject_suggestions', '{\"faceIds\":[\"f\"],\"personId\":\"gone\"}', '2026-11-20T00:00:00Z')");
+    let nameless = &history(json!({ "limit": 1 }))["items"][0];
+    assert_eq!((&nameless["id"], &nameless["person"]), (&json!("old-reject"), &who("gone", Value::Null, false)));
+    sql("DELETE FROM operations WHERE id = 'old-reject'");
     assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), undoable);
     sql("DELETE FROM operations WHERE id = 'old-merge'");
 
@@ -940,6 +947,9 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
         arr(&page["items"]).iter().find(|e| e["id"] == split["operationId"]).unwrap()["undo"].clone()
     };
     assert_eq!(split_undo(), "unavailable");
+    let gone = history(json!({}));
+    let split_row = arr(&gone["items"]).iter().find(|e| e["id"] == split["operationId"]).unwrap();
+    assert_eq!(split_row["others"], json!([who(&fresh, json!("คนใหม่"), false)]), "ปลายทางถูกรวมไปแล้ว รายการยังบอกชื่อ");
     assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["merge_persons", "merge_persons", "unassign_faces"]);
     let state = people_state(&lib, "-");
     let refused = undo(&earlier["operationId"]).unwrap_err();
@@ -1013,6 +1023,11 @@ fn s17_face_edits_can_be_undone_as_a_whole_and_never_over_later_edits() {
     assert_eq!((&undone["restored"], &undone["removedPerson"]), (&json!(1), &json!(true)));
     assert_eq!((owner("a1.jpg"), lib.count("SELECT COUNT(*) FROM persons")), (None, 0));
     assert_eq!(state_of(&first).0, "undone");
+    assert_eq!(
+        row(&first)["person"],
+        json!({ "id": fresh, "name": "คุณกานต์", "exists": false }),
+        "คนใหม่ถูกนำออกแล้ว รายการยังบอกว่าเคยตั้งชื่อว่าอะไร"
+    );
     assert_eq!(undo(&first).unwrap(), undone, "กดซ้ำได้ผลเดิม");
     assert_eq!(lib.count("SELECT COUNT(*) FROM operations WHERE kind = 'undo_operation'"), 1);
 

@@ -113,7 +113,8 @@ const COLS: &str = "o.id, o.kind, o.created_at,
     json_extract(o.summary, '$.target'), json_extract(o.summary, '$.targetName'),
     json_extract(o.summary, '$.sources'), json_extract(o.summary, '$.sourceNames'),
     json_type(o.summary, '$.undo') IS NOT NULL,
-    json_extract(o.summary, '$.operationId')";
+    json_extract(o.summary, '$.operationId'),
+    json_extract(o.summary, '$.personName'), json_extract(o.summary, '$.destinationName')";
 
 struct Raw {
     id: String,
@@ -129,6 +130,9 @@ struct Raw {
     source_names: Option<String>,
     has_undo_data: bool,
     undoes: Option<String>,
+    /// ชื่อที่รายการจดไว้ตอนทำ (รายการของรุ่นก่อนไม่มี)
+    person_name: Option<String>,
+    destination_name: Option<String>,
     /// ใบหน้าที่การแก้ใบหน้าเปลี่ยนจริง
     changed_faces: i64,
     faces_intact: bool,
@@ -149,8 +153,10 @@ fn raw(r: &rusqlite::Row) -> rusqlite::Result<Raw> {
         source_names: r.get(10)?,
         has_undo_data: r.get(11)?,
         undoes: r.get(12)?,
-        changed_faces: r.get(13)?,
-        faces_intact: r.get(14)?,
+        person_name: r.get(13)?,
+        destination_name: r.get(14)?,
+        changed_faces: r.get(15)?,
+        faces_intact: r.get(16)?,
     })
 }
 
@@ -174,8 +180,9 @@ fn entry(conn: &Connection, row: Raw, undone: &HashSet<String>) -> Result<Operat
             .collect::<Result<Vec<_>>>()?;
         (row.target.map(|id| named(conn, id, row.target_name)).transpose()?, others)
     } else {
-        let others = row.destination_id.map(|id| named(conn, id, None)).transpose()?.into_iter().collect();
-        (row.person_id.map(|id| named(conn, id, None)).transpose()?, others)
+        let others =
+            row.destination_id.map(|id| named(conn, id, row.destination_name)).transpose()?.into_iter().collect();
+        (row.person_id.map(|id| named(conn, id, row.person_name)).transpose()?, others)
     };
     let blocked = |reason| (UndoState::Unavailable, Some(reason));
     let gone = person.iter().chain(&others).any(|p| !p.exists);

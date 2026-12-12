@@ -580,7 +580,7 @@ pub fn reject(app: &App, face_ids: &[String], person_id: &str) -> Result<i64> {
     let revision = {
         let mut conn = app.db();
         let tx = conn.transaction()?;
-        people::summary(&tx, person_id)?;
+        let name = people::summary(&tx, person_id)?.person.display_name;
         let now = util::now();
         for face_id in face_ids {
             tx.execute(
@@ -591,7 +591,11 @@ pub fn reject(app: &App, face_ids: &[String], person_id: &str) -> Result<i64> {
         }
         tx.execute(
             "INSERT INTO operations(id, kind, summary, created_at) VALUES (?1, 'reject_suggestions', ?2, ?3)",
-            params![util::new_id(), serde_json::json!({ "faceIds": face_ids, "personId": person_id }).to_string(), now],
+            params![
+                util::new_id(),
+                serde_json::json!({ "faceIds": face_ids, "personId": person_id, "personName": name }).to_string(),
+                now
+            ],
         )?;
         db::bump_decision(&tx)?;
         let revision = db::bump_revision(&tx)?;
@@ -610,7 +614,7 @@ pub fn restore(app: &App, face_ids: &[String], person_id: &str) -> Result<i64> {
     let revision = {
         let mut conn = app.db();
         let tx = conn.transaction()?;
-        people::summary(&tx, person_id)?;
+        let name = people::summary(&tx, person_id)?.person.display_name;
         for face_id in face_ids {
             tx.execute(
                 "DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2",
@@ -621,7 +625,7 @@ pub fn restore(app: &App, face_ids: &[String], person_id: &str) -> Result<i64> {
             "INSERT INTO operations(id, kind, summary, created_at) VALUES (?1, 'restore_suggestions', ?2, ?3)",
             params![
                 util::new_id(),
-                serde_json::json!({ "faceIds": face_ids, "personId": person_id }).to_string(),
+                serde_json::json!({ "faceIds": face_ids, "personId": person_id, "personName": name }).to_string(),
                 util::now()
             ],
         )?;
