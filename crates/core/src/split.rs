@@ -197,6 +197,11 @@ impl Stored {
 struct SplitRecord {
     person_id: String,
     destination_id: Option<String>,
+    /// ชื่อตอนย้าย ให้ประวัติการแก้บอกชื่อได้เมื่อคนนั้นไม่อยู่ในรายชื่อแล้ว (รายการก่อนหน้านี้ไม่มี)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    destination_name: Option<String>,
     created_person: bool,
     face_ids: Vec<String>,
     /// ใบหน้าที่คำยืนยันของบุคคลเดิมถูกเพิกถอนในรายการนี้ (ที่เหลือเป็นใบที่ AI จัดให้)
@@ -299,6 +304,11 @@ pub fn split(app: &App, a: SplitArgs) -> Result<SplitResult> {
             tx.execute("UPDATE persons SET cover_face_id = NULL WHERE id = ?1", [&a.person_id])?;
         }
         let record = SplitRecord {
+            person_name: faces::person_name(&tx, &a.person_id)?,
+            destination_name: match &destination_id {
+                Some(dest) => faces::person_name(&tx, dest)?,
+                None => None,
+            },
             person_id: a.person_id.clone(),
             destination_id: destination_id.clone(),
             created_person,

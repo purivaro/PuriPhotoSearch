@@ -159,6 +159,12 @@ struct FaceRecord {
     undo: Option<FaceUndo>,
 }
 
+/// ชื่อของบุคคลตอนทำรายการ — จดไว้ใน `summary` (`personName`) ให้ประวัติการแก้ยังบอกชื่อได้เมื่อคนนั้นไม่อยู่ในรายชื่อแล้ว
+/// (ถูกรวมเข้าคนอื่น หรือเป็นคนใหม่ที่ถูกนำออกเมื่อเลิกทำ) · "ลืมข้อมูลบุคคล" ในอนาคตต้องล้างช่องนี้ด้วย (DECISIONS ข้อ 58)
+pub(crate) fn person_name(conn: &Connection, person_id: &str) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT display_name FROM persons WHERE id = ?1", [person_id], |r| r.get(0)).optional()?)
+}
+
 fn record_operation(conn: &Connection, id: &str, kind: &str, summary: serde_json::Value) -> Result<()> {
     conn.execute(
         "INSERT INTO operations(id, kind, summary, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -317,7 +323,7 @@ pub fn create_manual(app: &App, a: CreateManualArgs) -> Result<FaceMutationResul
             &tx,
             &op,
             "create_manual_face",
-            serde_json::json!({ "faceId": face_id, "photoId": a.photo_id, "personId": person_id, "createdPerson": created.is_some() }),
+            serde_json::json!({ "faceId": face_id, "photoId": a.photo_id, "personId": person_id, "personName": person_name(&tx, &person_id)?, "createdPerson": created.is_some() }),
         )?;
         tx.execute(
             "INSERT INTO faces(id, photo_revision_id, origin, bbox_x, bbox_y, bbox_w, bbox_h, created_at)
@@ -391,7 +397,7 @@ pub fn assign(app: &App, a: AssignArgs) -> Result<FaceMutationResult> {
             &tx,
             &op,
             ASSIGN_KIND,
-            serde_json::json!({ "faceIds": a.face_ids, "personId": person_id, "createdPerson": created.is_some(), "undo": undo }),
+            serde_json::json!({ "faceIds": a.face_ids, "personId": person_id, "personName": person_name(&tx, &person_id)?, "createdPerson": created.is_some(), "undo": undo }),
         )?;
         remember(&tx, &a.request_id, ASSIGN_KIND, &(op.clone(), revs.clone()))?;
         db::bump_decision(&tx)?;
