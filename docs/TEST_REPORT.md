@@ -529,6 +529,20 @@ workflow `Release` ผ่านทุก job (job `update-windows` รัน `e2
 `e2e/update-published.sh` (หลังแก้ให้ลองกดซ้ำ) alpha.8 → alpha.9 ผ่านรอบแรก: toast 13 วินาที, อัปเดตเป็น 2.0.0-alpha.9 (`spctl` รับ) เปิดใหม่เอง
 การไปรุ่นล่าสุดในครั้งเดียวมีผลตั้งแต่แอป alpha.9 จึงยังไม่ได้พิสูจน์กับไฟล์ที่เผยแพร่ (พิสูจน์ได้เมื่อออกรุ่นถัดไปสองรุ่นติดกันระหว่างแอปถือรุ่นแรกไว้)
 
+### รุ่น 2.0.0-alpha.14 ที่เผยแพร่ (13 ธ.ค. 2569)
+
+ก่อน push tag ซ้อม workflow `Release` บน branch ออกรุ่น (`workflow_dispatch` — สร้างและเซ็นทั้งสองระบบ ไม่เผยแพร่) ผ่านทุก job · หลัง push tag workflow ผ่านทุก job
+(`macos` `windows` `update-windows` `manifest` `publish`) · `latest.json` บน branch `updates` ชี้ 2.0.0-alpha.14 · รุ่นนี้ไม่มี migration ใหม่ (schema เท่า alpha.13)
+- **ตรวจไฟล์ที่เผยแพร่ (ดาวน์โหลดจากหน้า Releases · ไม่ได้เปิดแอป):** `PuriPhotoSearch-mac.dmg` 28,715,064 ไบต์ และ `PuriPhotoSearch-mac.app.tar.gz`
+  28,486,776 ไบต์ ตรงกับ `SHA256SUMS.txt` · `stapler validate` ผ่าน · `codesign --verify --deep --strict` ผ่าน · `spctl` ตอบ
+  "accepted, source=Notarized Developer ID" · รุ่นใน bundle 2.0.0-alpha.14 · universal (x86_64 + arm64) · ตัวติดตั้ง Windows 13,169,878 ไบต์ (ไม่ได้ดาวน์โหลดมาตรวจ)
+- **`e2e/update-published.sh`** (alpha.13 → alpha.14 · รันหลังเผยแพร่ราวครึ่งชั่วโมง) ผ่านรอบแรก: แอป alpha.13 ตัวที่เผยแพร่พบรุ่นใหม่ ดาวน์โหลดและตรวจลายเซ็นเอง toast 13 วินาที ·
+  กล่องยืนยันแสดง “มีอะไรใหม่” ของรุ่นนี้ · อัปเดตเป็น 2.0.0-alpha.14 (notarize, Gatekeeper รับ) เปิดใหม่เองและแสดงหน้าจอ · ไม่เหลือไฟล์ชั่วคราว ·
+  แอปทดสอบใช้ HOME ชั่วคราว ไม่ได้เปิดคลังจริง (ระหว่างรันมีแอปที่ติดตั้งไว้เปิดใช้อยู่ สคริปต์จึงไม่ได้เทียบเวลาแก้ไขของไฟล์คลังจริง) ·
+  คลังใน HOME ชั่วคราวเป็นคลังว่าง · Windows: job `update-windows` บน runner ผ่าน
+- แอป alpha.14 ตัวที่เผยแพร่ถูกเปิดเฉพาะในเทสต์ข้างบน (หลังอัปเดตตัวเอง · HOME ชั่วคราว) — ยังไม่ได้ติดตั้งจาก `.dmg` และใช้งานจริงบนเครื่องใด ·
+  สิ่งที่ยังไม่ได้ทดสอบของแต่ละฟีเจอร์ในรุ่นนี้อยู่ในหมวดของฟีเจอร์นั้น (เช่น e2e ทั้งชุดบน Mac ของงานค้นตามกลุ่มยังไม่ผ่านครบสักรอบ · ปุ่ม "เลิกทำ" ในหน้าตรวจสอบใบหน้ากดในเบราว์เซอร์เท่านั้น)
+
 ### รุ่น 2.0.0-alpha.13 ที่เผยแพร่ (10 ธ.ค. 2569)
 
 workflow `Release` ผ่านทุก job (`macos` `windows` `update-windows` `manifest` `publish`) · `latest.json` บน branch `updates` ชี้ 2.0.0-alpha.13
