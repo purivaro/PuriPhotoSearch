@@ -155,7 +155,12 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
 
         {!details.originalAvailable && (
           <InlineNotice tone="warn" className="mt-3">
-            โฟลเดอร์ต้นทางไม่พร้อมใช้งาน เชื่อมต่อไดรฟ์แล้วเปิดรูปนี้อีกครั้ง ระหว่างนี้ดูภาพย่อและชื่อบุคคลได้ แต่เปิดหรือส่งออกไฟล์ต้นฉบับไม่ได้
+            ไม่พบไฟล์ต้นฉบับของรูปนี้ ถ้าอยู่ในไดรฟ์ภายนอก เชื่อมต่อไดรฟ์แล้วเปิดรูปนี้อีกครั้ง ระหว่างนี้ดูภาพย่อและชื่อบุคคลได้ แต่เปิดหรือส่งออกไฟล์ต้นฉบับไม่ได้ ·
+            ถ้าลบไฟล์ไปแล้ว{' '}
+            <Link to={`/events/${details.eventId}`} className="font-semibold text-action hover:underline" data-testid="viewer-missing-event">
+              เปิดกิจกรรมของรูปนี้
+            </Link>{' '}
+            แล้วนำรูปที่ไฟล์หายหรือทั้งกิจกรรมออกจากคลังได้
             <HelpLink topic="folder-missing" className="mt-1.5 flex w-fit" />
           </InlineNotice>
         )}

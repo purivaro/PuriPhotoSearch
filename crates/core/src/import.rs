@@ -38,6 +38,8 @@ pub struct EventDraft {
     pub unreadable_reason: Option<String>,
     pub existing_event_id: Option<String>,
     pub existing_event_title: Option<String>,
+    /// กิจกรรมเดิมของโฟลเดอร์นี้ถูกนำออกจากคลังไว้: เพิ่มอีกครั้ง = นำกิจกรรมเดิมกลับ พร้อมชื่อบุคคลที่เคยตั้ง (DECISIONS ข้อ 62)
+    pub existing_event_archived: bool,
     pub default_selected: bool,
     pub has_sample: bool,
 }
@@ -112,18 +114,19 @@ struct Group {
 
 /// หากิจกรรมที่ครอบคลุมโฟลเดอร์นี้อยู่แล้ว: binding ตรงตัว หรือ binding แบบรวมโฟลเดอร์ย่อยของโฟลเดอร์แม่
 /// (เพิ่ม parent แล้วเพิ่ม child → เปิดกิจกรรมเดิม ไม่สร้างกิจกรรมซ้ำ — Blueprint 2.5)
+/// รวมกิจกรรมที่ถูกนำออกจากคลัง (ค่าที่สาม = true): โฟลเดอร์และรูปของมันยังผูกกับกิจกรรมนั้น เพิ่มอีกครั้งจึงเป็นการนำกลับ ไม่ใช่สร้างใหม่
 pub(crate) fn find_covering_event(
     conn: &Connection,
     folder: &Path,
     recursive: bool,
-) -> Result<Option<(String, String)>> {
-    let lookup = |key: &str, rec: bool| -> Result<Option<(String, String)>> {
+) -> Result<Option<(String, String, bool)>> {
+    let lookup = |key: &str, rec: bool| -> Result<Option<(String, String, bool)>> {
         Ok(conn
             .query_row(
-                "SELECT e.id, e.title FROM event_source_bindings b JOIN events e ON e.id = b.event_id
-                 WHERE b.folder_key = ?1 AND b.recursive = ?2 AND b.active = 1 AND e.catalog_state = 'active'",
+                "SELECT e.id, e.title, e.catalog_state = 'archived' FROM event_source_bindings b JOIN events e ON e.id = b.event_id
+                 WHERE b.folder_key = ?1 AND b.recursive = ?2 AND b.active = 1",
                 params![key, rec],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?)
     };
@@ -264,6 +267,7 @@ pub fn preview(app: &App, path: &str) -> Result<ImportPreview> {
             guess_from_folder(name, parent)
         };
         let existing = find_covering_event(&conn, folder, recursive)?;
+        let archived = existing.as_ref().is_some_and(|e| e.2);
         let new_count = g.photos - g.existing;
         let raw_new = g.raw - g.raw_existing - g.raw_paired;
         let readable = g.unreadable.is_none();
@@ -285,9 +289,11 @@ pub fn preview(app: &App, path: &str) -> Result<ImportPreview> {
                 raw_paired_count: g.raw_paired,
                 readable,
                 unreadable_reason: g.unreadable.clone(),
-                default_selected: readable && (new_count > 0 || (g.photos == 0 && raw_new > 0)),
+                // กิจกรรมที่นำออกไว้: เลือกให้เลย — ผู้ใช้เลือกโฟลเดอร์นี้มาก็เพื่อให้มันกลับเข้าคลัง
+                default_selected: readable && (new_count > 0 || (g.photos == 0 && raw_new > 0) || archived),
                 existing_event_id: existing.as_ref().map(|e| e.0.clone()),
                 existing_event_title: existing.map(|e| e.1),
+                existing_event_archived: archived,
                 has_sample: g.sample.is_some() || g.raw_sample.is_some(),
             },
             folder: folder.to_path_buf(),
@@ -484,8 +490,16 @@ pub fn commit(app: &App, args: CommitArgs) -> Result<CommitResult> {
 
         for (data, title, date) in &chosen {
             let (event_id, title) = match find_covering_event(&tx, &data.folder, data.recursive)? {
-                Some((id, existing_title)) => {
+                Some((id, existing_title, archived)) => {
                     result.reused_events += 1;
+                    if archived {
+                        // นำกิจกรรมเดิมกลับเข้าคลัง: รูป ใบหน้า และชื่อบุคคลที่เคยตั้งกลับมาด้วย
+                        tx.execute(
+                            "UPDATE events SET catalog_state = 'active', record_version = record_version + 1 WHERE id = ?1",
+                            [&id],
+                        )?;
+                        db::bump_decision(&tx)?;
+                    }
                     // เพิ่มโฟลเดอร์เดิมอีกครั้งพร้อมเลือกรวม RAW = กิจกรรมเดิมรวม RAW ตั้งแต่นี้ (ไม่มีทางกลับ — ไม่ลบรูปที่นำเข้าแล้ว)
                     if args.include_raw {
                         tx.execute(

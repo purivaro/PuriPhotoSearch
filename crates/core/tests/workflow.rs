@@ -694,6 +694,237 @@ fn t17_and_or_search_counts_distinct_photos() {
     assert_eq!(event["people"][0]["photoCount"], 2);
 }
 
+/// กิจกรรมที่โฟลเดอร์ถูกลบไปแล้ว: นำออกจากคลังได้ (DECISIONS ข้อ 62) — หายจากทุกรายการ ชื่อบุคคลยังเก็บไว้ ไม่มีไฟล์ใดถูกแตะ
+/// และนำกลับได้ทั้งด้วยคำสั่งและด้วยการเพิ่มโฟลเดอร์เดิมอีกครั้ง
+#[test]
+fn removing_an_event_hides_it_everywhere_keeps_names_and_adding_the_folder_again_restores_it() {
+    let lib = Lib::new();
+    let (a, b) = people_fixture(&lib);
+    let root = lib.photos().join("2026-11-18 งานอบรม AI");
+    let keep = lib.photos().join("2026-11-19 งานที่อยู่ต่อ");
+    write_jpeg(&keep.join("stay.jpg"), 9);
+    lib.import(&keep, "single_event", |_| true);
+    lib.label("stay.jpg", 0.1, ("id", &a));
+    let events = lib.call("list_events", json!({}));
+    let id_of = |title: &str| {
+        arr(&events).iter().find(|e| e["title"].as_str().unwrap().contains(title)).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (gone, stays) = (id_of("งานอบรม AI"), id_of("งานที่อยู่ต่อ"));
+    let photo_in_gone = lib.photo_id("both.jpg");
+    let titles = |args: Value| -> Vec<String> {
+        arr(&lib.call("list_events", args)).iter().map(|e| e["title"].as_str().unwrap().to_string()).collect()
+    };
+    let count_of =
+        |person: &String| lib.call("get_person", json!({ "personId": person }))["confirmedPhotoCount"].clone();
+    let confirmations = || lib.count("SELECT COUNT(*) FROM face_assignments WHERE revoked_at IS NULL");
+    assert_eq!((count_of(&a), count_of(&b), confirmations()), (json!(3), json!(2), 6));
+
+    // งานที่กำลังรอทำของกิจกรรมนั้นถูกยกเลิกไปด้วย และทำต่อไม่ได้จนกว่าจะนำกิจกรรมกลับ
+    let job = lib.call("rescan_event", json!({ "eventId": gone }));
+    let files = tree_state(&lib.photos());
+    let removed = lib.call("set_event_archived", json!({ "eventId": gone, "archived": true }));
+    assert_eq!(
+        (&removed["archived"], &removed["photoCount"], &removed["title"]),
+        (&json!(true), &json!(4), &json!("งานอบรม AI"))
+    );
+    assert_eq!(tree_state(&lib.photos()), files, "นำออกจากคลังไม่แตะไฟล์ในโฟลเดอร์");
+    assert_eq!(lib.call("get_job", json!({ "jobId": job["id"] }))["state"], "cancelled");
+    assert_eq!(lib.try_call("resume_job", json!({ "jobId": job["id"] })).unwrap_err().code, "INVALID_INPUT");
+    lib.run_jobs();
+
+    // หายจากทุกรายการ: กิจกรรม ผลค้นหา เลือกผลทั้งหมด สรุปคลัง จำนวนรูปของบุคคล และคำสั่งที่รับรหัสรูป/กิจกรรมตรง ๆ
+    assert_eq!(titles(json!({})), ["งานที่อยู่ต่อ"]);
+    let listed = lib.call("list_events", json!({ "archived": true }));
+    assert_eq!(
+        (arr(&listed).len(), &listed[0]["id"], &listed[0]["archived"], &listed[0]["photoCount"]),
+        (1, &json!(gone), &json!(true), &json!(4))
+    );
+    assert_eq!(lib.filenames(json!({})), ["stay.jpg"]);
+    assert_eq!(lib.query(json!({ "personIds": [b] }))["total"], 0);
+    assert_eq!(lib.query(json!({ "eventIds": [gone] }))["total"], 0);
+    let all = json!({ "personIds": [], "personMode": "all", "eventIds": [], "faceFilter": "any", "sort": "filename", "limit": 10 });
+    assert_eq!(lib.call("create_selection", all)["count"], 1);
+    let summary = lib.call("get_library_summary", json!({}));
+    assert_eq!((&summary["eventCount"], &summary["photoCount"]), (&json!(1), &json!(1)));
+    assert_eq!((count_of(&a), count_of(&b)), (json!(1), json!(0)));
+    assert_eq!(lib.call("get_person", json!({ "personId": a }))["confirmedEventCount"], 1);
+    assert_eq!(arr(&lib.call("list_people", json!({}))).len(), 2, "บุคคลยังอยู่ในรายชื่อ");
+    for (cmd, args) in [
+        ("get_event", json!({ "eventId": gone })),
+        ("rescan_event", json!({ "eventId": gone })),
+        ("get_photo_details", json!({ "photoId": photo_in_gone })),
+        ("remove_missing_photos", json!({ "eventId": gone })),
+        (
+            "create_manual_face",
+            json!({ "requestId": new_id(), "photoId": photo_in_gone, "bbox": { "x": 0.3, "y": 0.1, "w": 0.2, "h": 0.3 }, "personId": a }),
+        ),
+        ("save_photo_edit", json!({ "photoId": photo_in_gone, "settings": { "rotate": 90 } })),
+        (
+            "preview_export",
+            json!({ "selection": { "kind": "explicit", "photoIds": [photo_in_gone] }, "destination": lib.tmp.path() }),
+        ),
+    ] {
+        assert_eq!(lib.try_call(cmd, args).unwrap_err().code, "NOT_FOUND", "{cmd} กับของที่ถูกนำออก");
+    }
+    // ชื่อบุคคลบนรูปของกิจกรรมนั้นถูกเก็บไว้ทุกใบ · สั่งซ้ำได้ผลเดิม
+    assert_eq!(confirmations(), 6);
+    assert_eq!(lib.call("set_event_archived", json!({ "eventId": gone, "archived": true }))["archived"], true);
+    assert_eq!(
+        lib.try_call("set_event_archived", json!({ "eventId": "no-such-event", "archived": true })).unwrap_err().code,
+        "NOT_FOUND"
+    );
+
+    // นำกลับด้วยคำสั่ง: ทุกอย่างกลับมาเหมือนเดิม
+    assert_eq!(lib.call("set_event_archived", json!({ "eventId": gone, "archived": false }))["archived"], false);
+    assert_eq!(titles(json!({})), ["งานที่อยู่ต่อ", "งานอบรม AI"]);
+    assert_eq!((count_of(&a), count_of(&b)), (json!(3), json!(2)));
+    assert_eq!(arr(&lib.call("list_events", json!({ "archived": true }))).len(), 0);
+
+    // นำออกอีกครั้ง แล้วเพิ่มโฟลเดอร์เดิม: ได้กิจกรรมเดิมกลับมา (ไม่สร้างกิจกรรมซ้ำ ไม่ชนกับรูปเดิม) พร้อมชื่อบุคคล
+    lib.call("set_event_archived", json!({ "eventId": gone, "archived": true }));
+    // โฟลเดอร์ที่ลบไปถูกคัดลอกกลับมาจากสำรอง: ไฟล์เดิมทุกไบต์ แต่เวลาแก้ไขเป็นเวลาใหม่ — ต้องยังเป็นรูปเดิม ชื่อบุคคลไม่หลุด
+    let bytes = std::fs::read(root.join("both.jpg")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(root.join("both.jpg"), &bytes).unwrap();
+    let revisions = lib.count("SELECT COUNT(*) FROM photo_revisions");
+    let preview = lib.preview(&root);
+    assert_eq!(
+        (
+            &preview["single"]["existingEventId"],
+            &preview["single"]["existingEventArchived"],
+            &preview["single"]["defaultSelected"]
+        ),
+        (&json!(gone), &json!(true), &json!(true))
+    );
+    let again = lib.import(&root, "single_event", |_| true);
+    assert_eq!((&again["reusedEvents"], &again["createdEvents"]), (&json!(1), &json!(0)));
+    assert_eq!(lib.count("SELECT COUNT(*) FROM events"), 2);
+    assert_eq!(lib.filenames(json!({})), ["both.jpg", "nobody.jpg", "only_a.jpg", "only_b.jpg", "stay.jpg"]);
+    assert_eq!((count_of(&a), count_of(&b), confirmations()), (json!(3), json!(2), 6));
+    assert_eq!(lib.count("SELECT COUNT(*) FROM photo_revisions"), revisions, "ไฟล์เดิมที่คัดลอกกลับมาไม่ถูกนับเป็นรูปที่ถูกแก้");
+    assert_eq!(lib.call("get_event", json!({ "eventId": gone }))["archived"], false);
+    // กิจกรรมที่ไม่ได้ถูกนำออกไม่ถูกแตะ
+    assert_eq!(lib.call("get_event", json!({ "eventId": stays }))["photoCount"], 1);
+}
+
+/// รูปที่ไฟล์ถูกลบไปแล้ว (โฟลเดอร์ยังอยู่): นำออกได้โดยตรวจดิสก์ตอนกด — รูปที่ยังมีไฟล์ไม่ถูกนำออกเด็ดขาด
+/// ไฟล์กลับมาที่เดิมแล้วตรวจรูปใหม่ = รูปกลับเข้าคลังพร้อมชื่อบุคคล · โฟลเดอร์หายทั้งโฟลเดอร์ = ปฏิเสธ (แยกไม่ออกจากไดรฟ์ที่ถอดไว้)
+#[test]
+fn removing_missing_photos_checks_the_disk_and_a_returned_file_comes_back_with_its_names() {
+    let lib = Lib::new();
+    let (_a, b) = people_fixture(&lib);
+    let root = lib.photos().join("2026-11-18 งานอบรม AI");
+    let away = lib.tmp.path().join("away");
+    std::fs::create_dir_all(&away).unwrap();
+    let event = lib.call("list_events", json!({}))[0]["id"].clone();
+    let event_of = || lib.call("get_event", json!({ "eventId": event }));
+    let b_count = || lib.call("get_person", json!({ "personId": b }))["confirmedPhotoCount"].clone();
+    let remove = || lib.call("remove_missing_photos", json!({ "eventId": event }));
+    let rescan = || {
+        lib.call("rescan_event", json!({ "eventId": event }));
+        lib.run_jobs();
+    };
+    let outcome = |r: &Value| (r["removed"].clone(), r["foundAgain"].clone(), r["remaining"].clone());
+
+    // ลบสองไฟล์ (ย้ายออกหนึ่ง ลบจริงหนึ่ง) โดยยังไม่ได้ตรวจรูปใหม่: แอปยังคิดว่าไฟล์อยู่ครบ คำสั่งต้องดูดิสก์เอง
+    std::fs::rename(root.join("only_b.jpg"), away.join("only_b.jpg")).unwrap();
+    std::fs::remove_file(root.join("nobody.jpg")).unwrap();
+    assert_eq!(event_of()["unavailablePhotoCount"], 0);
+    let files = tree_state(&root);
+    assert_eq!(outcome(&remove()), (json!(2), json!(0), json!(2)));
+    assert_eq!(tree_state(&root), files, "ไม่แตะไฟล์ที่เหลือ");
+    assert_eq!(lib.filenames(json!({})), ["both.jpg", "only_a.jpg"]);
+    assert_eq!(
+        (event_of()["photoCount"].clone(), event_of()["unavailablePhotoCount"].clone(), b_count()),
+        (json!(2), json!(0), json!(1))
+    );
+    assert_eq!(lib.count("SELECT COUNT(*) FROM face_assignments WHERE revoked_at IS NULL"), 5, "ชื่อบนรูปที่นำออกถูกเก็บไว้");
+    assert_eq!(outcome(&remove()), (json!(0), json!(0), json!(2)), "สั่งซ้ำไม่มีอะไรให้นำออก");
+
+    // ตรวจรูปใหม่ขณะไฟล์หนึ่งหายชั่วคราว → ถูกทำเครื่องหมายว่าไม่พบ · ไฟล์กลับมาก่อนกดนำออก → ไม่ถูกนำออก
+    std::fs::rename(root.join("only_a.jpg"), away.join("only_a.jpg")).unwrap();
+    rescan();
+    assert_eq!(event_of()["unavailablePhotoCount"], 1);
+    std::fs::rename(away.join("only_a.jpg"), root.join("only_a.jpg")).unwrap();
+    assert_eq!(outcome(&remove()), (json!(0), json!(1), json!(2)));
+    assert_eq!(
+        (lib.filenames(json!({})), event_of()["unavailablePhotoCount"].clone()),
+        (vec!["both.jpg".to_string(), "only_a.jpg".into()], json!(0))
+    );
+
+    // ไฟล์ของรูปที่นำออกไปแล้วกลับมาที่เดิม → ตรวจรูปใหม่ → กลับเข้าคลังด้วยรูปเดิม ใบหน้าเดิม ชื่อเดิม
+    std::fs::rename(away.join("only_b.jpg"), root.join("only_b.jpg")).unwrap();
+    rescan();
+    assert_eq!(lib.filenames(json!({})), ["both.jpg", "only_a.jpg", "only_b.jpg"]);
+    assert_eq!(b_count(), 2);
+    let back = lib.call("get_photo_details", json!({ "photoId": lib.photo_id("only_b.jpg") }));
+    assert_eq!(back["faces"][0]["person"]["id"], json!(b));
+    assert_eq!(lib.count("SELECT COUNT(*) FROM photos"), 4, "ไม่สร้างรูปซ้ำ");
+
+    // ไฟล์ที่ตำแหน่งเดิมขนาดเท่าเดิมแต่เนื้อหาเปลี่ยน (ถูกแก้จริง): ยังนับเป็นเนื้อหาเปลี่ยน ได้ revision ใหม่ตามเดิม
+    let revisions = lib.count("SELECT COUNT(*) FROM photo_revisions");
+    let mut edited = std::fs::read(root.join("only_b.jpg")).unwrap();
+    let last = edited.len() - 3;
+    edited[last] ^= 0x55;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(root.join("only_b.jpg"), &edited).unwrap();
+    rescan();
+    assert_eq!(lib.count("SELECT COUNT(*) FROM photo_revisions"), revisions + 1, "ไฟล์ที่ถูกแก้ไม่ถูกมองว่าเป็นไฟล์เดิม");
+
+    // โฟลเดอร์หายทั้งโฟลเดอร์: แยกไม่ออกจากไดรฟ์ที่ถอดไว้ — ไม่นำรูปใดออก บอกให้ใช้การนำกิจกรรมออกแทน
+    std::fs::rename(&root, lib.tmp.path().join("moved-folder")).unwrap();
+    let refused = lib.try_call("remove_missing_photos", json!({ "eventId": event })).unwrap_err();
+    assert_eq!(refused.code, "SOURCE_UNAVAILABLE");
+    assert!(refused.message.contains("นำกิจกรรมออกจากคลัง"), "{}", refused.message);
+    assert_eq!(lib.query(json!({}))["total"], 3);
+}
+
+/// "อ่านไม่ได้" ไม่ใช่ "ไม่มีไฟล์": โฟลเดอร์ย่อยที่แอปไม่มีสิทธิ์เข้า ตรวจไฟล์ข้างในไม่ได้ — รูปในนั้นต้องไม่ถูกนำออก (DECISIONS ข้อ 62)
+#[cfg(unix)]
+#[test]
+fn photos_whose_files_cannot_be_checked_are_never_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-11-20 งานสองโฟลเดอร์");
+    write_jpeg(&root.join("top.jpg"), 1);
+    write_jpeg(&root.join("locked/inside_a.jpg"), 2);
+    write_jpeg(&root.join("locked/inside_b.jpg"), 3);
+    lib.import(&root, "single_event", |_| true);
+    let event = lib.call("list_events", json!({}))[0]["id"].clone();
+    assert_eq!(lib.query(json!({}))["total"], 3);
+
+    let locked = root.join("locked");
+    let mode = std::fs::metadata(&locked).unwrap().permissions().mode();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // เครื่องที่รันเทสต์ด้วยสิทธิ์ผู้ดูแล (root) อ่านได้ทุกอย่าง: ข้ามส่วนที่ต้องอาศัยการถูกปฏิเสธสิทธิ์
+    let denied = std::fs::read_dir(&locked).is_err();
+    let result = lib.try_call("remove_missing_photos", json!({ "eventId": event }));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+    let result = result.unwrap();
+    if denied {
+        assert_eq!(
+            (&result["removed"], &result["unchecked"], &result["remaining"]),
+            (&json!(0), &json!(2), &json!(3)),
+            "ตรวจไม่ได้สองรูป ไม่นำออกสักรูป"
+        );
+    }
+    assert_eq!(lib.query(json!({}))["total"], 3);
+
+    // โฟลเดอร์ของกิจกรรมเองอ่านไม่ได้: ปฏิเสธทั้งคำสั่ง เหมือนไม่พบโฟลเดอร์
+    let root_mode = std::fs::metadata(&root).unwrap().permissions().mode();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = std::fs::read_dir(&root).is_err();
+    let refused = lib.try_call("remove_missing_photos", json!({ "eventId": event }));
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(root_mode)).unwrap();
+    if denied {
+        assert_eq!(refused.unwrap_err().code, "SOURCE_UNAVAILABLE");
+    }
+    assert_eq!(lib.query(json!({}))["total"], 3);
+}
+
 #[test]
 fn search_by_group_finds_photos_of_any_active_member() {
     let lib = Lib::new();

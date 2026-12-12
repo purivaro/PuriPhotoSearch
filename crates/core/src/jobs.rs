@@ -761,6 +761,18 @@ fn register_batch(
     Ok((found, unchanged))
 }
 
+/// ไฟล์ที่ path นี้มีเนื้อหาเดียวกับที่แอปเคยอ่านไว้ของ revision นั้นหรือไม่ (เทียบ SHA-256 ที่เก็บตอนเตรียมข้อมูลรูป)
+/// ไม่มีค่าที่เก็บไว้หรืออ่านไฟล์ไม่ได้ = ตอบว่าไม่เหมือน (ปล่อยให้ทางเดิมจัดการว่าเนื้อหาเปลี่ยน)
+fn same_content(conn: &Connection, revision_id: &str, path: &Path) -> Result<bool> {
+    use sha2::{Digest, Sha256};
+    let stored: Option<String> = conn
+        .query_row("SELECT sha256 FROM photo_revisions WHERE id = ?1", [revision_id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let Some(stored) = stored else { return Ok(false) };
+    Ok(media::read_file(path).map(|bytes| util::hex(&Sha256::digest(&bytes)) == stored).unwrap_or(false))
+}
+
 /// คืน true เมื่อไฟล์นี้อยู่ในคลังแล้วและเนื้อหาไม่เปลี่ยน
 fn register_file(
     conn: &Connection,
@@ -792,7 +804,21 @@ fn register_file(
                 "UPDATE photo_locations SET available = 1, verified_at = ?2 WHERE photo_id = ?1",
                 params![photo_id, scan_stamp],
             )?;
+            // รูปที่เคยถูกนำออกเพราะไฟล์หาย (ข้อ 62): ไฟล์กลับมาที่เดิม = กลับเข้าคลังพร้อมใบหน้าและชื่อเดิม
+            conn.execute(
+                "UPDATE photos SET catalog_state = 'active' WHERE id = ?1 AND catalog_state = 'archived'",
+                [&photo_id],
+            )?;
             if size as u64 == stamp.size && mtime_ns == stamp.mtime_ns {
+                return Ok(true);
+            }
+            // ขนาดเท่าเดิมแต่เวลาแก้ไขเปลี่ยน: ไฟล์เดิมที่ถูกคัดลอกกลับมา (กู้จากสำรอง · วางโฟลเดอร์ที่ลบไปกลับที่เดิม — ข้อ 62)
+            // เนื้อหาเดียวกับที่แอปเคยอ่าน = รูปเดิม ไม่ใช่รูปที่ถูกแก้: ใบหน้าและชื่อที่ยืนยันไว้ต้องอยู่ต่อ
+            if size as u64 == stamp.size && same_content(conn, &revision_id, path)? {
+                conn.execute(
+                    "UPDATE photo_revisions SET mtime_ns = ?2 WHERE id = ?1",
+                    params![revision_id, stamp.mtime_ns],
+                )?;
                 return Ok(true);
             }
             // เนื้อหาเปลี่ยนที่ path เดิม: ถ้ามีใบหน้า/คำยืนยันผูกอยู่ ให้สร้าง revision ใหม่และเก็บของเดิมเป็นประวัติ
@@ -1070,12 +1096,47 @@ fn transition(app: &App, job_id: &str, sql_case: &str) -> Result<JobSnapshot> {
     Ok(snapshot)
 }
 
+/// ยกเลิกงานที่ยังไม่จบของกิจกรรมหนึ่ง (กิจกรรมถูกนำออกจากคลัง) — ภายใน transaction ของผู้เรียก
+pub(crate) fn cancel_for_event(conn: &Connection, event_id: &str) -> Result<()> {
+    let ids: Vec<String> = conn
+        .prepare(&format!("SELECT id FROM jobs WHERE event_id = ?1 AND state IN {ACTIVE_STATES}"))?
+        .query_map([event_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        conn.execute(
+            "UPDATE jobs SET state = CASE WHEN state IN ('queued','paused','blocked') THEN 'cancelled'
+                                          WHEN state IN ('running','pausing') THEN 'cancel_requested' ELSE state END,
+               updated_at = ?2 WHERE id = ?1",
+            params![id, util::now()],
+        )?;
+        if conn.query_row("SELECT state FROM jobs WHERE id = ?1", [&id], |r| r.get::<_, String>(0))? == "cancelled" {
+            finish_cancelled(conn, &id)?;
+        }
+    }
+    Ok(())
+}
+
+/// งานของกิจกรรมที่ถูกนำออกจากคลังทำต่อหรือลองใหม่ไม่ได้ จนกว่าจะนำกิจกรรมกลับ
+fn ensure_event_in_library(conn: &Connection, job_id: &str) -> Result<()> {
+    let removed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM jobs j JOIN events e ON e.id = j.event_id
+                           WHERE j.id = ?1 AND e.catalog_state <> 'active')",
+        [job_id],
+        |r| r.get(0),
+    )?;
+    if removed {
+        return Err(AppError::invalid("กิจกรรมของงานนี้ถูกนำออกจากคลังแล้ว นำกิจกรรมกลับเข้าคลังก่อน (กิจกรรม › กิจกรรมที่นำออก)"));
+    }
+    Ok(())
+}
+
 /// พัก: งานที่กำลังทำจะเป็น "กำลังหยุดหลังรายการปัจจุบัน" จนกว่า worker ยืนยัน
 pub fn pause(app: &App, job_id: &str) -> Result<JobSnapshot> {
     transition(app, job_id, "CASE state WHEN 'queued' THEN 'paused' WHEN 'blocked' THEN 'paused' WHEN 'running' THEN 'pausing' ELSE state END")
 }
 
 pub fn resume(app: &App, job_id: &str) -> Result<JobSnapshot> {
+    ensure_event_in_library(&app.db(), job_id)?;
     transition(app, job_id, "CASE state WHEN 'paused' THEN 'queued' WHEN 'blocked' THEN 'queued' WHEN 'pausing' THEN 'running' ELSE state END")
 }
 
@@ -1093,6 +1154,7 @@ pub fn retry_failed(app: &App, job_id: &str) -> Result<JobSnapshot> {
     let new_id = {
         let conn = app.db();
         let job = get(&conn, job_id)?;
+        ensure_event_in_library(&conn, job_id)?;
         let event_id = match (job.kind.as_str(), job.event_id) {
             ("catalog", Some(e)) => e,
             _ => return Err(AppError::invalid("งานนี้ลองใหม่เฉพาะรายการไม่ได้ กรุณาสั่งงานใหม่จากรายการที่ต้องการ")),

@@ -20,7 +20,7 @@ export type HelpSection = 'guide' | 'diagnostics' | 'about';
 const SECTION_PATH: Record<HelpSection, string> = { guide: '/help', diagnostics: '/help/diagnostics', about: '/help/about' };
 const SECTION_TITLE: Record<HelpSection, string> = { guide: 'วิธีใช้', diagnostics: 'ข้อมูลวินิจฉัย', about: 'เกี่ยวกับแอป' };
 /** ฉบับของเนื้อหาคู่มือ — เปลี่ยนเมื่อแก้คำตอบหรือขั้นตอนในหน้านี้ ผู้ช่วยดูแลจะรู้ว่าผู้ใช้อ่านฉบับไหน */
-const HELP_CONTENT_VERSION = '12 ธ.ค. 2569';
+const HELP_CONTENT_VERSION = '13 ธ.ค. 2569';
 
 /**
  * S22 วิธีใช้ ช่วยเหลือ และวินิจฉัยปัญหา: /help · /help/diagnostics · /help/about
@@ -228,6 +228,14 @@ const FAQ: FaqEntry[] = [
           <li>
             <b>ย้ายหรือเปลี่ยนชื่อโฟลเดอร์:</b> เปิดกิจกรรม กด “ระบุตำแหน่งใหม่…” เลือกโฟลเดอร์ที่ตำแหน่งใหม่ ตรวจจำนวนรูปที่พบ แล้วกด “เชื่อมตำแหน่งใหม่” —
             ชื่อบุคคลและใบหน้าที่ยืนยันไว้ไม่เปลี่ยน ไฟล์รูปไม่ถูกแตะ
+          </li>
+          <li>
+            <b>ลบโฟลเดอร์หรือลบรูปไปแล้ว:</b> เปิดกิจกรรมนั้น ถ้าลบทั้งโฟลเดอร์ กด “ลบโฟลเดอร์ไปแล้ว · นำออกจากคลัง…” — ถ้าลบแค่บางรูป กดเมนู ⋮ ›
+            “นำรูปที่ไม่พบไฟล์ออก…” แอปจะตรวจไฟล์อีกครั้งแล้วนำออกเฉพาะรูปที่ไม่พบ · ไม่มีไฟล์ใดถูกลบ ชื่อบุคคลบนรูปถูกเก็บไว้ และนำกิจกรรมกลับได้ที่{' '}
+            <Link to="/events?removed=1" className="font-semibold text-action hover:underline">
+              กิจกรรม › กิจกรรมที่นำออก
+            </Link>{' '}
+            หรือเพิ่มโฟลเดอร์เดิมอีกครั้ง
           </li>
           <li>
             <b>งานค้างที่ “รอแก้ไขก่อนทำต่อ”:</b> หลังเชื่อมต่อไดรฟ์แล้ว เปิด <Link to="/activity" className="font-semibold text-action hover:underline">งานและประวัติ</Link> แล้วกด

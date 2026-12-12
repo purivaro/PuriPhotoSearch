@@ -21,6 +21,7 @@ function draft(partial: Partial<EventDraft> & { draftId: string }): EventDraft {
     unreadableReason: null,
     existingEventId: null,
     existingEventTitle: null,
+    existingEventArchived: false,
     defaultSelected: true,
     hasSample: true,
     ...partial,
@@ -58,6 +59,15 @@ describe('หน้าตรวจรายการก่อนเพิ่ม'
     expect(isSelectable({ ...(byId.b as EventDraft), newCount: 3 })).toBe(true);
   });
 
+  it('กิจกรรมที่เคยนำออกจากคลังเลือกได้แม้ไม่มีรูปใหม่ และนับเป็นการนำกลับ', () => {
+    const removed = draft({ draftId: 'r', photoCount: 15, newCount: 0, existingCount: 15, existingEventId: 'ev9', existingEventTitle: 'งานที่นำออก', existingEventArchived: true, defaultSelected: true });
+    expect(isSelectable(removed)).toBe(true);
+    const edits = initialEdits({ ...preview, children: [removed], rootLoose: null });
+    expect(edits.r).toMatchObject({ selected: true, title: 'งานที่นำออก' });
+    const summary = summarize([removed], edits);
+    expect(summary).toMatchObject({ eventCount: 1, newPhotos: 0, existingPhotos: 15, restored: 1 });
+  });
+
   it('ค่าเริ่มต้นใช้ชื่อกิจกรรมเดิมถ้ามี และไม่เลือกแถวที่เลือกไม่ได้', () => {
     const edits = initialEdits(preview);
     expect(edits.a).toEqual({ selected: true, title: 'งานอบรม AI', eventDate: '2026-11-18' });
@@ -69,7 +79,7 @@ describe('หน้าตรวจรายการก่อนเพิ่ม'
   it('สรุปแยกรูปที่จะเพิ่มใหม่ รูปที่มีอยู่แล้ว และรูปที่ยังไม่เลือก', () => {
     const edits = initialEdits(preview);
     const rows = draftsForMode(preview, 'child_events');
-    expect(summarize(rows, edits)).toEqual({ eventCount: 1, newPhotos: 20, existingPhotos: 0, unselectedPhotos: 24, missingTitles: 0, emptySelected: 0 });
+    expect(summarize(rows, edits)).toEqual({ eventCount: 1, newPhotos: 20, existingPhotos: 0, unselectedPhotos: 24, missingTitles: 0, emptySelected: 0, restored: 0 });
     edits.loose = { ...(edits.loose as DraftEdit), selected: true };
     edits.a = { ...(edits.a as DraftEdit), title: '   ' };
     const next = summarize(rows, edits);

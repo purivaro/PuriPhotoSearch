@@ -141,6 +141,8 @@ export interface EventDraft {
   /** มีกิจกรรมที่ผูกกับโฟลเดอร์นี้อยู่แล้ว */
   existingEventId: Id | null;
   existingEventTitle: string | null;
+  /** กิจกรรมเดิมของโฟลเดอร์นี้ถูกนำออกจากคลังไว้: เพิ่มอีกครั้ง = นำกิจกรรมเดิมกลับ พร้อมชื่อบุคคลที่เคยตั้ง */
+  existingEventArchived: boolean;
   defaultSelected: boolean;
   /** มีรูปตัวอย่างให้แสดงผ่าน asset `draft/{previewId}/{draftId}` หรือไม่ */
   hasSample: boolean;
@@ -186,6 +188,23 @@ export interface ImportCommitResult {
 
 // ───────────────────────── กิจกรรม (S12–S13) ─────────────────────────
 
+export interface EventArchiveResult {
+  eventId: Id;
+  title: string;
+  archived: boolean;
+  photoCount: number;
+}
+
+export interface RemoveMissingResult {
+  /** รูปที่ไม่พบไฟล์ ถูกนำออกจากคลัง */
+  removed: number;
+  /** รูปที่เคยถูกทำเครื่องหมายว่าไฟล์หาย แต่ตอนนี้พบไฟล์แล้ว — ยังอยู่ในคลัง */
+  foundAgain: number;
+  /** รูปที่ตรวจไม่ได้ว่าไฟล์ยังอยู่หรือไม่ (เช่นไม่มีสิทธิ์อ่าน) — ไม่ถูกนำออก */
+  unchecked: number;
+  remaining: number;
+}
+
 export interface EventSummary {
   id: Id;
   title: string;
@@ -201,6 +220,10 @@ export interface EventSummary {
   coverPhotoId: Id | null;
   /** โฟลเดอร์ต้นทางเข้าถึงได้ ณ เวลาที่ถาม */
   sourceAvailable: boolean;
+  /** รูปที่การตรวจครั้งล่าสุดไม่พบไฟล์ (ยังอยู่ในคลัง — นำออกได้ด้วย `remove_missing_photos`) */
+  unavailablePhotoCount: number;
+  /** กิจกรรมถูกนำออกจากคลัง (มีเฉพาะในรายการ `list_events` ที่ขอ archived) */
+  archived: boolean;
   folderPath: string;
   activeJobId: Id | null;
   createdAt: string;
@@ -1434,7 +1457,12 @@ export interface Commands {
   cancel_import_preview: [{ previewId: Id }, null];
   commit_import: [CommitImportArgs, ImportCommitResult];
 
-  list_events: [{ text?: string }, EventSummary[]];
+  /** archived: true = กิจกรรมที่ถูกนำออกจากคลัง (รายการแยก) */
+  list_events: [{ text?: string; archived?: boolean }, EventSummary[]];
+  /** นำกิจกรรมออกจากคลัง / นำกลับ: ไม่ลบไฟล์ ไม่ลบชื่อบุคคล รูปของกิจกรรมหายจาก/กลับเข้าผลค้นหาและหน้าบุคคล */
+  set_event_archived: [{ eventId: Id; archived: boolean }, EventArchiveResult];
+  /** นำรูปที่ไม่พบไฟล์ออกจากคลัง: ตรวจดิสก์ตอนสั่ง รูปที่ยังมีไฟล์ไม่ถูกนำออก · SOURCE_UNAVAILABLE เมื่อไม่พบโฟลเดอร์ของกิจกรรม */
+  remove_missing_photos: [{ eventId: Id }, RemoveMissingResult];
   get_event: [{ eventId: Id }, EventDetail];
   update_event: [UpdateEventArgs, EventDetail];
   /** ตรวจรูปใหม่ในโฟลเดอร์ของกิจกรรม */

@@ -727,8 +727,11 @@ fn store(
         let conn = app.db();
         let (w, h): (i64, i64) = conn
             .query_row(
-                "SELECT r.width, r.height FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id
-                 WHERE p.id = ?1 AND p.catalog_state = 'active'",
+                &format!(
+                    "SELECT r.width, r.height FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id
+                     WHERE p.id = ?1 AND {}",
+                    catalog::PHOTO_IN_LIBRARY
+                ),
                 [photo_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
-import { CircleCheck, CloudOff, Copy, FolderOpen, FolderSearch, Image as ImageIcon, ImageOff, Pin, RefreshCw, ScanFace, SlidersHorizontal, Sparkles, TriangleAlert, UserRoundSearch } from 'lucide-react';
+import { CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, SlidersHorizontal, Sparkles, TriangleAlert, UserRoundSearch } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
@@ -24,6 +24,7 @@ import { isJobActive, PHOTO_PAGE_SIZE, qk, useActiveJobs, useCapabilities, useEv
 import { FILE_MANAGER } from '@/lib/platform';
 import { useFolderChooser } from '@/app/FolderChooser';
 import { RelinkDialog } from './RelinkDialog';
+import { EventMoreMenu, RemoveFromLibrary } from './RemoveFromLibrary';
 
 type EventTab = 'photos' | 'people' | 'info' | 'history';
 
@@ -125,6 +126,8 @@ export function EventDetailPage() {
   const facesComplete = data.faceAnalyzedCount >= data.photoCount;
 
   return (
+    <RemoveFromLibrary event={data}>
+      {(removal) => (
     <Page>
       <PageHeader breadcrumb={[{ label: 'กิจกรรม', to: '/events' }, { label: data.title }]} />
 
@@ -215,6 +218,7 @@ export function EventDetailPage() {
           >
             ตรวจรูปใหม่
           </Button>
+          <EventMoreMenu event={data} onRemoveEvent={removal.askRemoveEvent} onRemoveMissing={removal.askRemoveMissing} />
         </div>
       </div>
 
@@ -228,12 +232,33 @@ export function EventDetailPage() {
               <Button size="sm" icon={<FolderSearch className="size-4" aria-hidden />} busy={relinkPreview.isPending} onClick={() => void chooseNewFolder()} data-testid="event-relink">
                 ระบุตำแหน่งใหม่…
               </Button>
+              <Button size="sm" variant="outline" icon={<FolderMinus className="size-4" aria-hidden />} onClick={removal.askRemoveEvent} data-testid="event-remove-deleted">
+                ลบโฟลเดอร์ไปแล้ว · นำออกจากคลัง…
+              </Button>
               <HelpLink topic="folder-missing" />
             </div>
           }
         >
           หาโฟลเดอร์ต้นทางไม่เจอ ถ้าอยู่ในไดรฟ์ภายนอก ให้เชื่อมต่อไดรฟ์แล้วเปิดกิจกรรมนี้อีกครั้ง ถ้าย้ายหรือเปลี่ยนชื่อโฟลเดอร์ไปแล้ว ให้ระบุตำแหน่งใหม่
+          ถ้าลบโฟลเดอร์ไปแล้ว นำกิจกรรมนี้ออกจากคลังได้ (ชื่อบุคคลถูกเก็บไว้ นำกลับได้)
           ระหว่างนี้ยังดูภาพย่อ ค้นหา และดูชื่อบุคคลได้ตามเดิม แต่เปิดต้นฉบับ ส่งออก และตรวจรูปใหม่ไม่ได้
+        </InlineNotice>
+      )}
+      {data.sourceAvailable && data.unavailablePhotoCount > 0 && (
+        <InlineNotice
+          tone="warn"
+          icon={<ImageOff aria-hidden />}
+          className="mb-4"
+          action={
+            <Button size="sm" icon={<ImageMinus className="size-4" aria-hidden />} onClick={removal.askRemoveMissing} data-testid="event-missing-remove">
+              นำรูปที่ไม่พบไฟล์ออก…
+            </Button>
+          }
+        >
+          <span data-testid="event-missing-notice">
+            การตรวจครั้งล่าสุดไม่พบไฟล์ของ {formatCount(data.unavailablePhotoCount)} รูปในโฟลเดอร์นี้ ถ้าย้ายไฟล์กลับมาแล้ว กด “ตรวจรูปใหม่” · ถ้าลบไปแล้ว นำรูปเหล่านี้ออกจากคลังได้
+            (ชื่อบุคคลถูกเก็บไว้)
+          </span>
         </InlineNotice>
       )}
       <RelinkDialog preview={relinkPreview.data ?? null} onClose={() => relinkPreview.reset()} />
@@ -294,6 +319,8 @@ export function EventDetailPage() {
       {tab === 'info' && <InfoTab key={data.recordVersion} event={data} />}
       {tab === 'history' && <HistoryTab event={data} />}
     </Page>
+      )}
+    </RemoveFromLibrary>
   );
 }
 

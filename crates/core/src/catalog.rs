@@ -44,6 +44,10 @@ pub(crate) const REJECTION_OPEN: &str =
 const REJECTED_ON_PHOTO: &str = "FROM faces f JOIN face_rejections x ON x.face_id = f.id \
                                  WHERE f.photo_revision_id = r.id AND f.status = 'active' \
                                  AND NOT EXISTS (SELECT 1 FROM face_assignments ra WHERE ra.face_id = f.id AND ra.revoked_at IS NULL)";
+/// เงื่อนไข "รูป `p` อยู่ในคลัง": ตัวรูปไม่ถูกนำออก และกิจกรรมของรูปไม่ถูกนำออก (DECISIONS ข้อ 62)
+/// การนำกิจกรรมออกไม่แตะแถวรูป — คำสั่งที่รับรหัสรูปตรง ๆ จึงต้องถามทั้งสองชั้น
+pub(crate) const PHOTO_IN_LIBRARY: &str = "p.catalog_state = 'active' AND EXISTS (SELECT 1 FROM event_photos lib_ep \
+     JOIN events lib_e ON lib_e.id = lib_ep.event_id WHERE lib_ep.photo_id = p.id AND lib_e.catalog_state = 'active')";
 /// เงื่อนไข "รูปนี้มีใบหน้าที่ AI จัดให้ …" (ตารางชั่วคราวที่ `review::ensure_matches` เติม)
 const AI_ON_PHOTO: &str = "FROM temp.ai_matches m WHERE m.revision_id = r.id";
 
@@ -99,6 +103,10 @@ pub struct EventSummary {
     pub face_analyzed_count: i64,
     pub cover_photo_id: Option<String>,
     pub source_available: bool,
+    /// รูปที่การตรวจครั้งล่าสุดไม่พบไฟล์ (ยังอยู่ในคลัง — นำออกได้ด้วย `remove_missing_photos`)
+    pub unavailable_photo_count: i64,
+    /// กิจกรรมถูกนำออกจากคลัง (อยู่เฉพาะในรายการ "กิจกรรมที่นำออก")
+    pub archived: bool,
     pub folder_path: String,
     pub active_job_id: Option<String>,
     pub created_at: String,
@@ -129,7 +137,8 @@ pub struct EventDetail {
     pub jobs: Vec<JobSnapshot>,
 }
 
-fn event_select() -> String {
+/// `archived` = กิจกรรมที่ถูกนำออกจากคลัง (รายการแยก) · ไม่อย่างนั้นเฉพาะกิจกรรมในคลัง
+fn event_select(archived: bool) -> String {
     let count = |cond: &str| {
         format!(
             "(SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
@@ -137,12 +146,17 @@ fn event_select() -> String {
               WHERE ep.event_id = e.id AND p.catalog_state = 'active'{cond})"
         )
     };
+    let state = if archived { "archived" } else { "active" };
     format!(
         "SELECT e.id, e.title, e.event_date, e.date_source, {total}, {ready}, {failed}, e.cover_photo_id,
            COALESCE((SELECT b.folder_path FROM event_source_bindings b WHERE b.event_id = e.id AND b.active = 1 LIMIT 1), ''),
            (SELECT j.id FROM jobs j WHERE j.event_id = e.id AND j.state IN {ACTIVE_STATES} ORDER BY j.created_at LIMIT 1),
-           e.created_at, e.record_version, e.notes, {analyzed}
-         FROM events e WHERE e.catalog_state = 'active'",
+           e.created_at, e.record_version, e.notes, {analyzed},
+           (SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+              JOIN photo_locations l ON l.photo_id = p.id
+              WHERE ep.event_id = e.id AND p.catalog_state = 'active' AND l.available = 0),
+           e.catalog_state = 'archived'
+         FROM events e WHERE e.catalog_state = '{state}'",
         total = count(""),
         ready = count(" AND r.thumbnail_status = 'ready'"),
         failed = count(" AND r.thumbnail_status = 'failed'"),
@@ -165,6 +179,8 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
             cover_photo_id: r.get(7)?,
             // ตรวจสด: ไดรฟ์หลุดแล้วต่อกลับ สถานะต้องตามจริงโดยไม่ต้องสแกนใหม่
             source_available: !folder_path.is_empty() && Path::new(&folder_path).is_dir(),
+            unavailable_photo_count: r.get(14)?,
+            archived: r.get(15)?,
             folder_path,
             active_job_id: r.get(9)?,
             created_at: r.get(10)?,
@@ -175,8 +191,8 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
 }
 
 /// เรียงวันกิจกรรมล่าสุดก่อน; งานไม่ทราบวันที่อยู่ท้ายเสมอ และ ID เป็นตัวตัดสินเมื่อเท่ากัน
-pub fn list_events(conn: &Connection, text: Option<&str>) -> Result<Vec<EventSummary>> {
-    let mut sql = event_select();
+pub fn list_events(conn: &Connection, text: Option<&str>, archived: bool) -> Result<Vec<EventSummary>> {
+    let mut sql = event_select(archived);
     let mut args: Vec<Value> = vec![];
     if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) {
         sql.push_str(" AND e.title_key LIKE ?1 ESCAPE '\\'");
@@ -191,7 +207,7 @@ pub fn list_events(conn: &Connection, text: Option<&str>) -> Result<Vec<EventSum
 /// ผู้เรียกต้องเรียก `review::ensure_matches` ก่อน (คนในงานนับรูปที่ AI จัดให้ด้วย)
 pub fn get_event(conn: &Connection, event_id: &str) -> Result<EventDetail> {
     let (summary, notes) = conn
-        .query_row(&format!("{} AND e.id = ?1", event_select()), [event_id], event_from_row)
+        .query_row(&format!("{} AND e.id = ?1", event_select(false)), [event_id], event_from_row)
         .optional()?
         .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
     // คนในงาน: ยืนยันแล้ว + ที่ AI จัดให้ — คนที่ปักหมุดขึ้นก่อน (เลือกแต่งรูปให้คนสำคัญก่อนได้ง่าย)
@@ -222,6 +238,143 @@ pub fn get_event(conn: &Connection, event_id: &str) -> Result<EventDetail> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(EventDetail { summary, notes, people, jobs: jobs::list_for_event(conn, event_id)? })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventArchiveResult {
+    pub event_id: String,
+    pub title: String,
+    pub archived: bool,
+    /// รูปของกิจกรรมที่หายจาก/กลับเข้าผลค้นหาและจำนวนรูปของบุคคล
+    pub photo_count: i64,
+}
+
+/// นำกิจกรรมออกจากคลัง / นำกลับ (DECISIONS ข้อ 62) — เปลี่ยนเฉพาะสถานะของแถวกิจกรรม:
+/// ไม่ลบไฟล์ ไม่ลบรูป ใบหน้า ชื่อบุคคล หรือคำยืนยัน และไม่แตะสถานะของรูปแต่ละใบ (รูปที่ถูกนำออกเพราะไฟล์หายยังเป็นอย่างเดิมเมื่อนำกิจกรรมกลับ)
+/// รูปของกิจกรรมที่นำออกไม่อยู่ในผลค้นหา จำนวนรูปของบุคคล คิวตรวจสอบใบหน้า และการส่งออก · สั่งซ้ำได้ผลเดิม
+pub fn set_event_archived(app: &App, event_id: &str, archived: bool) -> Result<EventArchiveResult> {
+    let result = {
+        let mut conn = app.db();
+        let tx = conn.transaction()?;
+        let (title, was): (String, bool) = tx
+            .query_row("SELECT title, catalog_state = 'archived' FROM events WHERE id = ?1", [event_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?
+            .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
+        if was != archived {
+            tx.execute(
+                "UPDATE events SET catalog_state = ?2, record_version = record_version + 1 WHERE id = ?1",
+                params![event_id, if archived { "archived" } else { "active" }],
+            )?;
+            if archived {
+                // งานเบื้องหลังของกิจกรรมที่ออกจากคลังไม่ต้องทำต่อ (ส่วนที่ทำเสร็จแล้วยังอยู่)
+                jobs::cancel_for_event(&tx, event_id)?;
+            }
+            // จำนวนรูปของบุคคล คิวตรวจสอบ และผลจับคู่ที่ออกไปแล้วเปลี่ยนตาม
+            db::bump_decision(&tx)?;
+            db::bump_revision(&tx)?;
+        }
+        let photo_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+             WHERE ep.event_id = ?1 AND p.catalog_state = 'active'",
+            [event_id],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        EventArchiveResult { event_id: event_id.to_string(), title, archived, photo_count }
+    };
+    app.worker.wake();
+    app.notify(&["events", "photos", "people", "jobs"]);
+    Ok(result)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveMissingResult {
+    /// รูปที่ไม่พบไฟล์ ถูกนำออกจากคลัง
+    pub removed: usize,
+    /// รูปที่เคยถูกทำเครื่องหมายว่าไฟล์หาย แต่ตอนนี้พบไฟล์แล้ว — ยังอยู่ในคลัง
+    pub found_again: usize,
+    /// รูปที่ตรวจไม่ได้ว่าไฟล์ยังอยู่หรือไม่ (เช่นไม่มีสิทธิ์อ่านโฟลเดอร์ย่อย) — ไม่ถูกนำออก
+    pub unchecked: usize,
+    /// รูปที่เหลือในกิจกรรม
+    pub remaining: i64,
+}
+
+/// นำรูปที่ไฟล์ถูกลบไปแล้วออกจากคลัง (DECISIONS ข้อ 62) — ตรวจไฟล์ของทุกรูปในกิจกรรม**ตอนนี้** ไม่เชื่อผลตรวจครั้งก่อน:
+/// นำออกเฉพาะรูปที่**ยืนยันได้ว่าไม่มีไฟล์** · รูปที่พบไฟล์ และรูปที่ตรวจไม่ได้ (อ่านไม่ได้ ≠ ไม่มี) ไม่ถูกนำออกเด็ดขาด · ไม่ลบไฟล์ ใบหน้า หรือคำยืนยัน
+/// ทำได้เมื่อโฟลเดอร์ของกิจกรรมยังเปิดได้เท่านั้น: โฟลเดอร์หายทั้งโฟลเดอร์แยกไม่ออกจากไดรฟ์ที่ถอดไว้ (ใช้การนำกิจกรรมออกแทน)
+/// ไฟล์กลับมาที่เดิม → "ตรวจรูปใหม่" นำรูปกลับเข้าคลังพร้อมใบหน้าและชื่อเดิม (`jobs::register_file`)
+pub fn remove_missing_photos(app: &App, event_id: &str) -> Result<RemoveMissingResult> {
+    let result = {
+        let mut conn = app.db();
+        let folder: String = conn
+            .query_row(
+                "SELECT COALESCE((SELECT b.folder_path FROM event_source_bindings b WHERE b.event_id = e.id AND b.active = 1 LIMIT 1), '')
+                 FROM events e WHERE e.id = ?1 AND e.catalog_state = 'active'",
+                [event_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
+        // ต้องอ่านรายการในโฟลเดอร์ได้จริง: โฟลเดอร์ที่มองเห็นแต่ไม่มีสิทธิ์อ่าน ตรวจไฟล์ข้างในไม่ได้
+        if folder.is_empty() || std::fs::read_dir(&folder).is_err() {
+            return Err(AppError::new(
+                "SOURCE_UNAVAILABLE",
+                "ไม่พบโฟลเดอร์ของกิจกรรมนี้ จึงแยกไม่ออกว่ารูปถูกลบหรือไดรฟ์ไม่ได้ต่ออยู่ — ต่อไดรฟ์กลับแล้วลองใหม่ หรือถ้าลบทั้งโฟลเดอร์ไปแล้ว ใช้ “นำกิจกรรมออกจากคลัง”",
+            ));
+        }
+        let photos: Vec<(String, String, bool)> = conn
+            .prepare(
+                "SELECT p.id, l.os_path, l.available FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+                 JOIN photo_locations l ON l.photo_id = p.id
+                 WHERE ep.event_id = ?1 AND p.catalog_state = 'active'",
+            )?
+            .query_map([event_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let tx = conn.transaction()?;
+        let (mut removed, mut found_again, mut unchecked) = (0, 0, 0);
+        for (photo_id, path, available) in &photos {
+            match Path::new(path).try_exists() {
+                Ok(true) => {
+                    if !available {
+                        tx.execute("UPDATE photo_locations SET available = 1 WHERE photo_id = ?1", [photo_id])?;
+                        found_again += 1;
+                    }
+                    continue;
+                }
+                // ถามระบบไฟล์ไม่สำเร็จ (ไม่มีสิทธิ์ · ไดรฟ์มีปัญหา): ไม่รู้ว่าไฟล์อยู่หรือไม่ จึงไม่นำออก
+                Err(_) => {
+                    unchecked += 1;
+                    continue;
+                }
+                Ok(false) => {}
+            }
+            tx.execute(
+                "UPDATE photos SET catalog_state = 'archived', record_version = record_version + 1 WHERE id = ?1",
+                [photo_id],
+            )?;
+            tx.execute("UPDATE photo_locations SET available = 0 WHERE photo_id = ?1", [photo_id])?;
+            tx.execute("UPDATE events SET cover_photo_id = NULL WHERE cover_photo_id = ?1", [photo_id])?;
+            removed += 1;
+        }
+        let remaining: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+             WHERE ep.event_id = ?1 AND p.catalog_state = 'active'",
+            [event_id],
+            |r| r.get(0),
+        )?;
+        if removed + found_again > 0 {
+            db::bump_decision(&tx)?;
+            db::bump_revision(&tx)?;
+        }
+        tx.commit()?;
+        RemoveMissingResult { removed, found_again, unchecked, remaining }
+    };
+    app.notify(&["events", "photos", "people"]);
+    Ok(result)
 }
 
 /// แยก "ไม่ส่ง field" (ไม่แก้) ออกจาก "ส่ง null" (ล้างค่า)
@@ -1018,7 +1171,7 @@ pub fn suggestions(conn: &Connection, text: &str, limit: Option<i64>) -> Result<
     let n = limit.unwrap_or(6).clamp(1, 20) as usize;
     let mut people = people::list(conn, &people::ListArgs { text: Some(text.to_string()), ..Default::default() })?;
     people.truncate(n);
-    let mut events = list_events(conn, Some(text))?;
+    let mut events = list_events(conn, Some(text), false)?;
     events.truncate(n);
     let sql = format!("SELECT {PHOTO_COLS} {PHOTO_FROM} AND l.filename_key LIKE ?1 ESCAPE '\\' ORDER BY l.filename_key, p.id LIMIT ?2");
     let files = conn

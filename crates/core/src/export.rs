@@ -6,7 +6,7 @@ use crate::error::{AppError, Result};
 use crate::import::{remember, replay};
 use crate::jobs::{self, Control, JobCtx, JobSnapshot, Outcome};
 use crate::watermark::WatermarkSpec;
-use crate::{db, media, util, App};
+use crate::{catalog, db, media, util, App};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -215,7 +215,7 @@ pub(crate) fn load_items(conn: &Connection, selection: &SelectionSpec) -> Result
                 return Err(AppError::invalid("เลือกรูปมากเกินไป ใช้ “เลือกผลค้นหาทั้งหมด” แทน"));
             }
             let mut seen = HashSet::new();
-            let mut stmt = conn.prepare(&format!("SELECT {ROW} WHERE p.id = ?1 AND p.catalog_state = 'active'"))?;
+            let mut stmt = conn.prepare(&format!("SELECT {ROW} WHERE p.id = ?1 AND {}", catalog::PHOTO_IN_LIBRARY))?;
             let mut out = vec![];
             for id in photo_ids.iter().filter(|id| seen.insert(id.as_str())) {
                 out.push(
@@ -237,7 +237,8 @@ pub(crate) fn load_items(conn: &Connection, selection: &SelectionSpec) -> Result
             let excluded: HashSet<&str> = excluded_photo_ids.iter().map(String::as_str).collect();
             let rows: Vec<SourceRow> = conn
                 .prepare(&format!(
-                    "SELECT {ROW} JOIN selection_items si ON si.photo_id = p.id WHERE si.token = ?1 AND p.catalog_state = 'active' ORDER BY si.ord"
+                    "SELECT {ROW} JOIN selection_items si ON si.photo_id = p.id WHERE si.token = ?1 AND {} ORDER BY si.ord",
+                    catalog::PHOTO_IN_LIBRARY
                 ))?
                 .query_map([selection_token], map)?
                 .collect::<rusqlite::Result<_>>()?;

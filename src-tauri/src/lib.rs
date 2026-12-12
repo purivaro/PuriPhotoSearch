@@ -66,6 +66,8 @@ domain_commands!(
     cancel_import_preview,
     commit_import,
     list_events,
+    set_event_archived,
+    remove_missing_photos,
     get_event,
     update_event,
     rescan_event,

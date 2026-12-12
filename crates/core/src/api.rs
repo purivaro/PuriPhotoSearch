@@ -35,6 +35,18 @@ enum Command {
 
     ListEvents {
         text: Option<String>,
+        /// true = กิจกรรมที่ถูกนำออกจากคลัง (รายการแยก)
+        #[serde(default)]
+        archived: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetEventArchived {
+        event_id: String,
+        archived: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveMissingPhotos {
+        event_id: String,
     },
     #[serde(rename_all = "camelCase")]
     GetEvent {
@@ -461,6 +473,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "cancel_import_preview",
     "commit_import",
     "list_events",
+    "set_event_archived",
+    "remove_missing_photos",
     "get_event",
     "update_event",
     "rescan_event",
@@ -625,7 +639,9 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         }
         CommitImport(a) => ok(import::commit(app, a)?),
 
-        ListEvents { text } => ok(catalog::list_events(&app.db(), text.as_deref())?),
+        ListEvents { text, archived } => ok(catalog::list_events(&app.db(), text.as_deref(), archived)?),
+        SetEventArchived { event_id, archived } => ok(catalog::set_event_archived(app, &event_id, archived)?),
+        RemoveMissingPhotos { event_id } => ok(catalog::remove_missing_photos(app, &event_id)?),
         GetEvent { event_id } => {
             review::ensure_matches(app)?;
             ok(catalog::get_event(&app.db(), &event_id)?)

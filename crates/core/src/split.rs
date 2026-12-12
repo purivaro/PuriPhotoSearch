@@ -85,7 +85,7 @@ fn person_faces(conn: &Connection, person_id: &str, photo_ids: &[String]) -> Res
              JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id
              LEFT JOIN face_assignments a ON a.face_id = f.id AND a.revoked_at IS NULL
              LEFT JOIN temp.ai_matches m ON m.face_id = f.id
-             WHERE p.catalog_state = 'active' AND p.id IN ({marks})
+             WHERE p.catalog_state = 'active' AND e.catalog_state = 'active' AND p.id IN ({marks})
                AND (a.person_id = ?1 OR (a.id IS NULL AND m.person_id = ?1))"
         );
         let args = std::iter::once(person_id).chain(chunk.iter().map(String::as_str));
