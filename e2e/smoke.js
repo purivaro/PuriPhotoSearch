@@ -252,6 +252,26 @@
       await waitFor(() => tids('group-member').length === 2 && text(tids('group-item')[0]).endsWith('2'), 'สมาชิกสองคน');
       await waitFor(() => text(tid('group-ungrouped')).endsWith('0'), 'ไม่เหลือคนที่ยังไม่จัดกลุ่ม');
       await stage('groups-members');
+      // ค้นรูปตามกลุ่ม (DECISIONS ข้อ 61): "ดูรูปของกลุ่มนี้" → หน้าค้นหามีป้ายกลุ่ม ได้รูปที่มีสมาชิกคนใดคนหนึ่ง (คุณกานต์ 2 รูป คุณเมย์อยู่ในรูปเดียวกันหนึ่งรูป = 2 รูป)
+      {
+        await click(await see('group-search-photos'), 'ดูรูปของกลุ่มนี้');
+        await waitFor(() => location.hash.startsWith('#/search') && location.hash.includes(`g=${teamId}`), 'หน้าค้นหาพร้อมตัวกรองกลุ่มใน URL');
+        const chip = await see('search-group-chip', 'ป้ายกลุ่มในตัวกรอง');
+        expect(text(chip).includes('ทีมงาน (2)'), `ป้ายกลุ่ม: ${text(chip)}`);
+        await waitFor(() => text(tid('search-total')) === 'พบ 2 รูป', 'รูปของสมาชิกในกลุ่ม 2 รูป');
+        expect(tids('photo-card').length === 2 && photoCard('IMG_0248.jpg'), 'ผลเป็นรูปที่มีคุณกานต์หรือคุณเมย์');
+        // ตัวเลือกกลุ่มพิมพ์ค้นได้ และกลุ่มที่เลือกไว้ถูกติ๊ก
+        await click(tid('search-add-group'), 'เพิ่มกลุ่ม');
+        await type(await see('search-group-input'), 'ทีม');
+        const option = await waitFor(() => tids('search-group-option').length === 1 && tids('search-group-option')[0], 'ค้นแล้วเหลือกลุ่มทีมงาน');
+        expect(option.querySelector('input').checked && text(option).includes('2 คน'), `ตัวเลือกกลุ่ม: ${text(option)}`);
+        await stage('search-group');
+        // เอาเครื่องหมายออก = เลิกกรองตามกลุ่ม ผลกลับเป็นทั้งคลัง
+        await click(option.querySelector('input'), 'เอากลุ่มออกจากตัวกรอง');
+        await waitFor(() => !tid('search-group-chip') && text(tid('search-total')).startsWith('รูปทั้งหมดในคลัง'), 'เลิกกรองตามกลุ่มแล้ว');
+        location.hash = `#/people/groups?group=${teamId}`;
+        await waitFor(() => tid('group-pane')?.dataset.groupId === teamId && tids('group-member').length === 2, 'กลับมาที่กลุ่มทีมงาน');
+      }
       // นำคุณกานต์ออก: บุคคลยังอยู่
       const kanRow = () => tids('group-member').find((r) => r.dataset.personId === kan.id);
       await click(tid('group-member-check', kanRow()), 'เลือกคุณกานต์');

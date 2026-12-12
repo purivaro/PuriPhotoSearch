@@ -243,6 +243,8 @@ export interface SearchParams {
   text?: string;
   personIds: Id[];
   personMode: PersonMode;
+  /** รูปที่มีสมาชิกของกลุ่มใดกลุ่มหนึ่งที่เลือก (ไม่นับคนที่เก็บออกจากรายชื่อ) — ใช้ร่วมกับ personIds แบบ "และ" */
+  groupIds?: Id[];
   eventIds: Id[];
   date?: {
     field: 'photo_taken' | 'event_date';

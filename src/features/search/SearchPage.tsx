@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Calendar, Folder, ScanSearch, Search, SearchX, UserPlus, X } from 'lucide-react';
+import { Calendar, Folder, ScanSearch, Search, SearchX, UserPlus, UsersRound, X } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, Spinner } from '@/components/ui/Feedback';
@@ -14,7 +14,7 @@ import { PhotoResults } from '@/features/photos/PhotoResults';
 import { cn } from '@/lib/cn';
 import { formatCount, formatThaiDate } from '@/lib/format';
 import type { PersonMode, SearchParams } from '@/lib/ipc/types';
-import { PHOTO_PAGE_SIZE, useCapabilities, useEvents, usePeople } from '@/lib/queries';
+import { PHOTO_PAGE_SIZE, useCapabilities, useEvents, useGroups, usePeople } from '@/lib/queries';
 import { DEFAULT_FILTERS, filterIdentity, filtersToQuery, filtersToSearch, hasActiveFilters, hasDateFilter, parseFilters, type SearchFilters } from './searchParams';
 
 const CHIP = 'inline-flex h-9 items-center gap-1.5 rounded-full border border-brand-line bg-brand-soft pr-1 text-sm font-semibold text-action';
@@ -45,6 +45,8 @@ export function SearchPage() {
   const personById = useMemo(() => new Map((people.data ?? []).map((p) => [p.id, p])), [people.data]);
   const active = hasActiveFilters(filters);
   const dateActive = hasDateFilter(filters);
+  // ค้นตามคน = เลือกบุคคลหรือกลุ่ม: ผลขึ้นกับใบหน้าที่ยืนยัน/ที่ AI จัดให้ และความครอบคลุมของการวิเคราะห์
+  const byPeople = filters.personIds.length > 0 || filters.groupIds.length > 0;
   const clearAll = () => {
     setText('');
     setParams(filtersToSearch({ ...DEFAULT_FILTERS, sort: filters.sort }), { replace: true });
@@ -138,6 +140,9 @@ export function SearchPage() {
             />
           )}
 
+          <GroupChips selected={filters.groupIds} onChange={(groupIds) => update({ groupIds })} />
+          <GroupFilter selected={filters.groupIds} onChange={(groupIds) => update({ groupIds })} />
+
           <span className="mx-1 h-6 w-px bg-line" aria-hidden />
 
           <EventChips selected={filters.eventIds} onChange={(eventIds) => update({ eventIds })} />
@@ -186,9 +191,9 @@ export function SearchPage() {
             <FlagSummary coverage={meta.coverage} />
             <p className="min-w-0 flex-1 text-[13.5px] text-muted" data-testid="search-coverage">
               {[
-                filters.personIds.length > 0 ? (filters.includeAi ? 'รวมรูปที่ AI จัดให้ซึ่งยังไม่มีคนตรวจ (มีรูปประกายกำกับ)' : 'นับเฉพาะใบหน้าที่ยืนยันแล้ว') : null,
+                byPeople ? (filters.includeAi ? 'รวมรูปที่ AI จัดให้ซึ่งยังไม่มีคนตรวจ (มีรูปประกายกำกับ)' : 'นับเฉพาะใบหน้าที่ยืนยันแล้ว') : null,
                 // ค้นตามคนขณะที่ยังวิเคราะห์ใบหน้าไม่ครบ: บอกความครอบคลุมภายในขอบเขตที่ค้นอยู่ ไม่ใช่ทั้งคลัง
-                filters.personIds.length > 0 && meta.coverage && meta.coverage.facesPending > 0
+                byPeople && meta.coverage && meta.coverage.facesPending > 0
                   ? `วิเคราะห์ใบหน้าแล้ว ${formatCount(meta.coverage.facesAnalyzed)} จาก ${formatCount(meta.coverage.eligiblePhotos)} รูปในขอบเขตนี้ ผลอาจยังไม่ครบ`
                   : null,
                 meta.coverage && meta.coverage.thumbnailsPending > 0
@@ -218,6 +223,7 @@ export function SearchPage() {
                 [
                   filters.text.trim() ? `คำค้น “${filters.text.trim()}”` : null,
                   filters.personIds.length ? `${filters.personIds.length} บุคคล (${filters.personIds.length > 1 ? (filters.personMode === 'all' ? 'ต้องมีทุกคนในภาพเดียวกัน' : 'มีคนใดคนหนึ่ง') : 'ยืนยันแล้ว'})` : null,
+                  filters.groupIds.length ? `${filters.groupIds.length} กลุ่ม (มีสมาชิกคนใดคนหนึ่ง)` : null,
                   filters.eventIds.length ? `${filters.eventIds.length} กิจกรรม` : null,
                   dateActive ? dateLabel : null,
                   filters.faceFilter !== 'any' ? 'สถานะใบหน้าที่เลือก' : null,
@@ -295,6 +301,81 @@ export function DateFilter({ filters, onChange }: { filters: DateFields; onChang
             ล้างช่วงวันที่
           </Button>
         )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** กลุ่มบุคคลที่เลือกเป็นตัวกรอง แต่ละอันเอาออกได้ */
+function GroupChips({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+  const groups = useGroups();
+  const groupById = useMemo(() => new Map((groups.data ?? []).map((g) => [g.id, g])), [groups.data]);
+  return (
+    <>
+      {selected.map((id) => {
+        const group = groupById.get(id);
+        return (
+          <span key={id} className={cn(CHIP, 'pl-3')} data-testid="search-group-chip" data-group-id={id}>
+            <UsersRound className="size-3.5" aria-hidden />
+            <span className="max-w-[180px] truncate">{group ? `${group.name} (${formatCount(group.memberCount)})` : groups.isPending ? 'กำลังโหลด…' : 'กลุ่มที่ไม่พบในคลัง'}</span>
+            <button type="button" aria-label={`เอากลุ่ม ${group?.name ?? 'นี้'} ออกจากตัวกรอง`} onClick={() => onChange(selected.filter((g) => g !== id))} className="flex size-7 items-center justify-center rounded-full hover:bg-brand-line/50">
+              <X className="size-3.5" aria-hidden />
+            </button>
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+/** เลือกกลุ่มบุคคลเป็นตัวกรอง: พิมพ์ค้นชื่อกลุ่มได้ เลือกหลายกลุ่ม = มีสมาชิกของกลุ่มใดกลุ่มหนึ่ง (DECISIONS ข้อ 61) */
+function GroupFilter({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+  const [text, setText] = useState('');
+  const groups = useGroups();
+  const term = text.trim().toLocaleLowerCase();
+  const list = (groups.data ?? []).filter((group) => !term || group.name.toLocaleLowerCase().includes(term));
+  const none = groups.isSuccess && groups.data.length === 0;
+  return (
+    <Popover onOpenChange={(open) => !open && setText('')}>
+      <PopoverTrigger asChild>
+        <Button size="sm" icon={<UsersRound className="size-4" aria-hidden />} className="h-9 rounded-full" data-testid="search-add-group">
+          {selected.length ? 'เพิ่มกลุ่ม' : 'กลุ่ม'}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[300px]" aria-label="กรองตามกลุ่มบุคคล">
+        {!none && (
+          <div className="border-b border-line p-2">
+            <TextInput autoFocus aria-label="ค้นชื่อกลุ่ม" value={text} onChange={(e) => setText(e.target.value)} placeholder="ค้นชื่อกลุ่ม" className="h-9" data-testid="search-group-input" />
+          </div>
+        )}
+        {groups.isError ? (
+          <ErrorState compact error={groups.error} onRetry={() => void groups.refetch()} />
+        ) : none ? (
+          <div className="px-4 py-5 text-center">
+            <p className="text-sm font-semibold text-ink">ยังไม่มีกลุ่มบุคคล</p>
+            <p className="mt-1 text-[13px] text-muted">จัดคนเป็นกลุ่ม (เช่น ทีมงาน วิทยากร) แล้วค้นรูปของทั้งกลุ่มได้ในครั้งเดียว</p>
+            <Link to="/people/groups" className="mt-3 inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-3.5 text-sm font-semibold text-ink hover:bg-sunken">
+              ไปหน้าจัดกลุ่ม
+            </Link>
+          </div>
+        ) : (
+          <ul className="scroll-thin max-h-[280px] overflow-y-auto p-1.5">
+            {list.length === 0 && <li className="px-3 py-4 text-center text-[13.5px] text-muted">{groups.isPending ? 'กำลังโหลด…' : `ไม่พบกลุ่ม “${text.trim()}”`}</li>}
+            {list.map((group) => {
+              const checked = selected.includes(group.id);
+              return (
+                <li key={group.id}>
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-sunken" data-testid="search-group-option" data-group-id={group.id}>
+                    <input type="checkbox" className="size-4 shrink-0 accent-[var(--action)]" checked={checked} onChange={() => onChange(checked ? selected.filter((id) => id !== group.id) : [...selected, group.id])} />
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{group.name}</span>
+                    <span className="shrink-0 text-[12.5px] text-muted">{formatCount(group.memberCount)} คน</span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {!none && <p className="border-t border-line px-3 py-2 text-[12.5px] text-muted">รูปที่มีสมาชิกของกลุ่มคนใดคนหนึ่ง · เลือกหลายกลุ่ม = กลุ่มใดกลุ่มหนึ่ง · ไม่นับคนที่เก็บออกจากรายชื่อ</p>}
       </PopoverContent>
     </Popover>
   );

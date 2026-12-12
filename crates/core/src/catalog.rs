@@ -329,6 +329,8 @@ pub struct SearchParams {
     pub text: Option<String>,
     pub person_ids: Vec<String>,
     pub person_mode: Option<String>,
+    /// รูปที่มีสมาชิกของกลุ่มใดกลุ่มหนึ่งที่เลือก (DECISIONS ข้อ 61) — ใช้ร่วมกับ `person_ids` แบบ "และ"
+    pub group_ids: Vec<String>,
     pub event_ids: Vec<String>,
     pub date: Option<DateFilter>,
     pub face_filter: Option<String>,
@@ -586,6 +588,28 @@ fn build_filter(p: &SearchParams) -> Result<Filter> {
                 let cond = has_any(&mut f, std::slice::from_ref(id));
                 f.sql.push_str(&format!(" AND {cond}"));
             }
+        }
+    }
+
+    let groups = dedup(&p.group_ids);
+    if groups.len() > 20 {
+        return Err(AppError::invalid("เลือกกลุ่มได้ไม่เกิน 20 กลุ่มต่อการค้นหา"));
+    }
+    if !groups.is_empty() {
+        // สมาชิกที่นับ = ชุดเดียวกับจำนวนสมาชิกที่หน้าจัดกลุ่มแสดง (ไม่รวมคนที่เก็บออกจากรายชื่อ)
+        // หลายกลุ่ม = กลุ่มใดกลุ่มหนึ่ง เหมือนหลายกิจกรรม · กลุ่มที่ไม่มีแล้วหรือไม่มีสมาชิก = ไม่มีรูปใดผ่าน
+        let list = groups.iter().map(|id| f.arg(id.clone())).collect::<Vec<_>>().join(", ");
+        let members = format!(
+            "SELECT pg.person_id FROM person_groups pg JOIN persons gp ON gp.id = pg.person_id
+             WHERE pg.group_id IN ({list}) AND gp.catalog_state = 'active'"
+        );
+        let confirmed = format!("EXISTS (SELECT 1 {CONFIRMED_ON_PHOTO} AND a.person_id IN ({members}))");
+        if p.include_suggested {
+            f.sql.push_str(&format!(
+                " AND ({confirmed} OR EXISTS (SELECT 1 {AI_ON_PHOTO} AND m.person_id IN ({members})))"
+            ));
+        } else {
+            f.sql.push_str(&format!(" AND {confirmed}"));
         }
     }
 

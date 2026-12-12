@@ -246,6 +246,16 @@ fn ai_matches_count_as_the_persons_photos_until_the_user_says_no() {
         5
     );
 
+    // ค้นตามกลุ่ม (ข้อ 61): นับรูปที่ AI จัดให้สมาชิกเมื่อขอรวม เหมือนค้นตามบุคคล
+    let team = lib.call("create_group", json!({ "name": "ทีมงาน" }))["id"].clone();
+    lib.call("add_group_members", json!({ "groupId": team, "personIds": [kan] }));
+    assert_eq!(lib.filenames(json!({ "groupIds": [team] })), ["a1.jpg"]);
+    assert_eq!(
+        lib.filenames(json!({ "groupIds": [team], "includeSuggested": true, "sort": "filename" })),
+        ["a1.jpg", "a2.jpg", "a3.jpg"]
+    );
+    lib.call("delete_group", json!({ "groupId": team }));
+
     // หน้ากิจกรรม (แต่งตามคน — DECISIONS ข้อ 32): คนในงานนับรูปที่ AI จัดให้ด้วย บอกว่ายังไม่แต่งกี่รูป คนที่ปักหมุดขึ้นก่อน
     let event_id = lib.call("list_events", json!({}))[0]["id"].clone();
     let people_of = || lib.call("get_event", json!({ "eventId": event_id }))["people"].clone();
