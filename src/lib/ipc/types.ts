@@ -200,6 +200,8 @@ export interface RemoveMissingResult {
   removed: number;
   /** รูปที่เคยถูกทำเครื่องหมายว่าไฟล์หาย แต่ตอนนี้พบไฟล์แล้ว — ยังอยู่ในคลัง */
   foundAgain: number;
+  /** รูปที่ตรวจไม่ได้ว่าไฟล์ยังอยู่หรือไม่ (เช่นไม่มีสิทธิ์อ่าน) — ไม่ถูกนำออก */
+  unchecked: number;
   remaining: number;
 }
 

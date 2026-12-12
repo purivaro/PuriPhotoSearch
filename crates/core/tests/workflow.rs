@@ -761,6 +761,11 @@ fn removing_an_event_hides_it_everywhere_keeps_names_and_adding_the_folder_again
             "create_manual_face",
             json!({ "requestId": new_id(), "photoId": photo_in_gone, "bbox": { "x": 0.3, "y": 0.1, "w": 0.2, "h": 0.3 }, "personId": a }),
         ),
+        ("save_photo_edit", json!({ "photoId": photo_in_gone, "settings": { "rotate": 90 } })),
+        (
+            "preview_export",
+            json!({ "selection": { "kind": "explicit", "photoIds": [photo_in_gone] }, "destination": lib.tmp.path() }),
+        ),
     ] {
         assert_eq!(lib.try_call(cmd, args).unwrap_err().code, "NOT_FOUND", "{cmd} กับของที่ถูกนำออก");
     }
@@ -859,11 +864,64 @@ fn removing_missing_photos_checks_the_disk_and_a_returned_file_comes_back_with_i
     assert_eq!(back["faces"][0]["person"]["id"], json!(b));
     assert_eq!(lib.count("SELECT COUNT(*) FROM photos"), 4, "ไม่สร้างรูปซ้ำ");
 
+    // ไฟล์ที่ตำแหน่งเดิมขนาดเท่าเดิมแต่เนื้อหาเปลี่ยน (ถูกแก้จริง): ยังนับเป็นเนื้อหาเปลี่ยน ได้ revision ใหม่ตามเดิม
+    let revisions = lib.count("SELECT COUNT(*) FROM photo_revisions");
+    let mut edited = std::fs::read(root.join("only_b.jpg")).unwrap();
+    let last = edited.len() - 3;
+    edited[last] ^= 0x55;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(root.join("only_b.jpg"), &edited).unwrap();
+    rescan();
+    assert_eq!(lib.count("SELECT COUNT(*) FROM photo_revisions"), revisions + 1, "ไฟล์ที่ถูกแก้ไม่ถูกมองว่าเป็นไฟล์เดิม");
+
     // โฟลเดอร์หายทั้งโฟลเดอร์: แยกไม่ออกจากไดรฟ์ที่ถอดไว้ — ไม่นำรูปใดออก บอกให้ใช้การนำกิจกรรมออกแทน
     std::fs::rename(&root, lib.tmp.path().join("moved-folder")).unwrap();
     let refused = lib.try_call("remove_missing_photos", json!({ "eventId": event })).unwrap_err();
     assert_eq!(refused.code, "SOURCE_UNAVAILABLE");
     assert!(refused.message.contains("นำกิจกรรมออกจากคลัง"), "{}", refused.message);
+    assert_eq!(lib.query(json!({}))["total"], 3);
+}
+
+/// "อ่านไม่ได้" ไม่ใช่ "ไม่มีไฟล์": โฟลเดอร์ย่อยที่แอปไม่มีสิทธิ์เข้า ตรวจไฟล์ข้างในไม่ได้ — รูปในนั้นต้องไม่ถูกนำออก (DECISIONS ข้อ 62)
+#[cfg(unix)]
+#[test]
+fn photos_whose_files_cannot_be_checked_are_never_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-11-20 งานสองโฟลเดอร์");
+    write_jpeg(&root.join("top.jpg"), 1);
+    write_jpeg(&root.join("locked/inside_a.jpg"), 2);
+    write_jpeg(&root.join("locked/inside_b.jpg"), 3);
+    lib.import(&root, "single_event", |_| true);
+    let event = lib.call("list_events", json!({}))[0]["id"].clone();
+    assert_eq!(lib.query(json!({}))["total"], 3);
+
+    let locked = root.join("locked");
+    let mode = std::fs::metadata(&locked).unwrap().permissions().mode();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // เครื่องที่รันเทสต์ด้วยสิทธิ์ผู้ดูแล (root) อ่านได้ทุกอย่าง: ข้ามส่วนที่ต้องอาศัยการถูกปฏิเสธสิทธิ์
+    let denied = std::fs::read_dir(&locked).is_err();
+    let result = lib.try_call("remove_missing_photos", json!({ "eventId": event }));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+    let result = result.unwrap();
+    if denied {
+        assert_eq!(
+            (&result["removed"], &result["unchecked"], &result["remaining"]),
+            (&json!(0), &json!(2), &json!(3)),
+            "ตรวจไม่ได้สองรูป ไม่นำออกสักรูป"
+        );
+    }
+    assert_eq!(lib.query(json!({}))["total"], 3);
+
+    // โฟลเดอร์ของกิจกรรมเองอ่านไม่ได้: ปฏิเสธทั้งคำสั่ง เหมือนไม่พบโฟลเดอร์
+    let root_mode = std::fs::metadata(&root).unwrap().permissions().mode();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = std::fs::read_dir(&root).is_err();
+    let refused = lib.try_call("remove_missing_photos", json!({ "eventId": event }));
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(root_mode)).unwrap();
+    if denied {
+        assert_eq!(refused.unwrap_err().code, "SOURCE_UNAVAILABLE");
+    }
     assert_eq!(lib.query(json!({}))["total"], 3);
 }
 

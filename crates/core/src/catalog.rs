@@ -297,12 +297,14 @@ pub struct RemoveMissingResult {
     pub removed: usize,
     /// รูปที่เคยถูกทำเครื่องหมายว่าไฟล์หาย แต่ตอนนี้พบไฟล์แล้ว — ยังอยู่ในคลัง
     pub found_again: usize,
+    /// รูปที่ตรวจไม่ได้ว่าไฟล์ยังอยู่หรือไม่ (เช่นไม่มีสิทธิ์อ่านโฟลเดอร์ย่อย) — ไม่ถูกนำออก
+    pub unchecked: usize,
     /// รูปที่เหลือในกิจกรรม
     pub remaining: i64,
 }
 
 /// นำรูปที่ไฟล์ถูกลบไปแล้วออกจากคลัง (DECISIONS ข้อ 62) — ตรวจไฟล์ของทุกรูปในกิจกรรม**ตอนนี้** ไม่เชื่อผลตรวจครั้งก่อน:
-/// นำออกเฉพาะรูปที่ไม่พบไฟล์ · รูปที่พบไฟล์ไม่ถูกนำออกเด็ดขาด · ไม่ลบไฟล์ ใบหน้า หรือคำยืนยัน
+/// นำออกเฉพาะรูปที่**ยืนยันได้ว่าไม่มีไฟล์** · รูปที่พบไฟล์ และรูปที่ตรวจไม่ได้ (อ่านไม่ได้ ≠ ไม่มี) ไม่ถูกนำออกเด็ดขาด · ไม่ลบไฟล์ ใบหน้า หรือคำยืนยัน
 /// ทำได้เมื่อโฟลเดอร์ของกิจกรรมยังเปิดได้เท่านั้น: โฟลเดอร์หายทั้งโฟลเดอร์แยกไม่ออกจากไดรฟ์ที่ถอดไว้ (ใช้การนำกิจกรรมออกแทน)
 /// ไฟล์กลับมาที่เดิม → "ตรวจรูปใหม่" นำรูปกลับเข้าคลังพร้อมใบหน้าและชื่อเดิม (`jobs::register_file`)
 pub fn remove_missing_photos(app: &App, event_id: &str) -> Result<RemoveMissingResult> {
@@ -317,7 +319,8 @@ pub fn remove_missing_photos(app: &App, event_id: &str) -> Result<RemoveMissingR
             )
             .optional()?
             .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
-        if folder.is_empty() || !Path::new(&folder).is_dir() {
+        // ต้องอ่านรายการในโฟลเดอร์ได้จริง: โฟลเดอร์ที่มองเห็นแต่ไม่มีสิทธิ์อ่าน ตรวจไฟล์ข้างในไม่ได้
+        if folder.is_empty() || std::fs::read_dir(&folder).is_err() {
             return Err(AppError::new(
                 "SOURCE_UNAVAILABLE",
                 "ไม่พบโฟลเดอร์ของกิจกรรมนี้ จึงแยกไม่ออกว่ารูปถูกลบหรือไดรฟ์ไม่ได้ต่ออยู่ — ต่อไดรฟ์กลับแล้วลองใหม่ หรือถ้าลบทั้งโฟลเดอร์ไปแล้ว ใช้ “นำกิจกรรมออกจากคลัง”",
@@ -332,14 +335,22 @@ pub fn remove_missing_photos(app: &App, event_id: &str) -> Result<RemoveMissingR
             .query_map([event_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let tx = conn.transaction()?;
-        let (mut removed, mut found_again) = (0, 0);
+        let (mut removed, mut found_again, mut unchecked) = (0, 0, 0);
         for (photo_id, path, available) in &photos {
-            if Path::new(path).exists() {
-                if !available {
-                    tx.execute("UPDATE photo_locations SET available = 1 WHERE photo_id = ?1", [photo_id])?;
-                    found_again += 1;
+            match Path::new(path).try_exists() {
+                Ok(true) => {
+                    if !available {
+                        tx.execute("UPDATE photo_locations SET available = 1 WHERE photo_id = ?1", [photo_id])?;
+                        found_again += 1;
+                    }
+                    continue;
                 }
-                continue;
+                // ถามระบบไฟล์ไม่สำเร็จ (ไม่มีสิทธิ์ · ไดรฟ์มีปัญหา): ไม่รู้ว่าไฟล์อยู่หรือไม่ จึงไม่นำออก
+                Err(_) => {
+                    unchecked += 1;
+                    continue;
+                }
+                Ok(false) => {}
             }
             tx.execute(
                 "UPDATE photos SET catalog_state = 'archived', record_version = record_version + 1 WHERE id = ?1",
@@ -360,7 +371,7 @@ pub fn remove_missing_photos(app: &App, event_id: &str) -> Result<RemoveMissingR
             db::bump_revision(&tx)?;
         }
         tx.commit()?;
-        RemoveMissingResult { removed, found_again, remaining }
+        RemoveMissingResult { removed, found_again, unchecked, remaining }
     };
     app.notify(&["events", "photos", "people"]);
     Ok(result)

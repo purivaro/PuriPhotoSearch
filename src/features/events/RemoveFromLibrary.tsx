@@ -53,7 +53,10 @@ export function useRemoveFromLibrary(event: EventSummary) {
       setAsking(null);
       invalidatePeopleData(qc);
       const found = result.foundAgain > 0 ? ` · พบไฟล์ของอีก ${formatCount(result.foundAgain)} รูปแล้ว จึงไม่ได้นำออก` : '';
-      if (result.removed > 0) toast.success(`นำ ${formatCount(result.removed)} รูปที่ไม่พบไฟล์ออกจากคลังแล้ว เหลือ ${formatCount(result.remaining)} รูป${found}`);
+      // อ่านไม่ได้ ≠ ไม่มีไฟล์: บอกให้รู้ว่ามีรูปที่แอปตรวจไม่ได้และไม่ได้แตะ
+      const unchecked = result.unchecked > 0 ? ` · ตรวจไฟล์ของ ${formatCount(result.unchecked)} รูปไม่ได้ (อาจไม่มีสิทธิ์อ่าน) จึงไม่ได้นำออก` : '';
+      if (result.removed > 0) toast.success(`นำ ${formatCount(result.removed)} รูปที่ไม่พบไฟล์ออกจากคลังแล้ว เหลือ ${formatCount(result.remaining)} รูป${found}${unchecked}`);
+      else if (result.unchecked > 0) toast.warning(`ไม่ได้นำรูปใดออก${unchecked}${found}`);
       else toast.info(`ไม่มีรูปที่ไฟล์หาย ไฟล์ของทุกรูปในกิจกรรมนี้อยู่ครบ${found}`);
     },
     onError: (error) => {
