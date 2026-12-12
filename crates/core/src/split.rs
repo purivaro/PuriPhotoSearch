@@ -276,7 +276,7 @@ pub fn split(app: &App, a: SplitArgs) -> Result<SplitResult> {
                     if had == 1 {
                         restored_rejections.push(face_id.clone());
                     }
-                    faces::assign_one(&tx, face_id, dest, "user_split", &op)?
+                    faces::assign_one(&tx, face_id, dest, "user_split", &op)?;
                 }
                 None => {
                     tx.execute(
@@ -347,7 +347,8 @@ fn person_exists(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM persons WHERE id = ?1)", [id], |r| r.get(0))?)
 }
 
-/// ย้อนรายการที่บันทึกไว้: การแยกใบหน้า (`split_faces`) และการรวมบุคคล (`merge_persons` — กติกาอยู่ที่ [`people::undo_merge`])
+/// ย้อนรายการที่บันทึกไว้: การแยกใบหน้า (`split_faces`) · การรวมบุคคล (`merge_persons` — กติกาอยู่ที่ [`people::undo_merge`]) ·
+/// การแก้ใบหน้า (`assign_faces` `unassign_faces` `ignore_faces` — [`faces::undo_edit`])
 ///
 /// ย้อนไม่ได้ตอบ `VERSION_CONFLICT` และไม่เปลี่ยนอะไร (ไม่ย้อนครึ่งชุด) · ย้อนซ้ำได้ผลเดิม
 pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
@@ -361,7 +362,8 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
             .optional()?
             .ok_or_else(|| AppError::not_found("รายการที่จะย้อน"))?;
         let merge = kind == people::MERGE_KIND;
-        if kind != KIND && !merge {
+        let face_edit = faces::undoable_kind(&kind);
+        if kind != KIND && !merge && !face_edit {
             return Err(AppError::invalid("รายการนี้ย้อนจากที่นี่ไม่ได้"));
         }
         let done: Option<String> = tx
@@ -383,6 +385,8 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
                 removed_person: false,
                 restored_people: people::undo_merge(&tx, operation_id, &summary)?,
             }
+        } else if face_edit {
+            faces::undo_edit(&tx, &kind, operation_id, &summary, &undo_op, &now)?
         } else {
             undo_split(&tx, operation_id, &summary, &undo_op, &now)?
         };
@@ -401,6 +405,26 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
     }
     app.notify(&["people", "photos"]);
     Ok(result)
+}
+
+/// นำบุคคลที่รายการหนึ่งสร้างขึ้นออก เมื่อยังไม่ถูกใช้ทำอย่างอื่น (แก้ข้อมูล ใบหน้าอื่น ใบหน้าตัวอย่าง กลุ่ม หมุด) — ไม่ต้องค้างไว้ในรายชื่อ
+/// เรียกหลังถอนคำยืนยันของรายการนั้นแล้ว · คืน true เมื่อนำออก
+pub(crate) fn remove_untouched_person(tx: &Connection, person_id: &str, operation_id: &str) -> Result<bool> {
+    let untouched: bool = tx.query_row(
+        "SELECT pe.record_version = 1
+           AND NOT EXISTS(SELECT 1 FROM face_assignments a WHERE a.person_id = pe.id AND a.operation_id IS NOT ?2)
+           AND NOT EXISTS(SELECT 1 FROM person_reference_samples s WHERE s.person_id = pe.id)
+           AND NOT EXISTS(SELECT 1 FROM person_groups g WHERE g.person_id = pe.id)
+           AND NOT EXISTS(SELECT 1 FROM pinned_persons p WHERE p.person_id = pe.id)
+         FROM persons pe WHERE pe.id = ?1",
+        params![person_id, operation_id],
+        |r| r.get(0),
+    )?;
+    if untouched {
+        tx.execute("DELETE FROM face_assignments WHERE person_id = ?1", [person_id])?;
+        tx.execute("DELETE FROM persons WHERE id = ?1", [person_id])?;
+    }
+    Ok(untouched)
 }
 
 /// ย้อนการแยกใบหน้า — ทั้งชุดหรือไม่ย้อนเลย: ถ้าใบหน้าใดถูกแก้ต่อหลังรายการนั้น (ยืนยันเป็นคนอื่น เอาชื่อออก ไม่ใช่ใบหน้า)
@@ -499,25 +523,10 @@ fn undo_split(tx: &Connection, operation_id: &str, summary: &str, undo_op: &str,
             params![record.person_id, cover],
         )?;
     }
-    // บุคคลที่รายการนี้สร้างขึ้นและยังไม่ถูกใช้ทำอย่างอื่น (แก้ข้อมูล ใบหน้าอื่น ใบหน้าตัวอย่าง กลุ่ม หมุด) ไม่ต้องค้างไว้
-    let mut removed_person = false;
-    if let (true, Some(dest)) = (record.created_person, &record.destination_id) {
-        let untouched: bool = tx.query_row(
-            "SELECT pe.record_version = 1
-               AND NOT EXISTS(SELECT 1 FROM face_assignments a WHERE a.person_id = pe.id AND a.operation_id IS NOT ?2)
-               AND NOT EXISTS(SELECT 1 FROM person_reference_samples s WHERE s.person_id = pe.id)
-               AND NOT EXISTS(SELECT 1 FROM person_groups g WHERE g.person_id = pe.id)
-               AND NOT EXISTS(SELECT 1 FROM pinned_persons p WHERE p.person_id = pe.id)
-             FROM persons pe WHERE pe.id = ?1",
-            params![dest, operation_id],
-            |r| r.get(0),
-        )?;
-        if untouched {
-            tx.execute("DELETE FROM face_assignments WHERE person_id = ?1", [dest])?;
-            tx.execute("DELETE FROM persons WHERE id = ?1", [dest])?;
-            removed_person = true;
-        }
-    }
+    let removed_person = match (record.created_person, &record.destination_id) {
+        (true, Some(dest)) => remove_untouched_person(tx, dest, operation_id)?,
+        _ => false,
+    };
     Ok(UndoResult {
         operation_id: operation_id.to_string(),
         restored: record.face_ids.len(),

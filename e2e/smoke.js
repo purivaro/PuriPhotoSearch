@@ -376,27 +376,86 @@
       expect(kanNow.confirmedPhotoCount === 2 && mayNow.confirmedPhotoCount === 1, `รูปของสองคนกลับเป็นอย่างเดิม ${kanNow.confirmedPhotoCount}/${mayNow.confirmedPhotoCount}`);
       await stage('edit-history', { rows: tids('edit-row').map((r) => text(tid('edit-row-title', r))) });
 
-      // ย้อนไม่ได้: ย้ายใบหน้าของคุณกานต์ไปรอตั้งชื่อ แล้วมีคนใส่ชื่อคุณเมย์ให้ใบนั้น — แอปต้องไม่ย้อน บอกเหตุผล และไม่เปลี่ยนอะไร
+      // ย้ายใบหน้าของคุณกานต์ไปรอตั้งชื่อ แล้วมีคนใส่ชื่อคุณเมย์ให้ใบนั้น: รายการของการย้ายบอกว่าใบหน้าถูกแก้ต่อ ไม่มีปุ่มย้อน (DECISIONS ข้อ 60)
       const kanFace = (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.find((f) => f.person?.displayName === 'คุณกานต์').id;
       const moved = await rpc('split_faces', { requestId: crypto.randomUUID(), personId: kan.id, faceIds: [kanFace], destination: { kind: 'unnamed' } });
       await rpc('assign_faces', { requestId: crypto.randomUUID(), faceIds: [kanFace], personId: may.id });
-      const movedRow = await waitFor(() => rowOf(moved.operationId), 'แถวของการย้ายใบหน้า');
+      const movedRow = await waitFor(() => rowOf(moved.operationId)?.dataset.undo === 'unavailable' && rowOf(moved.operationId), 'แถวของการย้ายใบหน้าที่ถูกแก้ต่อ');
       expect(text(tid('edit-row-title', movedRow)) === 'ย้าย 1 ใบหน้าออกจาก คุณกานต์ ไปรอตั้งชื่อ', `ประโยคของการย้าย: ${text(tid('edit-row-title', movedRow))}`);
-      await click(tid('edit-row-undo', movedRow), 'ย้อนการย้าย');
-      const ask = await waitFor(() => all('[role="alertdialog"], [role="dialog"]').find((d) => text(d).includes('คืน 1 ใบหน้าให้ คุณกานต์?')), 'หน้าต่างถามยืนยันการคืนใบหน้า');
-      await click(all('button', ask).find((b) => text(b) === 'คืนใบหน้า'), 'คืนใบหน้า');
+      expect(movedRow.dataset.undoBlocked === 'edited' && !tid('edit-row-undo', movedRow) && text(tid('edit-row-unavailable', movedRow)).includes('ถูกแก้ต่อ'), `การย้ายที่ถูกแก้ต่อ: ${text(movedRow)}`);
+
+      // ย้อนไม่ได้ที่รายการบอกล่วงหน้าไม่ได้: เอาชื่อคุณเมย์ออกจากใบนั้น แล้วแจ้งว่าใบนั้นไม่ใช่คุณเมย์ — กดย้อนแล้วแอปต้องไม่ย้อน บอกเหตุผล และไม่เปลี่ยนอะไร
+      const removed = await rpc('unassign_faces', { faceIds: [kanFace] });
+      await rpc('reject_suggestions', { faceIds: [kanFace], personId: may.id });
+      const removedRow = await waitFor(() => rowOf(removed.operationId)?.dataset.undo === 'available' && rowOf(removed.operationId), 'แถวของการเอาชื่อออก');
+      expect(text(tid('edit-row-title', removedRow)) === 'เอาชื่อออกจาก 1 ใบหน้า', `ประโยคของการเอาชื่อออก: ${text(tid('edit-row-title', removedRow))}`);
+      await click(tid('edit-row-undo', removedRow), 'ย้อนการเอาชื่อออก');
+      const ask = await waitFor(() => all('[role="alertdialog"], [role="dialog"]').find((d) => text(d).includes('ใส่ชื่อเดิมคืนให้ 1 ใบหน้า?')), 'หน้าต่างถามยืนยันการใส่ชื่อคืน');
+      await click(all('button', ask).find((b) => text(b) === 'ใส่ชื่อคืน'), 'ใส่ชื่อคืน');
       const refused = await see('edit-history-refused', 'ข้อความว่าย้อนไม่ได้');
-      expect(text(refused).includes('ถูกแก้ต่อหลังการย้ายนี้') && text(refused).includes('ไม่มีอะไรถูกเปลี่ยน'), `เหตุผลที่ย้อนไม่ได้: ${text(refused)}`);
-      const stillMay = (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.find((f) => f.id === kanFace).person?.displayName;
-      expect(stillMay === 'คุณเมย์' && (await rpc('get_person', { personId: kan.id })).confirmedPhotoCount === 1, `ย้อนไม่ได้แล้วข้อมูลไม่เปลี่ยน (${stillMay})`);
+      expect(text(refused).includes('ถูกแก้ต่อหลังรายการนี้') && text(refused).includes('ไม่มีอะไรถูกเปลี่ยน'), `เหตุผลที่ย้อนไม่ได้: ${text(refused)}`);
+      const stillNobody = (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.find((f) => f.id === kanFace).person;
+      expect(stillNobody === null && (await rpc('get_person', { personId: may.id })).confirmedPhotoCount === 1, `ย้อนไม่ได้แล้วข้อมูลไม่เปลี่ยน (${stillNobody?.displayName})`);
       await stage('edit-history-refused', { refused: text(refused) });
       await click(all('button', ask).find((b) => text(b) === 'ยกเลิก'), 'ปิดหน้าต่างถามยืนยัน');
       await waitFor(() => !tid('edit-history-refused'), 'ปิดหน้าต่างแล้ว');
-      expect(rowOf(moved.operationId).dataset.undo === 'available' && tid('edit-row-undo', rowOf(moved.operationId)), 'รายการที่ย้อนไม่สำเร็จยังอยู่ในสถานะเดิม');
+      expect(rowOf(removed.operationId).dataset.undo === 'available' && tid('edit-row-undo', rowOf(removed.operationId)), 'รายการที่ย้อนไม่สำเร็จยังอยู่ในสถานะเดิม');
+      await rpc('restore_suggestions', { faceIds: [kanFace], personId: may.id });
       // คืนสภาพให้ขั้นต่อไป: ใส่ชื่อคุณกานต์กลับให้ใบนั้น
       await rpc('assign_faces', { requestId: crypto.randomUUID(), faceIds: [kanFace], personId: kan.id });
       const back = [await rpc('get_person', { personId: kan.id }), await rpc('get_person', { personId: may.id })].map((p) => `${p.confirmedPhotoCount}/${p.aiPhotoCount}`);
       expect(back.join() === '2/0,1/0', `คืนสภาพก่อนขั้นต่อไป ${back.join()}`);
+    }
+
+    // ── S15/S19: เลิกทำการแก้ใบหน้า (DECISIONS ข้อ 60) — "ไม่ใช่บุคคลนี้" ในตัวดูภาพแล้วกด "เลิกทำ" ได้คำยืนยันเดิมคืน · "ไม่ใช่ใบหน้า" ที่พลาดแถบแจ้งผล ย้อนจากรายการ
+    {
+      const confirmed = async () => [await rpc('get_person', { personId: kan.id }), await rpc('get_person', { personId: may.id })].map((p) => p.confirmedPhotoCount).join('/');
+      const kanFaceOf = async () => (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.find((f) => f.person?.displayName === 'คุณกานต์');
+      const kanFace = (await kanFaceOf()).id;
+      location.hash = `#/people/${kan.id}`;
+      await waitFor(() => location.hash.startsWith(`#/people/${kan.id}`) && photoCard('IMG_0248.jpg'), 'หน้าคุณกานต์พร้อมรูป');
+      await click(tid('photo-card-open', photoCard('IMG_0248.jpg')), 'เปิดรูป IMG_0248.jpg');
+      await see('photo-viewer');
+      const kanRow = () => tids('face-row').find((r) => r.dataset.faceId === kanFace);
+      await click((await waitFor(kanRow, 'แถวใบหน้าของคุณกานต์')).querySelector('button'), 'เลือกใบหน้าของคุณกานต์');
+      await click(await waitFor(() => tid('face-unassign', kanRow()), 'ปุ่มไม่ใช่บุคคลนี้'), 'ไม่ใช่บุคคลนี้');
+      const undoButton = await waitFor(() => {
+        const bar = all('[data-sonner-toast]').find((t) => text(t).includes('เอา คุณกานต์ ออกจากใบหน้านี้แล้ว'));
+        return bar && all('button', bar).find((b) => text(b) === 'เลิกทำ');
+      }, 'ปุ่มเลิกทำหลังเอาชื่อออก');
+      await waitFor(() => kanRow()?.dataset.faceState !== 'confirmed', 'ใบหน้านี้ไม่มีชื่อที่ยืนยันแล้ว');
+      expect((await confirmed()) === '1/1', `เอาชื่อออกแล้วคุณกานต์เหลือหนึ่งรูป ${await confirmed()}`);
+      await stage('face-unassign-toast');
+      await click(undoButton, 'เลิกทำ');
+      await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('คืน คุณกานต์ ให้ใบหน้านี้แล้ว')), 'แถบแจ้งว่าคืนชื่อแล้ว');
+      await waitFor(() => kanRow()?.dataset.faceState === 'confirmed' && text(kanRow()).includes('คุณกานต์'), 'ชื่อคุณกานต์กลับมาที่แถวใบหน้า');
+      expect((await confirmed()) === '2/1', `เลิกทำแล้วรูปของสองคนกลับเป็นอย่างเดิม ${await confirmed()}`);
+      // ชื่อกลับมาด้วยการย้อนรายการเดิม ไม่ใช่การยืนยันใหม่อีกรายการ
+      const latest = (await rpc('list_operations', { limit: 2 })).items;
+      expect(latest[0].kind === 'undo_operation' && latest[0].original?.kind === 'unassign_faces' && latest[1].undo === 'undone', `รายการล่าสุด: ${latest.map((e) => `${e.kind}:${e.undo}`).join(' ')}`);
+      await stage('face-unassign-undone');
+      await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
+      await waitFor(() => !tid('photo-viewer'), 'ปิดตัวดูภาพแล้ว');
+
+      // "ไม่ใช่ใบหน้า" แล้วไม่ได้กดเลิกทำ: กรอบหายจากรูป → ย้อนจากแท็บการแก้ข้อมูล กรอบกลับมาพร้อมชื่อ
+      const ignored = await rpc('ignore_faces', { faceIds: [kanFace] });
+      expect(ignored.undoable === true && !(await kanFaceOf()) && (await confirmed()) === '1/1', 'เอากรอบออกแล้วคุณกานต์ไม่อยู่ในรูปนี้');
+      location.hash = '#/activity?tab=edits';
+      await see('edit-history-list', 'รายการแก้ข้อมูล');
+      const rowOf = (id) => tids('edit-row').find((r) => r.dataset.operationId === id);
+      const row = await waitFor(() => rowOf(ignored.operationId), 'แถวของการเอากรอบออก');
+      expect(text(tid('edit-row-title', row)) === 'แจ้งว่า 1 กรอบไม่ใช่ใบหน้า' && row.dataset.undo === 'available', `แถวของการเอากรอบออก: ${text(row)}`);
+      // การใส่ชื่อที่ถูกแก้ทับไปแล้ว (ขั้นก่อน: ใส่ชื่อคุณเมย์ แล้วใส่ชื่อคุณกานต์ทับ) บอกเหตุผล ไม่มีปุ่มย้อน
+      const edited = tids('edit-row').filter((r) => r.dataset.undoBlocked === 'edited');
+      expect(edited.length > 0 && edited.every((r) => !tid('edit-row-undo', r) && text(tid('edit-row-unavailable', r)).includes('ถูกแก้ต่อ')), `รายการที่ถูกแก้ต่อ: ${edited.map((r) => text(r)).join(' | ')}`);
+      await click(tid('edit-row-undo', row), 'ย้อนการเอากรอบออก');
+      const ask = await waitFor(() => all('[role="alertdialog"], [role="dialog"]').find((d) => text(d).includes('นำ 1 กรอบกลับมาเป็นใบหน้า?')), 'หน้าต่างถามยืนยันนำกรอบกลับมา');
+      await stage('edit-history-face-confirm', { states: tids('edit-row').map((r) => `${r.dataset.kind}:${r.dataset.undo}${r.dataset.undoBlocked ? `(${r.dataset.undoBlocked})` : ''}`) });
+      await click(all('button', ask).find((b) => text(b) === 'นำกรอบกลับมา'), 'นำกรอบกลับมา');
+      await waitFor(() => rowOf(ignored.operationId)?.dataset.undo === 'undone', 'รายการบอกว่าย้อนแล้ว');
+      await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('นำ 1 กรอบกลับมาแล้ว')), 'แถบแจ้งว่านำกรอบกลับมาแล้ว');
+      expect((await kanFaceOf())?.id === kanFace && (await confirmed()) === '2/1', `กรอบกลับมาพร้อมชื่อคุณกานต์ ${await confirmed()}`);
+      await stage('edit-history-face-undone', { rows: tids('edit-row').slice(0, 4).map((r) => text(tid('edit-row-title', r))) });
     }
 
     // ── S08: บุคคล — ปักหมุด + ดูเร็ว + ปรากฏร่วมในภาพ
