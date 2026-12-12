@@ -1,0 +1,140 @@
+import { useState, type ReactNode } from 'react';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
+import { toast } from 'sonner';
+import { EllipsisVertical, FolderMinus, ImageMinus } from 'lucide-react';
+import { IconButton } from '@/components/ui/Button';
+import { ConfirmDialog } from '@/components/ui/Dialog';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Overlay';
+import { errorMessage, formatCount } from '@/lib/format';
+import { call } from '@/lib/ipc/client';
+import type { EventSummary, Id } from '@/lib/ipc/types';
+import { invalidatePeopleData } from '@/lib/queries';
+
+/** นำกิจกรรมกลับเข้าคลัง — ใช้จากปุ่ม "เลิกทำ" ของแถบแจ้งผลและจากรายการกิจกรรมที่นำออก (ไม่ผูกกับ component ที่อาจปิดไปแล้ว) */
+export function restoreEvent(qc: QueryClient, eventId: Id, title: string) {
+  return call('set_event_archived', { eventId, archived: false })
+    .then((result) => {
+      invalidatePeopleData(qc);
+      toast.success(`นำ “${title}” กลับเข้าคลังแล้ว ${formatCount(result.photoCount)} รูปกลับมาพร้อมชื่อบุคคลเดิม`);
+    })
+    .catch((error: unknown) => {
+      invalidatePeopleData(qc);
+      toast.error(errorMessage(error));
+    });
+}
+
+/**
+ * นำออกจากคลัง (DECISIONS ข้อ 62) สำหรับรูปที่ไฟล์ถูกลบไปแล้ว: ทั้งกิจกรรม หรือเฉพาะรูปที่ไม่พบไฟล์
+ * ไม่ลบไฟล์ ไม่ลบชื่อบุคคล · กิจกรรมนำกลับได้จากรายการ "กิจกรรมที่นำออก" หรือเพิ่มโฟลเดอร์เดิมอีกครั้ง
+ */
+export function useRemoveFromLibrary(event: EventSummary) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [asking, setAsking] = useState<'event' | 'missing' | null>(null);
+
+  const removeEvent = useMutation({
+    mutationFn: () => call('set_event_archived', { eventId: event.id, archived: true }),
+    onSuccess: (result) => {
+      setAsking(null);
+      invalidatePeopleData(qc);
+      toast.success(`นำ “${result.title}” ออกจากคลังแล้ว ไฟล์ในเครื่องไม่ถูกแตะ`, {
+        duration: 10_000,
+        action: { label: 'เลิกทำ', onClick: () => void restoreEvent(qc, result.eventId, result.title) },
+      });
+      void navigate('/events');
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  const removeMissing = useMutation({
+    mutationFn: () => call('remove_missing_photos', { eventId: event.id }),
+    onSuccess: (result) => {
+      setAsking(null);
+      invalidatePeopleData(qc);
+      const found = result.foundAgain > 0 ? ` · พบไฟล์ของอีก ${formatCount(result.foundAgain)} รูปแล้ว จึงไม่ได้นำออก` : '';
+      if (result.removed > 0) toast.success(`นำ ${formatCount(result.removed)} รูปที่ไม่พบไฟล์ออกจากคลังแล้ว เหลือ ${formatCount(result.remaining)} รูป${found}`);
+      else toast.info(`ไม่มีรูปที่ไฟล์หาย ไฟล์ของทุกรูปในกิจกรรมนี้อยู่ครบ${found}`);
+    },
+    onError: (error) => {
+      setAsking(null);
+      toast.error(errorMessage(error));
+    },
+  });
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={asking === 'event'}
+        onOpenChange={(open) => !open && !removeEvent.isPending && setAsking(null)}
+        title={`นำ “${event.title}” ออกจากคลัง?`}
+        description={
+          <ul className="list-disc space-y-1.5 pl-5" data-testid="event-remove-effects">
+            <li>รูป {formatCount(event.photoCount)} รูปของกิจกรรมนี้จะไม่อยู่ในผลค้นหา หน้าบุคคล และคิวตรวจสอบใบหน้า</li>
+            <li>ไม่ลบไฟล์ในเครื่อง และชื่อบุคคลที่ตั้งไว้บนรูปเหล่านี้ถูกเก็บไว้</li>
+            <li>นำกลับได้ที่ กิจกรรม › กิจกรรมที่นำออก หรือเพิ่มโฟลเดอร์เดิมอีกครั้ง</li>
+            {!event.sourceAvailable && <li>ถ้าโฟลเดอร์อยู่ในไดรฟ์ที่ถอดไว้ ไม่ต้องนำออก — ต่อไดรฟ์กลับแล้วใช้ได้ตามเดิม</li>}
+          </ul>
+        }
+        confirmLabel="นำออกจากคลัง"
+        tone="danger"
+        busy={removeEvent.isPending}
+        onConfirm={() => removeEvent.mutate()}
+      />
+      <ConfirmDialog
+        open={asking === 'missing'}
+        onOpenChange={(open) => !open && !removeMissing.isPending && setAsking(null)}
+        title="นำรูปที่ไม่พบไฟล์ออกจากคลัง?"
+        description={
+          <ul className="list-disc space-y-1.5 pl-5" data-testid="event-remove-missing-effects">
+            <li>แอปจะตรวจไฟล์ของทุกรูปในกิจกรรมนี้ตอนนี้ แล้วนำออกเฉพาะรูปที่ไม่พบไฟล์ รูปที่ยังมีไฟล์ไม่ถูกแตะ</li>
+            <li>ไม่ลบไฟล์ใด และชื่อบุคคลบนรูปที่นำออกถูกเก็บไว้</li>
+            <li>ถ้าไฟล์กลับมาที่เดิม กด “ตรวจรูปใหม่” รูปจะกลับเข้าคลังพร้อมชื่อบุคคลเดิม</li>
+          </ul>
+        }
+        confirmLabel="ตรวจแล้วนำออก"
+        tone="danger"
+        busy={removeMissing.isPending}
+        onConfirm={() => removeMissing.mutate()}
+      />
+    </>
+  );
+
+  return { askRemoveEvent: () => setAsking('event'), askRemoveMissing: () => setAsking('missing'), dialogs };
+}
+
+export type RemovalApi = ReturnType<typeof useRemoveFromLibrary>;
+
+/** ห่อหน้ากิจกรรมหลังโหลดข้อมูลแล้ว: ให้ปุ่มในหน้าและกล่องยืนยันใช้สถานะชุดเดียวกัน (hook เรียกหลัง early return ไม่ได้) */
+export function RemoveFromLibrary({ event, children }: { event: EventSummary; children: (removal: RemovalApi) => ReactNode }) {
+  const removal = useRemoveFromLibrary(event);
+  return (
+    <>
+      {children(removal)}
+      {removal.dialogs}
+    </>
+  );
+}
+
+/** เมนู ⋮ ของหน้ากิจกรรม: คำสั่งที่ใช้ไม่บ่อยและเอาของออกจากคลัง */
+export function EventMoreMenu({ event, onRemoveEvent, onRemoveMissing }: { event: EventSummary; onRemoveEvent: () => void; onRemoveMissing: () => void }) {
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <IconButton label="คำสั่งเพิ่มเติมของกิจกรรมนี้" data-testid="event-more">
+          <EllipsisVertical className="size-[18px]" aria-hidden />
+        </IconButton>
+      </MenuTrigger>
+      <MenuContent align="end">
+        {event.sourceAvailable && (
+          <MenuItem icon={<ImageMinus />} onSelect={onRemoveMissing} data-testid="event-remove-missing">
+            นำรูปที่ไม่พบไฟล์ออก…
+          </MenuItem>
+        )}
+        <MenuItem tone="danger" icon={<FolderMinus />} onSelect={onRemoveEvent} data-testid="event-remove">
+          นำกิจกรรมออกจากคลัง…
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}

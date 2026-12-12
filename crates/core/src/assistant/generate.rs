@@ -422,7 +422,11 @@ fn register_folder(
 ) -> Result<Vec<String>> {
     let existing = { crate::import::find_covering_event(&app.db(), folder, false)? };
     match existing {
-        Some((event_id, _)) => {
+        Some((event_id, _, archived)) => {
+            // กิจกรรมของภาพจาก AI ถูกนำออกจากคลังไว้: สร้างภาพใหม่ลงโฟลเดอร์เดิม = นำกิจกรรมกลับ (ข้อ 62)
+            if archived {
+                crate::catalog::set_event_archived(app, &event_id, false)?;
+            }
             crate::jobs::rescan_event(app, &event_id)?;
         }
         None => {

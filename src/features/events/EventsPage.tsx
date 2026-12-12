@@ -1,14 +1,17 @@
 import { useDeferredValue, useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { FolderPlus, Search, SearchX, Sparkles } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Calendar, FolderMinus, FolderPlus, Image as ImageIcon, Search, SearchX, Sparkles } from 'lucide-react';
 import { AddFolderButton, Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
 import { Select, TextInput } from '@/components/ui/Form';
-import { formatCount } from '@/lib/format';
+import { formatCount, formatThaiDate } from '@/lib/format';
+import { assetUrl } from '@/lib/ipc/client';
 import type { EventSummary } from '@/lib/ipc/types';
-import { useEvents } from '@/lib/queries';
+import { useEvents, useRemovedEvents } from '@/lib/queries';
 import { EVENT_GRID, EventCard } from './EventCard';
+import { restoreEvent } from './RemoveFromLibrary';
 
 type EventSort = 'event_date' | 'added' | 'title';
 
@@ -36,6 +39,16 @@ export function EventsPage() {
   const events = useEvents(term);
   const all = useEvents('');
   const libraryEmpty = all.data?.length === 0;
+  // กิจกรรมที่นำออกจากคลัง (DECISIONS ข้อ 62): รายการแยก เปิดจากปุ่มเมื่อมีอย่างน้อยหนึ่งกิจกรรม
+  const removed = useRemovedEvents();
+  const removedCount = removed.data?.length ?? 0;
+  const showRemoved = params.get('removed') === '1';
+  const setShowRemoved = (on: boolean) => {
+    const next = new URLSearchParams(params);
+    if (on) next.set('removed', '1');
+    else next.delete('removed');
+    setParams(next, { replace: true });
+  };
 
   const newIds = useMemo(() => (params.get('new') ?? '').split(',').filter(Boolean), [params]);
   const onlyNew = newIds.length > 0 && params.get('all') !== '1';
@@ -48,6 +61,32 @@ export function EventsPage() {
     next.delete('all');
     setParams(next, { replace: true });
   };
+
+  if (showRemoved) {
+    return (
+      <Page>
+        <PageHeader title="กิจกรรมที่นำออก" subtitle="กิจกรรมที่นำออกจากคลัง ไฟล์ในเครื่องไม่ถูกลบ และชื่อบุคคลบนรูปถูกเก็บไว้" />
+        <div className="mb-4">
+          <Button icon={<ArrowLeft className="size-4" aria-hidden />} onClick={() => setShowRemoved(false)} data-testid="events-removed-back">
+            กลับไปกิจกรรมในคลัง
+          </Button>
+        </div>
+        {removed.isPending ? (
+          <LoadingBlock label="กำลังโหลดกิจกรรมที่นำออก…" />
+        ) : removed.isError ? (
+          <ErrorState error={removed.error} title="โหลดรายการกิจกรรมที่นำออกไม่สำเร็จ" onRetry={() => void removed.refetch()} />
+        ) : removedCount === 0 ? (
+          <EmptyState icon={<FolderMinus aria-hidden />} title="ไม่มีกิจกรรมที่นำออก" description="กิจกรรมที่นำออกจากคลังจะอยู่ที่นี่ และนำกลับได้ทุกเมื่อ" />
+        ) : (
+          <ul className="space-y-2.5" data-testid="removed-event-list">
+            {sortEvents(removed.data, 'event_date').map((event) => (
+              <RemovedEventRow key={event.id} event={event} />
+            ))}
+          </ul>
+        )}
+      </Page>
+    );
+  }
 
   return (
     <Page>
@@ -103,6 +142,13 @@ export function EventsPage() {
           {events.data && <p className="ml-auto text-sm text-muted">{formatCount(visible.length)} กิจกรรม</p>}
         </div>
       )}
+      {removedCount > 0 && (
+        <div className="mb-4">
+          <Button size="sm" variant="ghost" icon={<FolderMinus className="size-4" aria-hidden />} onClick={() => setShowRemoved(true)} data-testid="events-show-removed">
+            กิจกรรมที่นำออก ({formatCount(removedCount)})
+          </Button>
+        </div>
+      )}
 
       {events.isPending ? (
         <LoadingBlock label="กำลังโหลดกิจกรรม…" />
@@ -141,5 +187,47 @@ export function EventsPage() {
         </ul>
       )}
     </Page>
+  );
+}
+
+/** กิจกรรมที่นำออกจากคลัง: เปิดดูไม่ได้ (ไม่อยู่ในคลัง) — บอกว่าเป็นงานไหน อยู่โฟลเดอร์ไหน แล้วนำกลับได้ */
+function RemovedEventRow({ event }: { event: EventSummary }) {
+  const qc = useQueryClient();
+  const restore = useMutation({ mutationFn: () => restoreEvent(qc, event.id, event.title) });
+  const date = formatThaiDate(event.eventDate);
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-line bg-surface p-3 shadow-card" data-testid="removed-event" data-event-id={event.id}>
+      <div className="aspect-[3/2] w-[120px] shrink-0 overflow-hidden rounded-lg bg-sunken">
+        {event.coverPhotoId ? (
+          <img src={assetUrl('thumb', event.coverPhotoId)} alt="" loading="lazy" className="size-full object-cover opacity-80" />
+        ) : (
+          <div className="flex size-full items-center justify-center text-faint">
+            <ImageIcon className="size-6" aria-hidden />
+          </div>
+        )}
+      </div>
+      <div className="min-w-[220px] flex-1">
+        <p className="truncate text-[16px] font-bold text-ink">{event.title}</p>
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px] text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <Calendar className="size-4" aria-hidden />
+            {date ?? 'ยังไม่ระบุวันที่'}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <ImageIcon className="size-4" aria-hidden />
+            {formatCount(event.photoCount)} รูป
+          </span>
+          <span>{event.sourceAvailable ? 'โฟลเดอร์ยังอยู่ในเครื่อง' : 'ไม่พบโฟลเดอร์ในเครื่อง'}</span>
+        </p>
+        {event.folderPath && (
+          <p className="mt-0.5 truncate text-[12.5px] text-faint" title={event.folderPath}>
+            {event.folderPath}
+          </p>
+        )}
+      </div>
+      <Button icon={<ArchiveRestore className="size-4" aria-hidden />} busy={restore.isPending} onClick={() => restore.mutate()} data-testid="removed-event-restore">
+        นำกลับเข้าคลัง
+      </Button>
+    </li>
   );
 }

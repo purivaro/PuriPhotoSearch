@@ -979,6 +979,46 @@
     expect(!tid('face-search-pick'), 'ไม่มีปุ่มเลือกภาพตัวอย่างเมื่อยังค้นไม่ได้');
     await stage('face-search-unavailable');
 
+    // ── S12/S13: นำกิจกรรมออกจากคลังแล้วนำกลับ (DECISIONS ข้อ 62) — รูปและจำนวนรูปของบุคคลหายไปด้วย ชื่อบุคคลถูกเก็บไว้ ไฟล์ไม่ถูกแตะ (ตัวรันตรวจต้นฉบับท้ายเทสต์)
+    {
+      const eventsBefore = (await rpc('list_events', {})).length;
+      const confirmedOf = async (id) => (await rpc('get_person', { personId: id })).confirmedPhotoCount;
+      const kanBefore = await confirmedOf(kan.id);
+      expect(kanBefore > 0, 'คุณกานต์มีรูปที่ยืนยันแล้วก่อนนำกิจกรรมออก');
+      location.hash = `#/events/${ai.id}`;
+      await waitFor(() => tid('event-title') && text(tid('event-title')) === 'งานอบรม AI', 'หน้ากิจกรรมงานอบรม AI');
+      // นำรูปที่ไม่พบไฟล์ออก: ไฟล์อยู่ครบ จึงต้องไม่มีรูปใดถูกนำออก
+      const photosBefore = (await rpc('get_event', { eventId: ai.id })).photoCount;
+      await openMenu(await see('event-more'), 'เมนูของกิจกรรม');
+      await click(await see('event-remove-missing'), 'นำรูปที่ไม่พบไฟล์ออก');
+      await see('event-remove-missing-effects', 'กล่องยืนยันนำรูปที่ไม่พบไฟล์ออก');
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'ตรวจแล้วนำออก'), 'ตรวจแล้วนำออก');
+      await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('ไม่มีรูปที่ไฟล์หาย')), 'แถบแจ้งว่าไฟล์อยู่ครบ');
+      expect((await rpc('get_event', { eventId: ai.id })).photoCount === photosBefore, 'ไฟล์อยู่ครบ ไม่มีรูปถูกนำออก');
+      // นำทั้งกิจกรรมออก
+      await openMenu(await see('event-more'), 'เมนูของกิจกรรม');
+      await click(await see('event-remove'), 'นำกิจกรรมออกจากคลัง');
+      const effects = await see('event-remove-effects', 'กล่องยืนยันนำกิจกรรมออก');
+      expect(text(effects).includes('ไม่ลบไฟล์ในเครื่อง') && text(effects).includes('กิจกรรมที่นำออก'), `ผลของการนำออก: ${text(effects)}`);
+      await stage('event-remove-confirm');
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'นำออกจากคลัง'), 'นำออกจากคลัง');
+      await waitFor(() => location.hash.startsWith('#/events') && !location.hash.includes(ai.id) && tids('event-card').length === eventsBefore - 1, 'กลับหน้ากิจกรรม ไม่มีงานอบรม AI');
+      expect(!tids('event-card').some((c) => c.dataset.eventId === ai.id), 'การ์ดของกิจกรรมที่นำออกหายไป');
+      expect((await confirmedOf(kan.id)) === 0 && (await rpc('list_people', {})).length === 2, 'รูปของคุณกานต์หายจากจำนวน แต่บุคคลยังอยู่');
+      expect((await rpc('query_photos', { personIds: [], personMode: 'all', eventIds: [ai.id], faceFilter: 'any', sort: 'filename', limit: 10 })).total === 0, 'ค้นไม่พบรูปของกิจกรรมที่นำออก');
+      // รายการกิจกรรมที่นำออก → นำกลับ
+      await click(await see('events-show-removed'), 'กิจกรรมที่นำออก');
+      const row = await waitFor(() => tids('removed-event').find((r) => r.dataset.eventId === ai.id), 'แถวของงานอบรม AI ในรายการที่นำออก');
+      expect(text(row).includes('งานอบรม AI') && text(row).includes('โฟลเดอร์ยังอยู่ในเครื่อง'), `แถวกิจกรรมที่นำออก: ${text(row)}`);
+      await stage('events-removed');
+      await click(tid('removed-event-restore', row), 'นำกลับเข้าคลัง');
+      await waitFor(async () => (await rpc('list_events', {})).length === eventsBefore, 'กิจกรรมกลับเข้าคลัง');
+      await waitFor(() => tids('removed-event').length === 0 && text(document.body).includes('ไม่มีกิจกรรมที่นำออก'), 'ไม่เหลือกิจกรรมที่นำออก');
+      expect((await confirmedOf(kan.id)) === kanBefore, `รูปของคุณกานต์กลับมาครบ ${await confirmedOf(kan.id)}/${kanBefore}`);
+      await click(tid('events-removed-back'), 'กลับไปกิจกรรมในคลัง');
+      await waitFor(() => tids('event-card').some((c) => c.dataset.eventId === ai.id), 'การ์ดงานอบรม AI กลับมา');
+    }
+
     // ── S22: วิธีใช้ — เปิดจากท้ายเมนูซ้าย · เปิดตรงหัวข้อ · ข้อมูลวินิจฉัยไม่มีชื่อคน กิจกรรม หรือไฟล์ แล้วบันทึกลงโฟลเดอร์ที่เลือก (DECISIONS ข้อ 55–56)
     await click(tid('nav-help'), 'ปุ่มวิธีใช้ท้ายเมนูซ้าย');
     await see('help-faq-folder-missing', 'หน้าวิธีใช้');

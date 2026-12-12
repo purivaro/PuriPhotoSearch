@@ -479,7 +479,7 @@ impl PhotoTools {
         }
         let mut event_ids = vec![];
         if let Some(event) = str_arg(args, "event") {
-            let events = catalog::list_events(&conn, None).map_err(|e| e.message)?;
+            let events = catalog::list_events(&conn, None, false).map_err(|e| e.message)?;
             let matched: Vec<String> =
                 events.iter().filter(|e| e.id == event || e.title.contains(event)).map(|e| e.id.clone()).collect();
             if matched.is_empty() {
@@ -519,7 +519,7 @@ impl PhotoTools {
     }
 
     fn list_events(&self, args: &Value) -> Result<ToolOutput, String> {
-        let events = catalog::list_events(&self.app.db(), str_arg(args, "text")).map_err(|e| e.message)?;
+        let events = catalog::list_events(&self.app.db(), str_arg(args, "text"), false).map_err(|e| e.message)?;
         let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(50).clamp(1, MAX_LIST) as usize;
         let mut text = format!("{} events.\nid | title | date | photos\n", events.len());
         for e in events.iter().take(limit) {

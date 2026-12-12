@@ -280,9 +280,11 @@ function ReviewForm({
   const confirmLabel =
     summary.eventCount === 0
       ? 'เลือกกิจกรรมที่จะเพิ่ม'
-      : summary.newPhotos === 0
-        ? `เชื่อม ${formatCount(summary.eventCount)} โฟลเดอร์ไว้รอรูป`
-        : `เพิ่ม ${formatCount(summary.eventCount)} กิจกรรม · ${formatCount(summary.newPhotos)} รูป`;
+      : summary.newPhotos === 0 && summary.restored === summary.eventCount
+        ? `นำ ${formatCount(summary.restored)} กิจกรรมกลับเข้าคลัง`
+        : summary.newPhotos === 0
+          ? `เชื่อม ${formatCount(summary.eventCount)} โฟลเดอร์ไว้รอรูป`
+          : `เพิ่ม ${formatCount(summary.eventCount)} กิจกรรม · ${formatCount(summary.newPhotos)} รูป`;
 
   return (
     <div data-testid="import-review">
@@ -527,7 +529,12 @@ function DraftRow({
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-2 text-[13px] text-muted">
           {draft.kind === 'root_loose' ? <span>รูปที่อยู่ในโฟลเดอร์นี้โดยตรง</span> : <span className="truncate min-[1101px]:hidden">{draft.folderName}</span>}
-          {existing && (
+          {existing && draft.existingEventArchived && (
+            <span data-testid="import-draft-removed">
+              <StatusBadge tone="info">เคยนำออกจากคลัง · เพิ่มแล้วกลับมาพร้อมชื่อบุคคลเดิม</StatusBadge>
+            </span>
+          )}
+          {existing && !draft.existingEventArchived && (
             <>
               <StatusBadge tone="info">อยู่ในคลังแล้ว</StatusBadge>
               <Link to={`/events/${draft.existingEventId}`} className="font-semibold text-action hover:underline">

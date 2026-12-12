@@ -28,6 +28,8 @@ export function newOf(draft: EventDraft, includeRaw: boolean): number {
 /** เลือกแถวนี้ได้หรือไม่: อ่านไม่ได้เลือกไม่ได้; งานที่อยู่ในคลังแล้วเลือกได้เมื่อมีรูปใหม่ให้ตรวจ (หรือเลือกรวม RAW ที่ยังไม่ได้นำเข้า) */
 export function isSelectable(draft: EventDraft, includeRaw = false): boolean {
   if (!draft.readable) return false;
+  // กิจกรรมที่นำออกจากคลังไว้: เลือกได้เสมอ — เพิ่มอีกครั้งคือการนำกลับ แม้ไม่มีรูปใหม่
+  if (draft.existingEventArchived) return true;
   if (draft.existingEventId) return newOf(draft, includeRaw) > 0;
   return true;
 }
@@ -65,16 +67,19 @@ export interface ImportSummary {
   missingTitles: number;
   /** แถวที่เลือกแต่ไม่มีรูปเลย (เชื่อมไว้รอรูป) */
   emptySelected: number;
+  /** แถวที่เลือกซึ่งเป็นกิจกรรมที่เคยนำออกจากคลัง — เพิ่มแล้วได้กิจกรรมเดิมกลับมา (DECISIONS ข้อ 62) */
+  restored: number;
 }
 
 export function summarize(drafts: EventDraft[], edits: DraftEdits, includeRaw = false): ImportSummary {
-  const summary: ImportSummary = { eventCount: 0, newPhotos: 0, existingPhotos: 0, unselectedPhotos: 0, missingTitles: 0, emptySelected: 0 };
+  const summary: ImportSummary = { eventCount: 0, newPhotos: 0, existingPhotos: 0, unselectedPhotos: 0, missingTitles: 0, emptySelected: 0, restored: 0 };
   for (const draft of drafts) {
     const edit = edits[draft.draftId];
     if (edit?.selected && isSelectable(draft, includeRaw)) {
       summary.eventCount += 1;
       summary.newPhotos += newOf(draft, includeRaw);
       summary.existingPhotos += draft.existingCount + (includeRaw ? draft.rawCount - draft.rawNewCount : 0);
+      if (draft.existingEventArchived) summary.restored += 1;
       if (!edit.title.trim()) summary.missingTitles += 1;
       if (draft.photoCount === 0 && !(includeRaw && draft.rawCount > 0)) summary.emptySelected += 1;
     } else if (isSelectable(draft, includeRaw)) {

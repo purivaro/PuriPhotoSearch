@@ -305,7 +305,10 @@ pub fn create_manual(app: &App, a: CreateManualArgs) -> Result<FaceMutationResul
         let tx = conn.transaction()?;
         let revision_id: String = tx
             .query_row(
-                "SELECT current_revision_id FROM photos WHERE id = ?1 AND catalog_state = 'active'",
+                &format!(
+                    "SELECT p.current_revision_id FROM photos p WHERE p.id = ?1 AND {}",
+                    crate::catalog::PHOTO_IN_LIBRARY
+                ),
                 [&a.photo_id],
                 |r| r.get(0),
             )
