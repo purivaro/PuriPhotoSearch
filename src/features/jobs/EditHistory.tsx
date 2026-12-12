@@ -6,11 +6,11 @@ import { ArrowRightLeft, CircleCheck, FolderSync, History, Merge, ScanFace, Undo
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
-import { errorMessage, formatCount, formatInstant } from '@/lib/format';
+import { errorMessage, formatInstant } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { Id, OperationEntry } from '@/lib/ipc/types';
 import { invalidatePeopleData, qk } from '@/lib/queries';
-import { operationTitle, undoPrompt } from './operationText';
+import { operationTitle, undoBlockedText, undoneMessage, undoPrompt } from './operationText';
 
 const PAGE_SIZE = 50;
 
@@ -38,7 +38,7 @@ function kindIcon(kind: string) {
   }
 }
 
-/** S19 แท็บ "การแก้ข้อมูล": สิ่งที่แก้กับใบหน้าและบุคคล ใหม่ไปเก่า — ย้อนการย้ายใบหน้าและการรวมบุคคลได้จากที่นี่ (DECISIONS ข้อ 59) */
+/** S19 แท็บ "การแก้ข้อมูล": สิ่งที่แก้กับใบหน้าและบุคคล ใหม่ไปเก่า — ย้อนการแก้ใบหน้า การย้ายใบหน้า และการรวมบุคคลได้จากที่นี่ (DECISIONS ข้อ 59–60) */
 export function EditHistory() {
   const qc = useQueryClient();
   const [undoableOnly, setUndoableOnly] = useState(false);
@@ -58,12 +58,7 @@ export function EditHistory() {
     onSuccess: (result, entry) => {
       invalidatePeopleData(qc);
       setConfirming(false);
-      const created = result.removedPerson ? entry.others[0]?.name : null;
-      toast.success(
-        entry.kind === 'merge_persons'
-          ? `แยก ${formatCount(result.restoredPeople)} คนกลับออกจาก ${entry.person?.name ?? 'บุคคลนี้'} แล้ว`
-          : `คืน ${formatCount(result.restored)} ใบหน้าให้ ${entry.person?.name ?? 'บุคคลเดิม'} แล้ว${created ? ` · นำ ${created} ออกจากรายชื่อ` : ''}`,
-      );
+      toast.success(undoneMessage(entry, result));
     },
     // ย้อนไม่ได้เพราะข้อมูลถูกแก้ต่อ: รายการอาจเปลี่ยนสถานะไปแล้ว โหลดใหม่ให้ตรง
     onError: () => invalidatePeopleData(qc),
@@ -81,7 +76,7 @@ export function EditHistory() {
     <div data-testid="edit-history">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <p className="max-w-[720px] text-[13.5px] text-muted">
-          เรียงจากใหม่ไปเก่า · การเปลี่ยนชื่อ กลุ่ม หมุด และการเก็บออกจากรายชื่อยังไม่อยู่ในรายการนี้
+          เรียงจากใหม่ไปเก่า · การเปลี่ยนชื่อ กลุ่ม หมุด และการเก็บออกจากรายชื่อยังไม่อยู่ในรายการนี้ · การวาดกรอบใบหน้าเองและคำแจ้งว่า “ไม่ใช่” ยังย้อนจากที่นี่ไม่ได้
         </p>
         <label className="flex h-10 cursor-pointer items-center gap-2 px-1 text-sm text-muted">
           <input type="checkbox" checked={undoableOnly} onChange={(e) => setUndoableOnly(e.target.checked)} className="size-4 accent-[var(--action)]" data-testid="edit-history-undoable" />
@@ -95,9 +90,9 @@ export function EditHistory() {
         <ErrorState error={history.error} title="โหลดรายการแก้ข้อมูลไม่สำเร็จ" onRetry={() => void history.refetch()} />
       ) : items.length === 0 ? (
         undoableOnly ? (
-          <EmptyState icon={<Undo2 aria-hidden />} title="ไม่มีรายการที่ย้อนได้" description="การย้ายใบหน้าและการรวมบุคคลที่ยังไม่ได้ย้อนจะอยู่ที่นี่ เอาเครื่องหมายออกเพื่อดูการแก้ทั้งหมด" />
+          <EmptyState icon={<Undo2 aria-hidden />} title="ไม่มีรายการที่ย้อนได้" description="การยืนยันใบหน้า การเอาชื่อออก การย้ายใบหน้า และการรวมบุคคลที่ยังย้อนได้จะอยู่ที่นี่ เอาเครื่องหมายออกเพื่อดูการแก้ทั้งหมด" />
         ) : (
-          <EmptyState icon={<History aria-hidden />} title="ยังไม่มีการแก้ข้อมูล" description="เมื่อยืนยันใบหน้า แจ้งว่าไม่ใช่ ย้ายใบหน้า หรือรวมบุคคล รายการจะอยู่ที่นี่ การย้ายใบหน้าและการรวมบุคคลย้อนได้จากรายการ" />
+          <EmptyState icon={<History aria-hidden />} title="ยังไม่มีการแก้ข้อมูล" description="เมื่อยืนยันใบหน้า แจ้งว่าไม่ใช่ ย้ายใบหน้า หรือรวมบุคคล รายการจะอยู่ที่นี่ และย้อนการแก้ส่วนใหญ่ได้จากรายการ" />
         )
       ) : (
         <>
@@ -154,7 +149,7 @@ function EditRow({ entry, onUndo }: { entry: OperationEntry; onUndo: () => void 
     (p, i, all): p is NonNullable<typeof p> => p !== null && p.exists && p.name !== null && all.findIndex((q) => q?.id === p.id) === i,
   );
   return (
-    <li data-testid="edit-row" data-operation-id={entry.id} data-kind={entry.kind} data-undo={entry.undo} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-line bg-surface px-5 py-3.5 shadow-card">
+    <li data-testid="edit-row" data-operation-id={entry.id} data-kind={entry.kind} data-undo={entry.undo} data-undo-blocked={entry.undoBlocked ?? undefined} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-line bg-surface px-5 py-3.5 shadow-card">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sunken text-muted">
         <Icon className="size-[18px]" aria-hidden />
       </span>
@@ -177,7 +172,7 @@ function EditRow({ entry, onUndo }: { entry: OperationEntry; onUndo: () => void 
         )}
         {entry.undo === 'unavailable' && (
           <span className="max-w-[280px] text-right text-[13px] text-muted" data-testid="edit-row-unavailable">
-            {entry.kind === 'merge_persons' ? 'รวมก่อนรุ่นที่ย้อนได้ จึงย้อนจากที่นี่ไม่ได้' : 'บุคคลในรายการนี้ไม่อยู่ในรายชื่อแล้ว จึงย้อนไม่ได้'}
+            {undoBlockedText(entry)}
           </span>
         )}
         {entry.undo === 'available' && (

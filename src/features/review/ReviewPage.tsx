@@ -14,6 +14,7 @@ import { FaceModelNotice } from '@/features/faces/FaceModelNotice';
 import { LevelBadge } from '@/features/faces/LevelBadge';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
 import { PersonPicker, type PersonChoice } from '@/features/people/PersonPicker';
+import { undoFaceEdit, undoRejection } from '@/features/photos/undoFaceEdit';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, isErrorCode, newRequestId } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
@@ -433,8 +434,11 @@ function GroupPanel({
   const onError = (error: unknown) => toast.error(errorMessage(error));
   const assign = useMutation({
     mutationFn: (args: AssignArgs) => call('assign_faces', { requestId: newRequestId(), faceIds: args.faceIds, ...args.target }),
-    onSuccess: (_result, args) => {
-      toast.success(`ยืนยัน ${formatCount(args.faceIds.length)} ใบหน้าเป็น ${args.name} แล้ว ค้นรูปเหล่านี้จากชื่อได้ทันที`);
+    onSuccess: (result, args) => {
+      toast.success(
+        `ยืนยัน ${formatCount(args.faceIds.length)} ใบหน้าเป็น ${args.name} แล้ว ค้นรูปเหล่านี้จากชื่อได้ทันที`,
+        undoFaceEdit(result, `เลิกทำแล้ว ${formatCount(args.faceIds.length)} ใบหน้ากลับมารอตรวจสอบ`, () => invalidatePeopleData(qc)),
+      );
       done();
     },
     onError,
@@ -442,15 +446,21 @@ function GroupPanel({
   const reject = useMutation({
     mutationFn: (args: { faceIds: Id[]; person: PersonSummary }) => call('reject_suggestions', { faceIds: args.faceIds, personId: args.person.id }),
     onSuccess: (_result, args) => {
-      toast.success(`จะไม่เสนอ ${args.person.displayName} ให้ ${formatCount(args.faceIds.length)} ใบหน้านี้อีก ใบหน้ายังอยู่ให้ตั้งชื่อเป็นคนอื่นได้`);
+      toast.success(
+        `จะไม่เสนอ ${args.person.displayName} ให้ ${formatCount(args.faceIds.length)} ใบหน้านี้อีก ใบหน้ายังอยู่ให้ตั้งชื่อเป็นคนอื่นได้`,
+        undoRejection(args.faceIds, args.person.id, `เลิกทำแล้ว ${args.person.displayName} กลับมาเป็นข้อเสนอของ ${formatCount(args.faceIds.length)} ใบหน้านี้`, () => invalidatePeopleData(qc)),
+      );
       done();
     },
     onError,
   });
   const ignore = useMutation({
     mutationFn: (faceIds: Id[]) => call('ignore_faces', { faceIds }),
-    onSuccess: (_result, faceIds) => {
-      toast.success(`เอา ${formatCount(faceIds.length)} กรอบออกแล้ว (ไม่ใช่ใบหน้า) รูปต้นฉบับไม่ถูกแก้ไข`);
+    onSuccess: (result, faceIds) => {
+      toast.success(
+        `เอา ${formatCount(faceIds.length)} กรอบออกแล้ว (ไม่ใช่ใบหน้า) รูปต้นฉบับไม่ถูกแก้ไข`,
+        undoFaceEdit(result, `เลิกทำแล้ว ${formatCount(faceIds.length)} กรอบกลับมารอตรวจสอบ`, () => invalidatePeopleData(qc)),
+      );
       done();
     },
     onError,
@@ -616,7 +626,7 @@ function GroupPanel({
         open={confirmIgnore}
         onOpenChange={setConfirmIgnore}
         title={`เอา ${formatCount(count)} กรอบออกเพราะไม่ใช่ใบหน้า?`}
-        description="กรอบที่เลือกจะไม่แสดงและไม่ถูกเสนอชื่ออีก รูปต้นฉบับและบุคคลไม่ถูกลบ"
+        description="กรอบที่เลือกจะไม่แสดงและไม่ถูกเสนอชื่ออีก รูปต้นฉบับและบุคคลไม่ถูกลบ · เอาออกผิดกด “เลิกทำ” ในแถบแจ้งผล หรือย้อนทีหลังที่ งานและประวัติ › การแก้ข้อมูล"
         confirmLabel="เอากรอบออก"
         tone="danger"
         busy={ignore.isPending}

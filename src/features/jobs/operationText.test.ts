@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OperationEntry, OperationPerson } from '@/lib/ipc/types';
-import { operationTitle, undoPrompt, UNKNOWN_PERSON } from './operationText';
+import { operationTitle, undoBlockedText, undoneMessage, undoPrompt, UNKNOWN_PERSON } from './operationText';
 
 const who = (name: string | null, exists = true): OperationPerson => ({ id: name ?? 'gone', name, exists });
 const entry = (kind: string, over: Partial<OperationEntry> = {}): OperationEntry => ({
@@ -8,10 +8,12 @@ const entry = (kind: string, over: Partial<OperationEntry> = {}): OperationEntry
   kind,
   createdAt: '2026-12-11T10:00:00Z',
   count: 2,
+  changed: 2,
   person: who('คุณกานต์'),
   others: [],
   createdPerson: false,
   undo: 'none',
+  undoBlocked: null,
   original: null,
   ...over,
 });
@@ -62,7 +64,42 @@ describe('undoPrompt', () => {
     expect(existing?.effects.some((line) => line.includes('ถูกนำออก'))).toBe(false);
   });
 
+  it('บอกผลก่อนย้อนการแก้ใบหน้า: กลับเป็นอย่างก่อนแก้ ทั้งชุดหรือไม่ย้อนเลย', () => {
+    const confirm = undoPrompt(entry('assign_faces', { createdPerson: true }));
+    expect(confirm?.title).toBe('ยกเลิกการยืนยัน 2 ใบหน้าเป็น คุณกานต์?');
+    expect(confirm?.effects.some((line) => line.startsWith('คุณกานต์ ที่สร้างจากรายการนี้ถูกนำออกจากรายชื่อ ถ้ายังไม่ได้ใช้ทำอย่างอื่น'))).toBe(true);
+    expect(confirm?.effects.at(-1)).toContain('ไม่ย้อนครึ่งชุด');
+    expect(undoPrompt(entry('assign_faces'))?.effects.some((line) => line.includes('ถูกนำออก'))).toBe(false);
+    // ยืนยันสองใบโดยใบหนึ่งเป็นของเขาอยู่แล้ว: ถามถึงจำนวนที่จะกลับจริง และบอกว่าอีกใบไม่เปลี่ยน
+    const partial = undoPrompt(entry('assign_faces', { changed: 1 }));
+    expect(partial?.title).toBe('ยกเลิกการยืนยัน 1 ใบหน้าเป็น คุณกานต์?');
+    expect(partial?.effects).toContain('อีก 1 ใบหน้าในรายการนี้เป็นของ คุณกานต์ อยู่ก่อนแล้ว จึงไม่เปลี่ยน');
+    expect(undoPrompt(entry('unassign_faces', { person: null }))?.title).toBe('ใส่ชื่อเดิมคืนให้ 2 ใบหน้า?');
+    expect(undoPrompt(entry('ignore_faces', { person: null, count: 1, changed: 1 }))?.title).toBe('นำ 1 กรอบกลับมาเป็นใบหน้า?');
+  });
+
   it('ชนิดที่ย้อนจากรายการไม่ได้', () => {
-    expect(undoPrompt(entry('assign_faces'))).toBeNull();
+    for (const kind of ['create_manual_face', 'reject_suggestions', 'restore_suggestions', 'relink', 'undo_operation']) expect(undoPrompt(entry(kind))).toBeNull();
+  });
+});
+
+describe('undoneMessage', () => {
+  const result = { operationId: 'op', restored: 2, removedPerson: false, restoredPeople: 0 };
+  it('บอกสิ่งที่กลับมาตามชนิดของรายการ', () => {
+    expect(undoneMessage(entry('merge_persons'), { ...result, restored: 0, restoredPeople: 1 })).toBe('แยก 1 คนกลับออกจาก คุณกานต์ แล้ว');
+    expect(undoneMessage(entry('split_faces', { others: [who('คนใหม่')] }), { ...result, removedPerson: true })).toBe('คืน 2 ใบหน้าให้ คุณกานต์ แล้ว · นำ คนใหม่ ออกจากรายชื่อ');
+    expect(undoneMessage(entry('assign_faces'), result)).toBe('ยกเลิกการยืนยัน 2 ใบหน้าแล้ว');
+    expect(undoneMessage(entry('assign_faces'), { ...result, removedPerson: true })).toBe('ยกเลิกการยืนยัน 2 ใบหน้าแล้ว · นำ คุณกานต์ ออกจากรายชื่อ');
+    expect(undoneMessage(entry('unassign_faces', { person: null }), result)).toBe('ใส่ชื่อเดิมคืนให้ 2 ใบหน้าแล้ว');
+    expect(undoneMessage(entry('ignore_faces', { person: null }), { ...result, restored: 1 })).toBe('นำ 1 กรอบกลับมาแล้ว');
+  });
+});
+
+describe('undoBlockedText', () => {
+  it('บอกเหตุที่ย้อนไม่ได้', () => {
+    expect(undoBlockedText(entry('merge_persons', { undo: 'unavailable', undoBlocked: 'old' }))).toContain('รวมก่อนรุ่นที่ย้อนได้');
+    expect(undoBlockedText(entry('assign_faces', { undo: 'unavailable', undoBlocked: 'old' }))).toContain('ทำก่อนรุ่นที่ย้อนได้');
+    expect(undoBlockedText(entry('split_faces', { undo: 'unavailable', undoBlocked: 'gone' }))).toContain('ไม่อยู่ในรายชื่อแล้ว');
+    expect(undoBlockedText(entry('unassign_faces', { undo: 'unavailable', undoBlocked: 'edited' }))).toContain('ถูกแก้ต่อ');
   });
 });

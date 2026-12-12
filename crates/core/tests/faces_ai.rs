@@ -877,7 +877,17 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
         (&json!(1), &who(&may, Value::Null, false), &json!("none")),
         "รายการเก่าที่ไม่ได้จดชื่อ ของคนที่ไม่อยู่แล้ว: ไม่รู้ชื่อ ไม่ใช่ข้อผิดพลาด"
     );
-    assert_eq!((&items[3]["person"]["id"], &items[3]["undo"]), (&json!(may), &json!("none")));
+    assert_eq!(
+        (&items[3]["person"]["id"], &items[3]["undo"], &items[3]["undoBlocked"]),
+        (&json!(may), &json!("unavailable"), &json!("gone")),
+        "ยืนยันเป็นคนที่ถูกรวมไปแล้ว: ย้อนไม่ได้จนกว่าคนนั้นจะถูกแยกกลับ"
+    );
+    assert_eq!(
+        (&items[4]["undo"], &items[4]["undoBlocked"], &items[5]["undo"]),
+        (&json!("unavailable"), &json!("edited"), &json!("available")),
+        "ใบที่ถูกย้ายต่อไปแล้วย้อนการยืนยันไม่ได้ · ใบที่ยังอยู่ตามที่ยืนยันย้อนได้"
+    );
+    assert_eq!((&items[0]["undoBlocked"], &items[1]["undoBlocked"]), (&Value::Null, &Value::Null));
 
     // แบ่งหน้า: มีรายการใหม่เข้ามาระหว่างสองหน้า หน้าถัดไปยังต่อจากที่เดิม ไม่ซ้ำ ไม่ข้าม
     let first = history(json!({ "limit": 2 }));
@@ -892,7 +902,7 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
     assert_eq!(kinds(&history(json!({ "limit": 1 }))), ["unassign_faces"]);
 
     // เฉพาะที่ย้อนได้ → ย้อนการรวมจากรายการ → รายการนั้นเป็น "ย้อนแล้ว" และมีรายการเลิกทำที่บอกว่าเลิกทำอะไร
-    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["merge_persons", "split_faces"]);
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["unassign_faces", "merge_persons", "split_faces"]);
     undo(&merged["operationId"]).unwrap();
     let page = history(json!({}));
     let items = arr(&page["items"]);
@@ -903,7 +913,9 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
     assert_eq!(items[0]["original"]["others"], json!([who(&may, json!("คุณเมย์"), true)]), "คนที่แยกกลับมาเปิดได้อีก");
     let merge_row = items.iter().find(|e| e["id"] == merged["operationId"]).unwrap();
     assert_eq!(merge_row["undo"], "undone");
-    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["split_faces"]);
+    // คนที่แยกกลับมาแล้ว: การยืนยันใบหน้าเป็นคนนั้นกลับมาย้อนได้
+    let undoable = ["unassign_faces", "split_faces", "assign_faces"];
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), undoable);
 
     // การรวมก่อนรุ่นที่ย้อนได้: อยู่ในรายการ บอกว่าย้อนไม่ได้ และไม่อยู่ใน "เฉพาะที่ย้อนได้" (รหัสที่ไม่ใช่ UUID เรียงอยู่บนสุด)
     sql(&format!(
@@ -915,7 +927,8 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
         (&old["id"], &old["undo"], &old["others"]),
         (&json!("old-merge"), &json!("unavailable"), &json!([who("gone", Value::Null, false)]))
     );
-    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["split_faces"]);
+    assert_eq!(old["undoBlocked"], "old");
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), undoable);
     sql("DELETE FROM operations WHERE id = 'old-merge'");
 
     // รวมสองครั้งเข้าคนเดียวกัน: ต้องย้อนจากครั้งหลังก่อน — ย้อนครั้งแรกก่อนถูกปฏิเสธ ไม่มีอะไรเปลี่ยน
@@ -927,7 +940,7 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
         arr(&page["items"]).iter().find(|e| e["id"] == split["operationId"]).unwrap()["undo"].clone()
     };
     assert_eq!(split_undo(), "unavailable");
-    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["merge_persons", "merge_persons"]);
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["merge_persons", "merge_persons", "unassign_faces"]);
     let state = people_state(&lib, "-");
     let refused = undo(&earlier["operationId"]).unwrap_err();
     assert_eq!(refused.code, "VERSION_CONFLICT");
@@ -937,7 +950,7 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
     undo(&earlier["operationId"]).unwrap();
     assert_eq!(lib.count("SELECT COUNT(*) FROM persons"), 3);
     assert_eq!(split_undo(), "available");
-    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), ["split_faces"]);
+    assert_eq!(kinds(&history(json!({ "undoableOnly": true }))), undoable);
 
     // ย้ายใบหน้าที่ได้มาจากการรวมออกไป แล้วย้อนการรวม: คำยืนยันเดิมของใบนั้นกลับไปเป็นของคนที่แยกออก —
     // ย้อนการย้ายต่อไม่ได้ (จะคืนใบหน้าให้ผิดคน) และไม่มีอะไรเปลี่ยน
@@ -951,6 +964,208 @@ fn s19_edit_history_lists_what_changed_and_says_what_can_be_undone() {
     let refused = undo(&moved["operationId"]).unwrap_err();
     assert_eq!(refused.code, "VERSION_CONFLICT");
     assert_eq!(people_state(&lib, "-"), state);
+}
+
+#[test]
+fn s17_face_edits_can_be_undone_as_a_whole_and_never_over_later_edits() {
+    let lib = Lib::with_ai();
+    party(&lib);
+    lib.install_model();
+    let face = |name: &str| faces_of(&lib, name)[0]["id"].as_str().unwrap().to_string();
+    let owner = |name: &str| faces_of(&lib, name)[0]["person"]["id"].as_str().map(str::to_string);
+    let assign = |file: &str, person: &str| {
+        lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [face(file)], "personId": person }))
+    };
+    let named = |file: &str, name: &str| {
+        lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [face(file)], "newPersonName": name }))
+    };
+    let created = |result: &Value| result["createdPerson"]["id"].as_str().unwrap().to_string();
+    let undo = |op: &Value| lib.try_call("undo_operation", json!({ "operationId": op["operationId"] }));
+    let row = |op: &Value| {
+        let page = lib.call("list_operations", json!({}));
+        arr(&page["items"]).iter().find(|e| e["id"] == op["operationId"]).expect("รายการอยู่ในประวัติ").clone()
+    };
+    let state_of = |op: &Value| (row(op)["undo"].clone(), row(op)["undoBlocked"].clone());
+    let merge = |target: &str, source: &str| {
+        lib.call("merge_persons", json!({ "targetId": target, "sourceIds": [source], "requestId": new_id() }))
+    };
+    let refused = |op: &Value, why: &str| {
+        let state = people_state(&lib, "-");
+        let error = undo(op).unwrap_err();
+        assert_eq!(error.code, "VERSION_CONFLICT", "{}", error.message);
+        assert!(error.message.contains(why), "{}", error.message);
+        assert_eq!(people_state(&lib, "-"), state, "ถูกปฏิเสธแล้วต้องไม่มีอะไรเปลี่ยน");
+    };
+
+    // ตั้งชื่อเป็นคนใหม่ แล้วเลิกทำ: ใบหน้ากลับไปไม่มีชื่อ และคนที่เพิ่งสร้าง (ยังไม่ได้ใช้ทำอย่างอื่น) ไม่ค้างในรายชื่อ
+    let first = named("a1.jpg", "คุณกานต์");
+    assert_eq!(first["undoable"], true);
+    assert_eq!(state_of(&first), (json!("available"), Value::Null));
+    // เปิดหน้าคนใหม่ และแจ้งว่ารูปอื่นไม่ใช่เขา ไม่นับว่าใช้คนนั้นทำอย่างอื่น: นำออกได้ และไม่ทิ้งแถวที่อ้างถึงเขา
+    let fresh = first["createdPerson"]["id"].clone();
+    lib.call("record_person_view", json!({ "personId": fresh }));
+    lib.call("reject_suggestions", json!({ "faceIds": [face("a2.jpg")], "personId": fresh }));
+    let undone = undo(&first).unwrap();
+    assert_eq!(
+        lib.count("SELECT (SELECT COUNT(*) FROM face_rejections) + (SELECT COUNT(*) FROM recent_person_views)"),
+        0
+    );
+    assert_eq!((&undone["restored"], &undone["removedPerson"]), (&json!(1), &json!(true)));
+    assert_eq!((owner("a1.jpg"), lib.count("SELECT COUNT(*) FROM persons")), (None, 0));
+    assert_eq!(state_of(&first).0, "undone");
+    assert_eq!(undo(&first).unwrap(), undone, "กดซ้ำได้ผลเดิม");
+    assert_eq!(lib.count("SELECT COUNT(*) FROM operations WHERE kind = 'undo_operation'"), 1);
+
+    let kan = created(&named("a1.jpg", "คุณกานต์"));
+    let may = created(&named("b1.jpg", "คุณเมย์"));
+
+    // เปลี่ยนคน แล้วเลิกทำ: กลับเป็นคนเดิมด้วยคำยืนยันแถวเดิม (ไม่ใช่การยืนยันใหม่)
+    let original = assign("b2.jpg", &may);
+    let changed = assign("b2.jpg", &kan);
+    assert_eq!(owner("b2.jpg"), Some(kan.clone()));
+    assert_eq!(
+        state_of(&original),
+        (json!("unavailable"), json!("edited")),
+        "รายการก่อนหน้าของใบเดียวกันย้อนไม่ได้ขณะมีการแก้ทับ"
+    );
+    undo(&changed).unwrap();
+    assert_eq!(owner("b2.jpg"), Some(may.clone()));
+    let active_op = |file: &str| {
+        let conn = rusqlite::Connection::open(lib.tmp.path().join("data/library.sqlite")).unwrap();
+        conn.query_row(
+            "SELECT operation_id FROM face_assignments WHERE face_id = ?1 AND revoked_at IS NULL",
+            [face(file)],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(json!(active_op("b2.jpg")), original["operationId"]);
+    assert_eq!(state_of(&original).0, "available", "ย้อนการแก้ทับแล้ว รายการก่อนหน้ากลับมาย้อนได้");
+    // ผู้ใช้ไม่ได้ทำงานกับคนที่สร้างไว้ก่อน: ย้อนการยืนยันครั้งนี้ไม่นำคนนั้นออก
+    let undone = undo(&original).unwrap();
+    assert_eq!((&undone["removedPerson"], owner("b2.jpg")), (&json!(false), None));
+
+    // ยืนยันหลายใบพร้อมกันโดยมีใบที่เป็นของคนนั้นอยู่แล้ว: ย้อนเฉพาะใบที่รายการนี้เปลี่ยน ใบที่เป็นของเขาอยู่ก่อนยังอยู่
+    let batch = lib.call(
+        "assign_faces",
+        json!({ "requestId": new_id(), "faceIds": [face("a1.jpg"), face("a2.jpg")], "personId": kan }),
+    );
+    assert_eq!((&row(&batch)["count"], &row(&batch)["changed"]), (&json!(2), &json!(1)));
+    assert_eq!(undo(&batch).unwrap()["restored"], 1);
+    assert_eq!((owner("a1.jpg"), owner("a2.jpg")), (Some(kan.clone()), None));
+    // ยืนยันเป็นคนเดิมซ้ำ: ไม่ได้เปลี่ยนอะไร จึงไม่เสนอให้ย้อน
+    let same = assign("a1.jpg", &kan);
+    assert_eq!((&same["undoable"], state_of(&same).0), (&json!(false), json!("none")));
+    assert_eq!(undo(&same).unwrap_err().code, "INVALID_INPUT");
+    assert_eq!(owner("a1.jpg"), Some(kan.clone()));
+
+    // เอาชื่อออก แล้วเลิกทำ: ชื่อเดิมกลับมา (คำยืนยันแถวเดิม) พร้อมภาพตัวแทนที่ผู้ใช้เลือกไว้
+    lib.call("set_person_cover", json!({ "personId": kan, "faceId": face("a1.jpg") }));
+    let kept = active_op("a1.jpg");
+    let cover = || lib.count(&format!("SELECT COUNT(*) FROM persons WHERE id = '{kan}' AND cover_face_id IS NOT NULL"));
+    let removed = lib.call("unassign_faces", json!({ "faceIds": [face("a1.jpg")] }));
+    assert_eq!((&removed["undoable"], owner("a1.jpg"), cover()), (&json!(true), None, 0));
+    undo(&removed).unwrap();
+    assert_eq!((owner("a1.jpg"), active_op("a1.jpg"), cover()), (Some(kan.clone()), kept.clone(), 1));
+    // เอาชื่อออกจากใบที่ไม่มีชื่อ: ไม่มีอะไรให้ย้อน
+    let nothing = lib.call("unassign_faces", json!({ "faceIds": [face("c1.jpg")] }));
+    assert_eq!((&nothing["undoable"], state_of(&nothing).0), (&json!(false), json!("none")));
+
+    // เอาชื่อออก แล้วใส่ชื่อคนอื่น: ย้อนการเอาชื่อออกไม่ได้ (จะเขียนทับสิ่งที่แก้ทีหลัง) จนกว่าจะย้อนการใส่ชื่อครั้งหลัง
+    let removed = lib.call("unassign_faces", json!({ "faceIds": [face("a1.jpg")] }));
+    let renamed = assign("a1.jpg", &may);
+    assert_eq!(state_of(&removed), (json!("unavailable"), json!("edited")));
+    refused(&removed, "ถูกแก้ต่อ");
+    undo(&renamed).unwrap();
+    assert_eq!(state_of(&removed).0, "available");
+    // …หรือแจ้งว่า "ไม่ใช่คนเดิม" หลังเอาชื่อออก: คืนชื่อเดิมจะขัดกับคำแจ้งนั้น
+    lib.call("reject_suggestions", json!({ "faceIds": [face("a1.jpg")], "personId": kan }));
+    refused(&removed, "ถูกแก้ต่อ");
+    lib.call("restore_suggestions", json!({ "faceIds": [face("a1.jpg")], "personId": kan }));
+    undo(&removed).unwrap();
+    assert_eq!((owner("a1.jpg"), active_op("a1.jpg")), (Some(kan.clone()), kept.clone()));
+
+    // "ไม่ใช่ใบหน้า" แล้วเลิกทำ: กรอบกลับมาพร้อมชื่อที่ยืนยันไว้ · กรอบที่ไม่มีชื่อก็กลับมา
+    let (a1, c1) = (face("a1.jpg"), face("c1.jpg"));
+    let ignored = lib.call("ignore_faces", json!({ "faceIds": [a1, c1] }));
+    assert_eq!(
+        (&ignored["undoable"], faces_of(&lib, "a1.jpg").len(), faces_of(&lib, "c1.jpg").len()),
+        (&json!(true), 0, 0)
+    );
+    assert_eq!(undo(&ignored).unwrap()["restored"], 2);
+    assert_eq!((owner("a1.jpg"), active_op("a1.jpg"), cover()), (Some(kan.clone()), kept.clone(), 1));
+    assert_eq!((face("c1.jpg"), owner("c1.jpg")), (c1, None));
+
+    // ยืนยันเป็นคนที่เคยแจ้งว่า "ไม่ใช่" ลบล้างคำแจ้งนั้น (ข้อ 57): เลิกทำแล้วคำแจ้งกลับมา
+    let rejections = || lib.count("SELECT COUNT(*) FROM face_rejections");
+    lib.call("reject_suggestions", json!({ "faceIds": [face("b2.jpg")], "personId": may }));
+    let confirmed = assign("b2.jpg", &may);
+    assert_eq!(rejections(), 0);
+    undo(&confirmed).unwrap();
+    assert_eq!((rejections(), owner("b2.jpg")), (1, None));
+    lib.call("restore_suggestions", json!({ "faceIds": [face("b2.jpg")], "personId": may }));
+
+    // ยืนยัน แล้วคนนั้นถูกรวมเข้าคนอื่น: ย้อนการยืนยันไม่ได้จนกว่าจะย้อนการรวม
+    let confirmed = assign("b2.jpg", &may);
+    let merged = merge(&kan, &may);
+    assert_eq!(state_of(&confirmed), (json!("unavailable"), json!("gone")));
+    refused(&confirmed, "ย้อนการรวมก่อน");
+    undo(&merged).unwrap();
+    assert_eq!(state_of(&confirmed).0, "available");
+    undo(&confirmed).unwrap();
+    assert_eq!(owner("b2.jpg"), None);
+
+    // เปลี่ยนคนจาก ก เป็น ข แล้ว ก ถูกรวมเข้า ค: เลิกทำแล้วใบหน้ากลับไปหาคนที่ถือคำยืนยันเดิมตอนนี้ (ค) · ย้อนการรวมทีหลัง ก ได้ใบนั้นคืน
+    let noi = created(&named("c1.jpg", "คุณน้อย"));
+    let moved = assign("a2.jpg", &may); // a2 ยังไม่มีชื่อ: ให้เป็นของเมย์ก่อน แล้วเปลี่ยนเป็นกานต์
+    let changed = assign("a2.jpg", &kan);
+    let merged = merge(&noi, &may);
+    undo(&changed).unwrap();
+    assert_eq!(owner("a2.jpg"), Some(noi.clone()));
+    undo(&merged).unwrap();
+    assert_eq!((owner("a2.jpg"), json!(active_op("a2.jpg"))), (Some(may.clone()), moved["operationId"].clone()));
+
+    // แจ้งว่าใบนี้ไม่ใช่กานต์ → ยืนยันเป็นกานต์ (ลบล้างคำแจ้ง) → เจ้าของเดิมถูกรวมเข้ากานต์ → เลิกทำการยืนยัน:
+    // คำยืนยันเดิมที่คืนมาเป็นของกานต์แล้ว จึงไม่ใส่คำแจ้ง "ไม่ใช่กานต์" คืน (ใบเดียวไม่เป็นทั้งสองอย่างของคนเดียวกัน)
+    lib.call("reject_suggestions", json!({ "faceIds": [face("a2.jpg")], "personId": kan }));
+    let confirmed = assign("a2.jpg", &kan);
+    let merged = merge(&kan, &may);
+    undo(&confirmed).unwrap();
+    assert_eq!((owner("a2.jpg"), rejections()), (Some(kan.clone()), 0));
+    undo(&merged).unwrap();
+    assert_eq!((owner("a2.jpg"), json!(active_op("a2.jpg"))), (Some(may.clone()), moved["operationId"].clone()));
+
+    // ย้ายใบหน้าออก แล้วใส่ชื่อทับ: ย้อนการย้ายไม่ได้ · ย้อนการใส่ชื่อก่อน แล้วย้อนการย้ายได้
+    let split = lib.call(
+        "split_faces",
+        json!({ "requestId": new_id(), "personId": may, "faceIds": [face("a2.jpg")], "destination": { "kind": "unnamed" } }),
+    );
+    assert_eq!(state_of(&split).0, "available");
+    let renamed = assign("a2.jpg", &kan);
+    assert_eq!(state_of(&split), (json!("unavailable"), json!("edited")), "รายการของการย้ายบอกล่วงหน้าว่าใบหน้าถูกแก้ต่อ");
+    refused(&split, "ถูกแก้ต่อ");
+    undo(&renamed).unwrap();
+    assert_eq!(state_of(&split).0, "available");
+    undo(&split).unwrap();
+    assert_eq!((owner("a2.jpg"), json!(active_op("a2.jpg"))), (Some(may.clone()), moved["operationId"].clone()));
+
+    // รายการที่บันทึกก่อนรุ่นนี้ (ไม่มีข้อมูลย้อน): บอกว่าย้อนไม่ได้ และปฏิเสธตรง ๆ · วาดกรอบเองยังย้อนจากที่นี่ไม่ได้
+    let conn = rusqlite::Connection::open(lib.tmp.path().join("data/library.sqlite")).unwrap();
+    conn.execute(
+        "INSERT INTO operations(id, kind, summary, created_at) VALUES ('old-assign', 'assign_faces', ?1, '2026-11-20T00:00:00Z')",
+        [json!({ "faceIds": [face("a1.jpg")], "personId": kan }).to_string()],
+    )
+    .unwrap();
+    let old = json!({ "operationId": "old-assign" });
+    assert_eq!(state_of(&old), (json!("unavailable"), json!("old")));
+    assert_eq!(undo(&old).unwrap_err().code, "INVALID_INPUT");
+    let manual = lib.label("empty.jpg", 0.1, ("id", &kan));
+    assert_eq!((&manual["undoable"], state_of(&manual).0), (&json!(false), json!("none")));
+    assert_eq!(undo(&manual).unwrap_err().code, "INVALID_INPUT");
+    let page = lib.call("list_operations", json!({ "undoableOnly": true }));
+    for entry in arr(&page["items"]) {
+        assert_eq!(entry["undo"], "available", "ตัวกรองคืนเฉพาะที่ย้อนได้: {entry}");
+    }
 }
 
 #[test]

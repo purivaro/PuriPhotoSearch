@@ -5,6 +5,7 @@ import { errorMessage, newRequestId } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { FaceBox, Id } from '@/lib/ipc/types';
 import { invalidatePeopleData, qk } from '@/lib/queries';
+import { undoFaceEdit, undoRejection } from './undoFaceEdit';
 
 function choiceArgs(choice: PersonChoice): { personId?: Id; newPersonName?: string } {
   return choice.kind === 'existing' ? { personId: choice.person.id } : { newPersonName: choice.name };
@@ -14,7 +15,7 @@ function choiceName(choice: PersonChoice): string {
   return choice.kind === 'existing' ? choice.person.displayName : choice.name;
 }
 
-/** คำสั่งแก้ตัวตนระดับใบหน้าในรูปหนึ่งใบ: แสดงผลสำเร็จหลัง backend ยืนยันเท่านั้น */
+/** คำสั่งแก้ตัวตนระดับใบหน้าในรูปหนึ่งใบ: แสดงผลสำเร็จหลัง backend ยืนยันเท่านั้น · ทุกคำสั่งที่เปลี่ยนชื่อของใบหน้ามี "เลิกทำ" ในแถบแจ้งผล */
 export function useFaceMutations(photoId: Id) {
   const qc = useQueryClient();
   const refresh = () => {
@@ -36,9 +37,9 @@ export function useFaceMutations(photoId: Id) {
   const assign = useMutation({
     mutationFn: (args: { faceId: Id; choice: PersonChoice }) =>
       call('assign_faces', { requestId: newRequestId(), faceIds: [args.faceId], ...choiceArgs(args.choice) }),
-    onSuccess: (_result, args) => {
+    onSuccess: (result, args) => {
       refresh();
-      toast.success(`กำหนดใบหน้านี้เป็น ${choiceName(args.choice)} แล้ว`);
+      toast.success(`กำหนดใบหน้านี้เป็น ${choiceName(args.choice)} แล้ว`, undoFaceEdit(result, 'เลิกทำแล้ว ใบหน้านี้กลับไปเป็นอย่างก่อนกำหนดชื่อ', refresh));
     },
     onError,
   });
@@ -49,9 +50,9 @@ export function useFaceMutations(photoId: Id) {
       if (!face.suggestion) throw new Error('ใบหน้านี้ไม่มีข้อเสนอให้ยืนยัน');
       return call('assign_faces', { requestId: newRequestId(), faceIds: [face.id], personId: face.suggestion.person.id });
     },
-    onSuccess: (_result, face) => {
+    onSuccess: (result, face) => {
       refresh();
-      toast.success(`ยืนยันว่าใบหน้านี้คือ ${face.suggestion?.person.displayName ?? 'บุคคลที่เสนอ'} แล้ว`);
+      toast.success(`ยืนยันว่าใบหน้านี้คือ ${face.suggestion?.person.displayName ?? 'บุคคลที่เสนอ'} แล้ว`, undoFaceEdit(result, 'เลิกทำแล้ว ใบหน้านี้กลับไปเป็นข้อเสนอที่ยังไม่ได้ยืนยัน', refresh));
     },
     onError,
   });
@@ -64,41 +65,33 @@ export function useFaceMutations(photoId: Id) {
     },
     onSuccess: (_result, face) => {
       refresh();
-      toast.success(`จะไม่เสนอ ${face.suggestion?.person.displayName ?? 'บุคคลนี้'} ให้ใบหน้านี้อีก ตั้งชื่อเป็นคนอื่นได้`);
+      const person = face.suggestion?.person;
+      toast.success(
+        `จะไม่เสนอ ${person?.displayName ?? 'บุคคลนี้'} ให้ใบหน้านี้อีก ตั้งชื่อเป็นคนอื่นได้`,
+        person ? undoRejection([face.id], person.id, `เลิกทำแล้ว ${person.displayName} กลับมาเป็นข้อเสนอของใบหน้านี้`, refresh) : {},
+      );
     },
     onError,
   });
 
   const unassign = useMutation({
     mutationFn: (face: FaceBox) => call('unassign_faces', { faceIds: [face.id] }),
-    onSuccess: (_result, face) => {
+    onSuccess: (result, face) => {
       refresh();
       const previous = face.person;
-      toast.success(previous ? `เอา ${previous.displayName} ออกจากใบหน้านี้แล้ว กรอบใบหน้ายังอยู่` : 'เอาชื่อออกจากใบหน้านี้แล้ว', {
-        // ย้อนกลับได้จริงด้วยการกำหนดบุคคลเดิมกลับเข้าไป
-        action: previous
-          ? {
-              label: 'เลิกทำ',
-              onClick: () => {
-                void call('assign_faces', { requestId: newRequestId(), faceIds: [face.id], personId: previous.id })
-                  .then(() => {
-                    refresh();
-                    toast.success(`คืน ${previous.displayName} ให้ใบหน้านี้แล้ว`);
-                  })
-                  .catch(onError);
-              },
-            }
-          : undefined,
-      });
+      toast.success(
+        previous ? `เอา ${previous.displayName} ออกจากใบหน้านี้แล้ว กรอบใบหน้ายังอยู่` : 'เอาชื่อออกจากใบหน้านี้แล้ว',
+        undoFaceEdit(result, previous ? `คืน ${previous.displayName} ให้ใบหน้านี้แล้ว` : 'คืนชื่อเดิมให้ใบหน้านี้แล้ว', refresh),
+      );
     },
     onError,
   });
 
   const ignore = useMutation({
     mutationFn: (face: FaceBox) => call('ignore_faces', { faceIds: [face.id] }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       refresh();
-      toast.success('เอากรอบนี้ออกแล้ว');
+      toast.success('เอากรอบนี้ออกแล้ว', undoFaceEdit(result, 'นำกรอบกลับมาแล้ว', refresh));
     },
     onError,
   });

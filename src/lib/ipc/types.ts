@@ -400,7 +400,7 @@ export interface SplitResult {
 
 export interface UndoResult {
   operationId: Id;
-  /** ใบหน้าที่คืนให้บุคคลเดิม (ย้อนการย้ายใบหน้า) */
+  /** ใบหน้าที่กลับไปเป็นอย่างก่อนรายการนั้น (ย้อนการย้ายใบหน้า หรือการแก้ใบหน้า) */
   restored: number;
   /** บุคคลใหม่ที่รายการนั้นสร้างถูกนำออกด้วย */
   removedPerson: boolean;
@@ -416,8 +416,10 @@ export interface OperationPerson {
   exists: boolean;
 }
 
-/** available = ย้อนได้จากรายการ · undone = ย้อนแล้ว · unavailable = ย้อนไม่ได้ (การรวมก่อนรุ่นที่เก็บข้อมูลย้อน · การย้ายใบหน้าที่บุคคลในรายการไม่อยู่แล้ว) · none = ชนิดที่ไม่มีการย้อน */
+/** available = ย้อนได้จากรายการ · undone = ย้อนแล้ว · unavailable = ชนิดที่ย้อนได้แต่รายการนี้ย้อนไม่ได้ตอนนี้ (เหตุผลที่ `undoBlocked`) · none = ชนิดที่ไม่มีการย้อน หรือรายการที่ไม่ได้เปลี่ยนอะไร */
 export type OperationUndo = 'available' | 'undone' | 'unavailable' | 'none';
+/** เหตุที่ย้อนไม่ได้: บันทึกก่อนรุ่นที่ย้อนได้ · บุคคลในรายการไม่อยู่แล้ว · ใบหน้าถูกแก้ต่อหลังรายการนั้น */
+export type OperationUndoBlocked = 'old' | 'gone' | 'edited';
 
 export interface OperationEntry {
   id: Id;
@@ -425,11 +427,15 @@ export interface OperationEntry {
   createdAt: string;
   /** ใบหน้าที่แตะ (กิจกรรม สำหรับ relink) */
   count: number;
+  /** ใบหน้าที่รายการเปลี่ยนจริง = ที่การย้อนจะคืน (น้อยกว่า count เมื่อมีใบที่เป็นของคนนั้นอยู่แล้ว) */
+  changed: number;
   person: OperationPerson | null;
   /** คนที่ถูกรวมเข้ามา หรือปลายทางของการย้ายใบหน้า (ว่าง = ไปรอตั้งชื่อ) */
   others: OperationPerson[];
   createdPerson: boolean;
   undo: OperationUndo;
+  /** มีค่าเมื่อ undo = unavailable */
+  undoBlocked: OperationUndoBlocked | null;
   /** รายการที่ถูกย้อน เมื่อ kind = undo_operation */
   original: OperationEntry | null;
 }
@@ -1044,7 +1050,10 @@ export interface CreateManualFaceArgs {
 }
 
 export interface FaceMutationResult {
+  /** ใช้กับ `undo_operation` เมื่อ `undoable` */
   operationId: Id;
+  /** รายการนี้เปลี่ยนใบหน้าจริงและย้อนได้ (false = เช่นยืนยันเป็นคนเดิมซ้ำ หรือวาดกรอบเอง) */
+  undoable: boolean;
   faces: FaceBox[];
   /** บุคคลที่สร้างใหม่ในคำสั่งนี้ (ถ้ามี) */
   createdPerson: PersonRef | null;
