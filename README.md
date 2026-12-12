@@ -7,7 +7,7 @@
 | ระบบ | ดาวน์โหลด | ควรรู้ก่อนติดตั้ง |
 |---|---|---|
 | **macOS** 13.4 ขึ้นไป (ชิป Apple และ Intel) | **[⬇ PuriPhotoSearch-mac.dmg](https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.14/PuriPhotoSearch-mac.dmg)** (27 MB) | เซ็นและผ่านการตรวจของ Apple แล้ว เปิดติดตั้งได้ตามปกติ |
-| **Windows** 10 / 11 (64-bit) | **[⬇ PuriPhotoSearch-windows-setup.exe](https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.14/PuriPhotoSearch-windows-setup.exe)** (12 MB) | ยังไม่ได้เซ็นและยังไม่เคยลองบนเครื่องจริง — เมื่อ SmartScreen เตือน กด "More info" แล้ว "Run anyway" |
+| **Windows** 10 / 11 (64-bit) | **[⬇ PuriPhotoSearch-windows-setup.exe](https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.14/PuriPhotoSearch-windows-setup.exe)** (13 MB) | ยังไม่ได้เซ็นและยังไม่เคยลองบนเครื่องจริง — เมื่อ SmartScreen เตือน กด "More info" แล้ว "Run anyway" |
 
 วิธีติดตั้งอยู่[ด้านล่าง](#ติดตั้ง-macos) · รุ่นอื่นและ `SHA256SUMS.txt` อยู่ที่หน้า [Releases](https://github.com/purivaro/PuriPhotoSearch/releases)
 
@@ -43,7 +43,7 @@
 - **รุ่น 2.0.0-alpha.3 และเก่ากว่ายังไม่มีตัวอัปเดต** ต้องดาวน์โหลดตัวติดตั้งรุ่นใหม่มาติดตั้งทับเองหนึ่งครั้ง (คลังเดิมใช้ต่อได้)
 - บน macOS แอปต้องอยู่ในโฟลเดอร์ Applications (เปิดจากไฟล์ `.dmg` โดยตรงจะอัปเดตไม่ได้ แอปจะบอกเอง)
 - การถามหารุ่นใหม่ไม่ส่งรูป ชื่อบุคคล หรือข้อมูลในคลังออกไป — แอปอ่านไฟล์ `latest.json` หนึ่งไฟล์จาก GitHub เท่านั้น
-- macOS: แอป 2.0.0-alpha.12 ตัวที่เผยแพร่อัปเดตตัวเองเป็น 2.0.0-alpha.13 ได้จริง (ทดสอบ 10 ธ.ค. 2569; ก่อนหน้านั้นทุกช่วงตั้งแต่ alpha.4 ผ่านเช่นกัน) — ทดสอบกับคลังว่าง ถ้ากดอัปเดตแล้วไม่สำเร็จ ให้ดาวน์โหลดตัวติดตั้งจากหน้านี้มาติดตั้งทับ (คลังเดิมใช้ต่อได้)
+- macOS: แอป 2.0.0-alpha.13 ตัวที่เผยแพร่อัปเดตตัวเองเป็น 2.0.0-alpha.14 ได้จริง (ทดสอบ 13 ธ.ค. 2569; ก่อนหน้านั้นทุกช่วงตั้งแต่ alpha.4 ผ่านเช่นกัน) — ทดสอบกับคลังว่าง ถ้ากดอัปเดตแล้วไม่สำเร็จ ให้ดาวน์โหลดตัวติดตั้งจากหน้านี้มาติดตั้งทับ (คลังเดิมใช้ต่อได้)
 - **Windows: การอัปเดตในแอปผ่านการทดสอบบนเครื่องของ GitHub เท่านั้น ยังไม่เคยเกิดบนเครื่องจริง** — ถ้ากดแล้วไม่สำเร็จ ให้ดาวน์โหลดตัวติดตั้งจากหน้านี้มาติดตั้งทับ
 
 ## ติดตั้ง (Windows) — ยังไม่เคยลองบนเครื่องจริง
