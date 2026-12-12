@@ -695,6 +695,51 @@ fn t17_and_or_search_counts_distinct_photos() {
 }
 
 #[test]
+fn search_by_group_finds_photos_of_any_active_member() {
+    let lib = Lib::new();
+    let (a, b) = people_fixture(&lib);
+    let group = |name: &str, members: &[&String]| {
+        let id = lib.call("create_group", json!({ "name": name }))["id"].as_str().unwrap().to_string();
+        lib.call("add_group_members", json!({ "groupId": id, "personIds": members }));
+        id
+    };
+    let team = group("ทีมงาน", &[&a, &b]);
+    let speakers = group("วิทยากร", &[&b]);
+    let empty = group("ยังไม่มีสมาชิก", &[]);
+
+    // สมาชิกคนใดคนหนึ่งอยู่ในรูป ไม่ซ้ำรูป · รูปที่ไม่มีใครในกลุ่มไม่เข้า
+    let found = lib.query(json!({ "groupIds": [team] }));
+    assert_eq!(
+        (names(&found), &found["total"]),
+        (vec!["both.jpg".into(), "only_a.jpg".into(), "only_b.jpg".into()], &json!(3))
+    );
+    assert_eq!(lib.filenames(json!({ "groupIds": [speakers] })), ["both.jpg", "only_b.jpg"]);
+    // หลายกลุ่ม = กลุ่มใดกลุ่มหนึ่ง · รหัสซ้ำถูกรวม · กลุ่มว่างหรือกลุ่มที่ไม่มีแล้วไม่ได้แปลว่า "ไม่กรอง"
+    assert_eq!(lib.filenames(json!({ "groupIds": [speakers, empty, speakers] })), ["both.jpg", "only_b.jpg"]);
+    assert_eq!(lib.query(json!({ "groupIds": [empty] }))["total"], 0);
+    assert_eq!(lib.query(json!({ "groupIds": ["no-such-group"] }))["total"], 0);
+    // ใช้ร่วมกับบุคคลแบบ "และ": มีคุณกานต์ และมีคนในกลุ่มวิทยากร
+    assert_eq!(lib.filenames(json!({ "personIds": [a], "groupIds": [speakers] })), ["both.jpg"]);
+    // เลือกผลทั้งหมดใช้เงื่อนไขเดียวกัน
+    let all = json!({ "personIds": [], "personMode": "all", "groupIds": [speakers], "eventIds": [], "faceFilter": "any", "sort": "filename", "limit": 10 });
+    assert_eq!(lib.call("create_selection", all)["count"], 2);
+
+    // คนที่เก็บออกจากรายชื่อไม่นับเป็นสมาชิก (ตรงกับจำนวนสมาชิกของกลุ่ม) · นำกลับมาแล้วนับอีก
+    lib.call("set_person_archived", json!({ "personId": b, "archived": true }));
+    assert_eq!(lib.filenames(json!({ "groupIds": [team] })), ["both.jpg", "only_a.jpg"]);
+    assert_eq!(lib.query(json!({ "groupIds": [speakers] }))["total"], 0);
+    lib.call("set_person_archived", json!({ "personId": b, "archived": false }));
+    // นำออกจากกลุ่ม หรือลบกลุ่ม: ผลตามทันที
+    lib.call("remove_group_members", json!({ "groupId": team, "personIds": [a] }));
+    assert_eq!(lib.filenames(json!({ "groupIds": [team] })), ["both.jpg", "only_b.jpg"]);
+    lib.call("delete_group", json!({ "groupId": team }));
+    assert_eq!(lib.query(json!({ "groupIds": [team] }))["total"], 0);
+
+    let many: Vec<String> = (0..21).map(|i| format!("g{i}")).collect();
+    assert_eq!(lib.try_call("query_photos", json!({ "personIds": [], "personMode": "all", "groupIds": many, "eventIds": [], "faceFilter": "any", "sort": "filename", "limit": 10 })).unwrap_err().code, "INVALID_INPUT");
+}
+
+#[test]
 fn t19_wrong_person_is_fixed_per_face_only() {
     let lib = Lib::new();
     let (a, b) = people_fixture(&lib);

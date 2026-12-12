@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import { toast } from 'sonner';
-import { Check, ChevronRight, FolderPlus, Pencil, Plus, Search, SearchX, Trash2, UserMinus, UserPlus, Users, UsersRound } from 'lucide-react';
+import { Check, ChevronRight, FolderPlus, Images, Pencil, Plus, Search, SearchX, Trash2, UserMinus, UserPlus, Users, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
@@ -15,6 +15,7 @@ import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { GroupMembersResult, GroupSummary, Id, PersonSummary } from '@/lib/ipc/types';
 import { invalidatePeopleData, useGroups, usePeople } from '@/lib/queries';
+import { groupSearchPath } from '@/features/search/searchParams';
 import { FaceAvatar } from './FaceAvatar';
 
 /** ค่าในช่อง `?group=` ของมุมมอง "ยังไม่จัดกลุ่ม" (คำนวณจากคนที่ไม่มีกลุ่ม ไม่ใช่กลุ่มจริง) */
@@ -426,6 +427,16 @@ function MembersPane({ group, groups, onDeleted }: { group: GroupSummary | null;
             <Button variant="primary" icon={<UserPlus className="size-[18px]" aria-hidden />} onClick={() => setAdding(true)} data-testid="group-add-people">
               เพิ่มบุคคลเข้ากลุ่ม
             </Button>
+            {group.memberCount > 0 && (
+              <Link
+                to={groupSearchPath(group.id)}
+                title="ค้นรูปที่มีคนในกลุ่มนี้คนใดคนหนึ่ง"
+                className="inline-flex h-10 items-center gap-2 rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink shadow-card hover:bg-sunken"
+                data-testid="group-search-photos"
+              >
+                <Images className="size-4" aria-hidden /> ดูรูปของกลุ่มนี้
+              </Link>
+            )}
             <Button
               variant="secondary"
               icon={<Pencil className="size-4" aria-hidden />}

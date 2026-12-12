@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_FILTERS, coappearanceSearchPath, filterIdentity, filtersToQuery, filtersToSearch, hasActiveFilters, parseFilters } from './searchParams';
+import { DEFAULT_FILTERS, coappearanceSearchPath, filterIdentity, filtersToQuery, filtersToSearch, groupSearchPath, hasActiveFilters, parseFilters } from './searchParams';
 
 describe('เงื่อนไขค้นหา ↔ URL', () => {
   it('ค่าเริ่มต้นไม่เขียนอะไรลง URL', () => {
@@ -13,6 +13,7 @@ describe('เงื่อนไขค้นหา ↔ URL', () => {
       ...DEFAULT_FILTERS,
       text: 'พระมหา "อนวัช" 100%',
       personIds: ['p1', 'p2'],
+      groupIds: ['g1', 'g2'],
       personMode: 'any' as const,
       eventIds: ['e9'],
       dateField: 'event_date' as const,
@@ -26,6 +27,17 @@ describe('เงื่อนไขค้นหา ↔ URL', () => {
     };
     const round = parseFilters(new URLSearchParams(filtersToSearch(filters).toString()));
     expect(round).toEqual(filters);
+  });
+
+  it('กลุ่มบุคคล: เป็นเงื่อนไขที่ทำให้ผลแคบลง อยู่ใน URL และส่งไปค้นเฉพาะเมื่อเลือก', () => {
+    const grouped = { ...DEFAULT_FILTERS, groupIds: ['g1', 'g2'] };
+    expect(hasActiveFilters(grouped)).toBe(true);
+    expect(filtersToSearch(grouped).toString()).toBe('g=g1%2Cg2');
+    expect(parseFilters(new URLSearchParams('g=g1,g1,,g2')).groupIds).toEqual(['g1', 'g2']);
+    expect(filtersToQuery(grouped, 100).groupIds).toEqual(['g1', 'g2']);
+    expect('groupIds' in filtersToQuery(DEFAULT_FILTERS, 100)).toBe(false);
+    expect(filterIdentity(grouped)).not.toBe(filterIdentity({ ...grouped, groupIds: ['g1'] }));
+    expect(groupSearchPath('g9')).toBe('/search?g=g9');
   });
 
   it('ตัด ID ซ้ำ และไม่รับค่าที่ไม่รู้จัก', () => {

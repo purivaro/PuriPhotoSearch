@@ -6,6 +6,8 @@ export interface SearchFilters {
   text: string;
   personIds: Id[];
   personMode: PersonMode;
+  /** กลุ่มบุคคล: รูปที่มีสมาชิกของกลุ่มใดกลุ่มหนึ่งที่เลือก */
+  groupIds: Id[];
   eventIds: Id[];
   dateField: 'photo_taken' | 'event_date';
   from: string;
@@ -25,6 +27,7 @@ export const DEFAULT_FILTERS: SearchFilters = {
   text: '',
   personIds: [],
   personMode: 'all',
+  groupIds: [],
   eventIds: [],
   dateField: 'photo_taken',
   from: '',
@@ -67,6 +70,7 @@ export function parseFilters(search: URLSearchParams): SearchFilters {
     text: search.get('q') ?? '',
     personIds: list(search.get('p')),
     personMode: search.get('pm') === 'any' ? 'any' : 'all',
+    groupIds: list(search.get('g')),
     eventIds: list(search.get('e')),
     dateField: search.get('df') === 'event_date' ? 'event_date' : 'photo_taken',
     from: ISO_DATE.test(from) ? from : '',
@@ -87,6 +91,7 @@ export function filtersToSearch(filters: SearchFilters): URLSearchParams {
   if (text) out.set('q', text);
   if (filters.personIds.length) out.set('p', filters.personIds.join(','));
   if (filters.personIds.length > 1 && filters.personMode === 'any') out.set('pm', 'any');
+  if (filters.groupIds.length) out.set('g', filters.groupIds.join(','));
   if (filters.eventIds.length) out.set('e', filters.eventIds.join(','));
   if (hasDateFilter(filters)) {
     if (filters.dateField === 'event_date') out.set('df', 'event_date');
@@ -111,6 +116,7 @@ export function hasActiveFilters(filters: SearchFilters): boolean {
   return Boolean(
     filters.text.trim() ||
       filters.personIds.length ||
+      filters.groupIds.length ||
       filters.eventIds.length ||
       hasDateFilter(filters) ||
       filters.faceFilter !== 'any' ||
@@ -131,6 +137,7 @@ export function filtersToQuery(filters: SearchFilters, limit: number): PhotoQuer
     includeSuggested: filters.includeAi,
   };
   if (text) query.text = text;
+  if (filters.groupIds.length) query.groupIds = filters.groupIds;
   if (filters.editFilter !== 'any') query.editFilter = filters.editFilter;
   if (filters.flagFilter !== 'any') query.flagFilter = filters.flagFilter;
   if (hasDateFilter(filters)) {
@@ -156,6 +163,11 @@ export function coappearanceSearchPath(personA: Id, personB: Id, scope?: Pick<Se
 
 export function personSearchPath(personId: Id): string {
   return `/search?${filtersToSearch({ ...DEFAULT_FILTERS, personIds: [personId] }).toString()}`;
+}
+
+/** ลิงก์ค้นรูปที่มีคนในกลุ่มนี้ (จากหน้าจัดกลุ่ม) */
+export function groupSearchPath(groupId: Id): string {
+  return `/search?${filtersToSearch({ ...DEFAULT_FILTERS, groupIds: [groupId] }).toString()}`;
 }
 
 export function textSearchPath(text: string): string {
