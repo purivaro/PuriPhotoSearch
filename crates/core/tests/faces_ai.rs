@@ -311,6 +311,33 @@ fn ai_matches_count_as_the_persons_photos_until_the_user_says_no() {
     assert_eq!(lib.count("SELECT COUNT(*) FROM face_assignments WHERE revoked_at IS NULL"), 2);
 }
 
+/// ผลจับคู่ของ AI อยู่ในตารางชั่วคราว: คลังที่เพิ่งเปิดยังไม่มี — การค้นตามกลุ่มอย่างเดียว (ไม่เลือกบุคคล) ต้องคิดผลจับคู่ก่อนเอง
+#[test]
+fn group_only_search_counts_ai_matches_on_a_freshly_opened_library() {
+    let lib = Lib::with_ai();
+    party(&lib);
+    lib.install_model();
+    let a1 = faces_of(&lib, "a1.jpg")[0]["id"].clone();
+    let named = lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [a1], "newPersonName": "คุณกานต์" }));
+    let kan = named["createdPerson"]["id"].clone();
+    let team = lib.call("create_group", json!({ "name": "ทีมงาน" }))["id"].clone();
+    lib.call("add_group_members", json!({ "groupId": team, "personIds": [kan] }));
+
+    let lib = lib.reopen();
+    let found = lib.query(json!({ "groupIds": [team], "includeSuggested": true }));
+    assert_eq!(names(&found), ["a1.jpg", "a2.jpg", "a3.jpg"], "คำขอแรกหลังเปิดคลังเป็นการค้นตามกลุ่ม");
+    // รูปที่ AI จัดให้บอกว่าใครและเพราะใบหน้าไหน (หน้าจอใช้วาดเครื่องหมายประกาย) · รูปที่ยืนยันแล้วไม่มี
+    let ai_people = |i: usize| {
+        arr(&found["items"][i]["suggestedPeople"]).iter().map(|s| s["person"]["id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!((ai_people(0), ai_people(1), ai_people(2)), (vec![], vec![kan.clone()], vec![kan.clone()]));
+
+    // เลือกผลทั้งหมดเป็นคำขอแรกก็ได้จำนวนเดียวกัน
+    let lib = lib.reopen();
+    let all = json!({ "personIds": [], "personMode": "all", "groupIds": [team], "eventIds": [], "faceFilter": "any", "sort": "filename", "limit": 10, "includeSuggested": true });
+    assert_eq!(lib.call("create_selection", all)["count"], 3);
+}
+
 #[test]
 fn review_list_stays_usable_while_analysis_adds_faces() {
     let lib = Lib::with_ai();
