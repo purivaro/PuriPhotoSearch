@@ -2,21 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowRightLeft, Calendar, CircleCheck, EllipsisVertical, Image as ImageIcon, Merge, Pencil, Pin, SlidersHorizontal, Sparkles, Undo2, UserRoundSearch, Users, UserX } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRightLeft, Calendar, CircleCheck, EllipsisVertical, Merge, Pencil, Pin, SlidersHorizontal, Sparkles, Undo2, UserRoundSearch, Users, UserX } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
 import { Select, Tabs } from '@/components/ui/Form';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Overlay';
+import { EventCover, SourceMissingBadge } from '@/features/events/EventCard';
+import { EventCardMenu } from '@/features/events/RemoveFromLibrary';
 import { EditFilterSelect, EditProgress, progressPhrase } from '@/features/photos/EditProgress';
 import { FlagFilterSelect, FlagSummary } from '@/features/photos/PhotoFlags';
 import { PhotoResults } from '@/features/photos/PhotoResults';
 import { parseEditFilter, parseFlagFilter } from '@/features/search/searchParams';
 import { errorMessage, formatCount, formatThaiDate, isErrorCode } from '@/lib/format';
-import { assetUrl, call } from '@/lib/ipc/client';
+import { call } from '@/lib/ipc/client';
 import type { EditFilter, FlagFilter, Id, PersonDetail, PhotoResult, SearchParams } from '@/lib/ipc/types';
-import { invalidatePeopleData, PHOTO_PAGE_SIZE, qk, usePeople, type PhotoQuery } from '@/lib/queries';
+import { invalidatePeopleData, PHOTO_PAGE_SIZE, qk, useEvents, usePeople, type PhotoQuery } from '@/lib/queries';
 import { CoappearanceList } from './CoappearanceList';
 import { FaceAvatar } from './FaceAvatar';
 import { PersonEditorDialog } from './PersonEditorDialog';
@@ -510,37 +512,40 @@ function MoveToSomeoneElse({ photos, onOpen }: { photos: PhotoResult[] | null; o
 }
 
 function PersonEvents({ person }: { person: PersonDetail }) {
+  // สถานะโฟลเดอร์และเมนูนำออกต้องใช้ข้อมูลของกิจกรรมเอง (รายการของบุคคลมีแค่ชื่อ วันที่ จำนวนรูป)
+  const summaries = useEvents().data;
+  const summaryOf = useMemo(() => new Map((summaries ?? []).map((event) => [event.id, event])), [summaries]);
   if (person.events.length === 0) {
     return <EmptyState icon={<Calendar aria-hidden />} title="ยังไม่พบบุคคลนี้ในกิจกรรมใด" description="เมื่อยืนยันใบหน้าของบุคคลนี้ในรูป กิจกรรมของรูปนั้นจะแสดงที่นี่" />;
   }
   return (
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
-      {person.events.map((event) => (
-        <li key={event.eventId}>
-          {/* เปิดกิจกรรมพร้อมตัวกรองคนเดิม */}
-          <Link
-            to={`/events/${event.eventId}?person=${person.id}`}
-            className="group block overflow-hidden rounded-card border border-line bg-surface shadow-card hover:shadow-raised"
-            data-testid="person-event-card"
-          >
-            <div className="aspect-[16/9.5] bg-sunken">
-              {event.coverPhotoId ? (
-                <img src={assetUrl('thumb', event.coverPhotoId)} alt="" loading="lazy" className="size-full object-cover" />
-              ) : (
-                <div className="flex size-full items-center justify-center text-faint">
-                  <ImageIcon className="size-8" aria-hidden />
-                </div>
-              )}
-            </div>
-            <div className="px-4 py-3">
-              <h3 className="truncate text-[16px] font-bold text-ink">{event.title}</h3>
-              <p className="text-[13.5px] text-muted">
-                {formatThaiDate(event.eventDate) ?? 'ยังไม่ระบุวันที่'} · มีบุคคลนี้ {formatCount(event.photoCount)} รูป
-              </p>
-            </div>
-          </Link>
-        </li>
-      ))}
+      {person.events.map((event) => {
+        const summary = summaryOf.get(event.eventId);
+        return (
+          <li key={event.eventId} className="group relative" data-event-id={event.eventId}>
+            {/* เปิดกิจกรรมพร้อมตัวกรองคนเดิม */}
+            <Link
+              to={`/events/${event.eventId}?person=${person.id}`}
+              className="block overflow-hidden rounded-card border border-line bg-surface shadow-card hover:shadow-raised"
+              data-testid="person-event-card"
+            >
+              <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
+                <EventCover photoId={event.coverPhotoId} />
+                {summary && !summary.sourceAvailable && <SourceMissingBadge />}
+              </div>
+              <div className="px-4 py-3">
+                <h3 className="truncate text-[16px] font-bold text-ink">{event.title}</h3>
+                <p className="text-[13.5px] text-muted">
+                  {formatThaiDate(event.eventDate) ?? 'ยังไม่ระบุวันที่'} · มีบุคคลนี้ {formatCount(event.photoCount)} รูป
+                </p>
+              </div>
+            </Link>
+            {/* นำกิจกรรมที่โฟลเดอร์ถูกลบไปแล้วออกจากคลังได้จากตรงนี้ ไม่ต้องเปิดเข้าไปก่อน */}
+            {summary && <EventCardMenu event={summary} />}
+          </li>
+        );
+      })}
     </ul>
   );
 }

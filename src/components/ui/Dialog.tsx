@@ -48,7 +48,10 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
             <div className="min-w-0 flex-1">
               <RadixDialog.Title className="text-lg font-bold text-ink">{title}</RadixDialog.Title>
               {description ? (
-                <RadixDialog.Description className="mt-1 text-sm text-muted">{description}</RadixDialog.Description>
+                // คำอธิบายเป็นรายการ (ul) ได้: ใช้ div แทน p ที่ Radix วาดให้ (ul ซ้อนใน p ไม่ได้)
+                <RadixDialog.Description asChild>
+                  <div className="mt-1 text-sm text-muted">{description}</div>
+                </RadixDialog.Description>
               ) : (
                 <RadixDialog.Description className="sr-only">{title}</RadixDialog.Description>
               )}
