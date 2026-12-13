@@ -9,6 +9,8 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
+#[cfg(target_os = "macos")]
+mod mouse_nav;
 mod updater;
 
 pub(crate) type Shared = Arc<App>;
@@ -47,6 +49,7 @@ macro_rules! domain_commands {
                 pick_preset,
                 restart_app,
                 e2e_report,
+                e2e_side_button,
                 render_preview,
                 render_loupe,
                 updater::update_status,
@@ -267,6 +270,15 @@ fn e2e_report(text: String) {
     let _ = text;
 }
 
+/// เทสต์ end-to-end: จำลองการกดปุ่มข้างของเมาส์ (3 = ย้อนกลับ, 4 = ไปข้างหน้า) — debug build บน macOS เท่านั้น
+#[tauri::command]
+fn e2e_side_button(app: tauri::AppHandle, button: u32) {
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    let _ = app.run_on_main_thread(move || mouse_nav::post_for_test(button));
+    #[cfg(not(all(debug_assertions, target_os = "macos")))]
+    let _ = (app, button);
+}
+
 fn asset_response(app: Option<Shared>, path: &str) -> tauri::http::Response<Vec<u8>> {
     let result = match app {
         Some(app) => api::asset(&app, path),
@@ -299,6 +311,8 @@ pub fn run() {
         })
         .setup(|app| {
             app.manage(updater::initial(app.handle()));
+            #[cfg(target_os = "macos")]
+            mouse_nav::install(app.handle());
             let (data, cache) = (app.path().app_data_dir()?, app.path().app_cache_dir()?);
             // เทสต์ชี้ debug build ไปที่โฟลเดอร์ทิ้งได้ แทนคลังจริงของผู้ใช้
             #[cfg(debug_assertions)]

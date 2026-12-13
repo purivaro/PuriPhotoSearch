@@ -3426,6 +3426,8 @@ dependencies = [
 name = "puri-photo-search"
 version = "2.0.0-alpha.15"
 dependencies = [
+ "block2",
+ "objc2",
  "puri-core",
  "puri-faces",
  "serde",

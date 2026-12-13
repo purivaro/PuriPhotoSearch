@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Aperture, ChevronRight, Crop, Eye, Info, Palette, Pipette, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Wand2 } from 'lucide-react';
+import { useBackHandler } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
@@ -215,6 +216,18 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     onError: (e) => toast.error(errorMessage(e)),
   });
 
+  // Esc ระหว่างใช้หลอดดูดสี/ลากเส้นให้ตรง = เลิกโหมดนั้น ไม่ใช่ปิดหน้าแต่งภาพ
+  const dismiss = useCallback(() => {
+    if (picking) setPicking(false);
+    else if (loupePicking) setLoupePicking(false);
+    else if (leveling) setLeveling(false);
+    else if (drawing) setDrawing(null);
+    else if (gradientTool) setGradientTool(null);
+    else if (brushing) setBrushing(null);
+    else if (dirty) setConfirmDiscard('close');
+    else onClose();
+  }, [dirty, onClose, picking, loupePicking, leveling, drawing, gradientTool, brushing]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // กล่องหรือเมนูที่เปิดซ้อนบนหน้าแต่งภาพ (ตั้งชื่อ preset ฯลฯ) ปิดด้วย Esc ของมันเอง — ไม่นับหน้าแต่งภาพเอง และตัวดูภาพที่หน้าแต่งภาพ
@@ -225,20 +238,17 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
       if (event.key === 'Escape' && !confirmDiscard && !nested) {
         event.preventDefault();
         event.stopPropagation();
-        // Esc ระหว่างใช้หลอดดูดสี/ลากเส้นให้ตรง = เลิกโหมดนั้น ไม่ใช่ปิดหน้าแต่งภาพ
-        if (picking) setPicking(false);
-        else if (loupePicking) setLoupePicking(false);
-        else if (leveling) setLeveling(false);
-        else if (drawing) setDrawing(null);
-        else if (gradientTool) setGradientTool(null);
-        else if (brushing) setBrushing(null);
-        else if (dirty) setConfirmDiscard('close');
-        else onClose();
+        dismiss();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [dirty, confirmDiscard, onClose, picking, loupePicking, leveling, drawing, gradientTool, brushing]);
+  }, [confirmDiscard, dismiss]);
+  // ย้อนกลับ (ปุ่มข้างของเมาส์ / ⌘[) ระหว่างแต่งภาพ = Esc: ไม่ออกจากรูปไปทั้งที่ยังมีการแต่งที่ไม่ได้บันทึก
+  useBackHandler(() => {
+    dismiss();
+    return true;
+  });
 
   // Mask ที่กำลังระบายถูกลบ (หรือถูกแทนด้วย preset/คืนค่า) = เลิกระบาย — ไม่งั้น Esc ครั้งถัดไปจะดูเหมือนไม่ทำอะไร
   useEffect(() => {

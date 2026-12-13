@@ -23,6 +23,7 @@ import { SetupDialog } from '@/features/setup/SetupDialog';
 import { UpdateDialog } from '@/features/update/UpdateDialog';
 import { useUpdateRuntime } from '@/features/update/updates';
 import { onFolderDropped } from '@/lib/ipc/client';
+import { isMac } from '@/lib/platform';
 import { useJobWatcher, useSummary } from '@/lib/queries';
 import { resolveTheme, useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
@@ -30,7 +31,7 @@ import { AppShell } from './AppShell';
 import { CommandPalette } from './CommandPalette';
 import { FolderChooserProvider } from './FolderChooser';
 import { NotFoundPage } from './NotFoundPage';
-import { RealLocationProvider, useBackgroundLocation, useStartImport, ViewerProvider } from './navigation';
+import { HISTORY_EVENT, RealLocationProvider, useBackgroundLocation, useHistoryNav, useStartImport, ViewerProvider, type HistoryDirection } from './navigation';
 import { WelcomePage } from './WelcomePage';
 
 const queryClient = new QueryClient({
@@ -67,10 +68,27 @@ function AppRuntime() {
   useUpdateRuntime();
   const startImport = useStartImport();
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
+  const goHistory = useHistoryNav();
+
+  useEffect(() => {
+    // ปุ่มข้างของเมาส์บน macOS: ฝั่ง native ดักแล้วส่งมาเป็นเหตุการณ์นี้ (Windows — WebView2 ย้อน history ให้เอง)
+    const onHistory = (event: Event) => {
+      const direction = (event as CustomEvent<HistoryDirection>).detail;
+      if (direction === 'back' || direction === 'forward') goHistory(direction);
+    };
+    window.addEventListener(HISTORY_EVENT, onHistory);
+    return () => window.removeEventListener(HISTORY_EVENT, onHistory);
+  }, [goHistory]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      // ⌘[ / ⌘] ย้อนกลับ/ไปข้างหน้าแบบ Safari และ Finder (ดูจากตำแหน่งแป้น ใช้ได้ทั้งตอนพิมพ์ไทย)
+      if (isMac && event.metaKey && (event.code === 'BracketLeft' || event.code === 'BracketRight')) {
+        event.preventDefault();
+        goHistory(event.code === 'BracketLeft' ? 'back' : 'forward');
+        return;
+      }
       const key = event.key.toLowerCase();
       if (key === 'k') {
         event.preventDefault();
@@ -88,7 +106,7 @@ function AppRuntime() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [setPaletteOpen, startImport]);
+  }, [setPaletteOpen, startImport, goHistory]);
 
   useEffect(() => {
     let dispose: (() => void) | undefined;
