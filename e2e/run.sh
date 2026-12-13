@@ -137,7 +137,7 @@ cp "$REPORT" "$ROOT/target/e2e-report.json" 2>/dev/null || true
 if [ "$last" != done ]; then
   echo "✗ e2e ไม่ผ่าน (ขั้นสุดท้าย: ${last:-ยังไม่เริ่ม}) — ดู target/e2e-report.json"
   tail -5 "$WORK/app.log" 2>/dev/null || true
-  [ -f "$REPORT" ] && sed -n '/"error"/,/^ *[}\]]/p' "$REPORT" | head -12
+  [ -f "$REPORT" ] && sed -n '/"error"/,/^ *[}\]]/p' "$REPORT" | head -30
   exit 1
 fi
 

@@ -16,7 +16,19 @@
   addEventListener('error', (e) => problems.push(`error: ${e.message}`));
   addEventListener('unhandledrejection', (e) => problems.push(`rejection: ${e.reason?.message ?? e.reason}`));
 
-  const report = (stage, extra = {}) => invoke('e2e_report', { text: JSON.stringify({ stage, ...extra, problems, log }, null, 1) });
+  // เส้นทางการเปลี่ยนหน้าล่าสุด (เวลาเป็น ms นับจากเริ่ม): ขั้นที่ล้มเพราะ "ไปอยู่ผิดหน้า" จะเห็นว่าหน้าเปลี่ยนไปตามลำดับใด
+  // popstate = ย้อน/ไปข้างหน้าใน history · poll = hash เปลี่ยนโดยไม่มี popstate (push หรือ replace)
+  const started = Date.now();
+  const nav = [];
+  const noteNav = (how) => {
+    if (nav.at(-1)?.endsWith(` ${location.hash}`)) return;
+    nav.push(`${Date.now() - started} ${how} idx=${history.state?.idx ?? '-'} ${location.hash}`);
+    if (nav.length > 16) nav.shift();
+  };
+  addEventListener('popstate', () => noteNav('popstate'));
+  setInterval(() => noteNav('poll'), 25);
+
+  const report = (stage, extra = {}) => invoke('e2e_report', { text: JSON.stringify({ stage, ...extra, problems, ...(stage === 'FAILED' ? { nav } : {}), log }, null, 1) });
   const stage = async (name, data = {}) => {
     log.push({ stage: name, ...data });
     await report(name);
