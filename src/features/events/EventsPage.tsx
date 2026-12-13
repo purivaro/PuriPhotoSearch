@@ -1,15 +1,16 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { ArchiveRestore, ArrowLeft, Calendar, FolderMinus, FolderPlus, Image as ImageIcon, Search, SearchX, Sparkles } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Calendar, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, Search, SearchX, Sparkles } from 'lucide-react';
 import { AddFolderButton, Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
 import { Select, TextInput } from '@/components/ui/Form';
 import { formatCount, formatThaiDate } from '@/lib/format';
 import { assetUrl } from '@/lib/ipc/client';
-import type { EventSummary } from '@/lib/ipc/types';
+import type { EventSummary, Id } from '@/lib/ipc/types';
 import { useEvents, useRemovedEvents } from '@/lib/queries';
+import { EventSelectionBar } from './BulkRemove';
 import { EVENT_GRID, EventCard } from './EventCard';
 import { restoreEvent } from './RemoveFromLibrary';
 
@@ -54,6 +55,26 @@ export function EventsPage() {
   const onlyNew = newIds.length > 0 && params.get('all') !== '1';
   const sorted = useMemo(() => sortEvents(events.data ?? [], sort), [events.data, sort]);
   const visible = onlyNew ? sorted.filter((event) => newIds.includes(event.id)) : sorted;
+
+  // เลือกหลายกิจกรรมเพื่อนำออกพร้อมกัน (DECISIONS ข้อ 62) — นับเฉพาะกิจกรรมที่แสดงอยู่: ค้นหรือเปลี่ยนมุมมองแล้วการ์ดที่มองไม่เห็นไม่ถูกแตะ
+  const [picked, setPicked] = useState<ReadonlySet<Id>>(new Set());
+  const selected = visible.filter((event) => picked.has(event.id));
+  const missing = visible.filter((event) => !event.sourceAvailable);
+  const toggle = (id: Id) =>
+    setPicked((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  // การ์ดที่หายจากรายการ (ค้นคำใหม่ เปลี่ยนมุมมอง ถูกนำออก) หลุดจากที่เลือกเลย — กลับมาแสดงอีกครั้งก็ไม่ถูกเลือกเองโดยผู้ใช้ไม่รู้
+  useEffect(() => {
+    setPicked((current) => {
+      const shown = new Set(visible.map((event) => event.id));
+      const kept = [...current].filter((id) => shown.has(id));
+      return kept.length === current.size ? current : new Set(kept);
+    });
+  }, [visible]);
 
   const clearNew = () => {
     const next = new URLSearchParams(params);
@@ -142,6 +163,23 @@ export function EventsPage() {
           {events.data && <p className="ml-auto text-sm text-muted">{formatCount(visible.length)} กิจกรรม</p>}
         </div>
       )}
+      {missing.length > 0 && selected.length === 0 && (
+        <InlineNotice
+          tone="warn"
+          icon={<CloudOff aria-hidden />}
+          className="mb-4"
+          action={
+            <Button size="sm" onClick={() => setPicked(new Set(missing.map((event) => event.id)))} data-testid="events-select-missing">
+              เลือกทั้ง {formatCount(missing.length)} กิจกรรม
+            </Button>
+          }
+        >
+          <span data-testid="events-missing-notice">
+            <span className="font-semibold">โฟลเดอร์ของ {formatCount(missing.length)} กิจกรรมไม่พร้อม</span> — ถ้าลบโฟลเดอร์ไปแล้ว เลือกแล้วนำออกจากคลังพร้อมกันได้ · ถ้าอยู่ในไดรฟ์ที่ถอดไว้
+            ไม่ต้องทำอะไร ต่อกลับแล้วใช้ได้ตามเดิม
+          </span>
+        </InlineNotice>
+      )}
       {removedCount > 0 && (
         <div className="mb-4">
           <Button size="sm" variant="ghost" icon={<FolderMinus className="size-4" aria-hidden />} onClick={() => setShowRemoved(true)} data-testid="events-show-removed">
@@ -178,13 +216,27 @@ export function EventsPage() {
           }
         />
       ) : (
-        <ul className={EVENT_GRID} data-testid="event-grid">
-          {visible.map((event) => (
-            <li key={event.id}>
-              <EventCard event={event} highlighted={newIds.includes(event.id) && !onlyNew} />
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className={EVENT_GRID} data-testid="event-grid">
+            {visible.map((event) => (
+              <li key={event.id}>
+                <EventCard
+                  event={event}
+                  highlighted={newIds.includes(event.id) && !onlyNew}
+                  selection={{ selected: picked.has(event.id), anySelected: selected.length > 0, onToggle: () => toggle(event.id) }}
+                />
+              </li>
+            ))}
+          </ul>
+          <EventSelectionBar
+            selected={selected}
+            visibleCount={visible.length}
+            missingCount={missing.length}
+            onSelectVisible={() => setPicked(new Set(visible.map((event) => event.id)))}
+            onSelectMissing={() => setPicked(new Set([...selected, ...missing].map((event) => event.id)))}
+            onClear={() => setPicked(new Set())}
+          />
+        </>
       )}
     </Page>
   );

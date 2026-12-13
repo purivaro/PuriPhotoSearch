@@ -1086,6 +1086,30 @@
       await undoRemove();
       await waitFor(aiCard, 'เลิกทำ: การ์ดงานอบรม AI กลับมา');
 
+      // เลือกหลายกิจกรรมแล้วนำออกพร้อมกัน: ยืนยันครั้งเดียว แจ้งผลครั้งเดียว "เลิกทำ" ครั้งเดียวได้คืนครบ
+      {
+        const cardOf = (id) => tids('event-card').find((c) => c.dataset.eventId === id);
+        const pick = (id) => click(tid('event-card-select', cardOf(id).parentElement), 'ช่องเลือกบนการ์ดกิจกรรม');
+        const other = tids('event-card').find((c) => c.dataset.eventId !== ai.id).dataset.eventId;
+        expect(!tid('event-selection-bar') && !tid('events-missing-notice'), 'ยังไม่เลือก: ไม่มีแถบของที่เลือก และโฟลเดอร์อยู่ครบจึงไม่มีแถบเตือน');
+        await pick(ai.id);
+        expect(location.hash.startsWith('#/events') && !location.hash.includes(ai.id), 'กดช่องเลือกแล้วไม่เปิดกิจกรรม');
+        await pick(other);
+        await waitFor(() => text(tid('event-selection-count') ?? document.createElement('i')) === 'เลือก 2 กิจกรรม', 'แถบบอกว่าเลือก 2 กิจกรรม');
+        await click(tid('event-selection-remove'), 'นำออกจากคลัง… (หลายกิจกรรม)');
+        const effects = await see('event-bulk-remove-effects', 'กล่องยืนยันนำหลายกิจกรรมออก');
+        expect(text(effects).includes('งานอบรม AI') && text(tid('event-bulk-remove-with-folder')).startsWith('2 กิจกรรมยังมีโฟลเดอร์'), `กล่องยืนยันบอกรายชื่อและโฟลเดอร์ที่ยังอยู่: ${text(effects)}`);
+        await stage('events-bulk-remove-confirm');
+        await click(all('[role="dialog"] button').find((b) => text(b) === 'นำออก 2 กิจกรรม'), 'นำออก 2 กิจกรรม');
+        await waitFor(() => tids('event-card').length === eventsBefore - 2 && !tid('event-selection-bar'), 'การ์ดสองใบหายและแถบของที่เลือกปิด');
+        expect((await rpc('list_events', {})).length === eventsBefore - 2 && (await rpc('list_events', { archived: true })).length === 2, 'คลังเหลือกิจกรรมน้อยลงสอง และรายการที่นำออกมีสอง');
+        const bulkToast = await waitFor(() => all('[data-sonner-toast]').find((t) => text(t).includes('นำ 2 กิจกรรมออกจากคลังแล้ว')), 'แถบแจ้งผลของการนำออกสองกิจกรรม');
+        await stage('events-bulk-removed');
+        await click(all('button', bulkToast).find((b) => text(b) === 'เลิกทำ'), 'เลิกทำ (หลายกิจกรรม)');
+        await waitFor(() => tids('event-card').length === eventsBefore && cardOf(ai.id) && cardOf(other), 'เลิกทำ: การ์ดทั้งสองกลับมา');
+        expect((await rpc('list_events', { archived: true })).length === 0 && (await confirmedOf(kan.id)) === kanBefore, 'ไม่เหลือกิจกรรมที่นำออก และรูปของคุณกานต์กลับมาครบ');
+      }
+
       // แท็บกิจกรรมของบุคคล: นำออกจากการ์ดแล้วยังอยู่ที่แท็บเดิมของคนเดิม
       const personTab = `#/people/${kan.id}?tab=events`;
       location.hash = personTab;

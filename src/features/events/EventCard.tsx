@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Calendar, CircleCheck, CloudOff, Image as ImageIcon, ImageOff, ScanFace, TriangleAlert } from 'lucide-react';
+import { Calendar, Check, CircleCheck, CloudOff, Image as ImageIcon, ImageOff, ScanFace, TriangleAlert } from 'lucide-react';
 import { Spinner, StatusBadge } from '@/components/ui/Feedback';
 import { cn } from '@/lib/cn';
 import { formatCount, formatThaiDate } from '@/lib/format';
@@ -68,16 +68,24 @@ export function EventCover({ photoId, emptyLabel, className }: { photoId: Id | n
   );
 }
 
-/** ป้ายบนภาพปก: โฟลเดอร์ต้นทางเข้าถึงไม่ได้ตอนนี้ (ถูกลบ ย้าย หรือไดรฟ์ถอดอยู่) */
+/** ป้ายที่มุมล่างซ้ายของภาพปก (มุมบนเป็นของช่องเลือกและเมนู): โฟลเดอร์ต้นทางเข้าถึงไม่ได้ตอนนี้ (ถูกลบ ย้าย หรือไดรฟ์ถอดอยู่) */
 export function SourceMissingBadge() {
   return (
-    <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[12px] font-semibold text-white" data-testid="event-source-missing">
+    <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[12px] font-semibold text-white" data-testid="event-source-missing">
       <CloudOff className="size-3.5" aria-hidden /> โฟลเดอร์ไม่พร้อม
     </span>
   );
 }
 
-export function EventCard({ event, highlighted }: { event: EventSummary; highlighted?: boolean }) {
+/** การเลือกหลายกิจกรรม (เฉพาะหน้ารายการกิจกรรม): ช่องเลือกที่มุมซ้ายบน แบบเดียวกับการ์ดรูป */
+export interface EventCardSelection {
+  selected: boolean;
+  /** มีกิจกรรมใดถูกเลือกอยู่: ช่องเลือกของทุกการ์ดแสดงค้าง ไม่ต้องชี้ก่อน */
+  anySelected: boolean;
+  onToggle: () => void;
+}
+
+export function EventCard({ event, highlighted, selection }: { event: EventSummary; highlighted?: boolean; selection?: EventCardSelection }) {
   const date = formatThaiDate(event.eventDate);
   // แสดงเฉพาะเมื่อวิเคราะห์ได้จริงและยังไม่ครบ: "ข้อมูลรูปพร้อม" ไม่ได้แปลว่าวิเคราะห์ใบหน้าแล้ว
   const faceReady = useCapabilities().data?.faceAnalysis.available ?? false;
@@ -92,7 +100,7 @@ export function EventCard({ event, highlighted }: { event: EventSummary; highlig
         title={event.folderPath}
         className={cn(
           'block overflow-hidden rounded-card border bg-surface shadow-card transition-shadow hover:shadow-raised',
-          highlighted ? 'border-brand ring-2 ring-brand/40' : 'border-line',
+          selection?.selected ? 'border-action ring-2 ring-action/50' : highlighted ? 'border-brand ring-2 ring-brand/40' : 'border-line',
         )}
       >
         <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
@@ -129,6 +137,24 @@ export function EventCard({ event, highlighted }: { event: EventSummary; highlig
           )}
         </div>
       </Link>
+      {/* ช่องเลือกอยู่นอก Link เหมือนเมนู: กดแล้วไม่เปิดกิจกรรม */}
+      {selection && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={selection.selected}
+          aria-label={`เลือกกิจกรรม ${event.title}`}
+          data-testid="event-card-select"
+          onClick={selection.onToggle}
+          className={cn(
+            'absolute top-2 left-2 flex size-7 items-center justify-center rounded-md border-2 shadow-card transition-opacity',
+            selection.selected ? 'border-action bg-action text-on-action' : 'border-white bg-black/30 text-transparent hover:bg-black/45',
+            !selection.selected && !selection.anySelected && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100',
+          )}
+        >
+          <Check className="size-4" strokeWidth={3} aria-hidden />
+        </button>
+      )}
       <EventCardMenu event={event} />
     </div>
   );
