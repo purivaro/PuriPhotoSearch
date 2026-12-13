@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, type Location } from 'react-router';
 import type { Id } from '@/lib/ipc/types';
 import { useFolderChooser } from './FolderChooser';
@@ -28,6 +28,64 @@ export function useStartImport() {
       navigate('/import/review', { state });
     },
     [choose, navigate],
+  );
+}
+
+// ── ย้อนกลับ / ไปข้างหน้า ───────────────────────────────────────
+
+export type HistoryDirection = 'back' | 'forward';
+
+/** เหตุการณ์ที่ฝั่ง native ส่งมาเมื่อกดปุ่มข้างของเมาส์ (macOS — WKWebView ไม่ส่งปุ่มนี้ให้หน้าเว็บเอง) */
+export const HISTORY_EVENT = 'puri:history';
+
+type HistoryGuard = (direction: HistoryDirection) => boolean;
+const historyGuards: HistoryGuard[] = [];
+
+/**
+ * ส่วนที่การย้อนกลับ/ไปข้างหน้าต้องผ่านขั้นของตัวเองก่อน (ตัวดูภาพคืน focus, หน้าแต่งภาพถามเรื่องงานที่ยังไม่บันทึก)
+ * ตัวที่เปิดทีหลังได้คำสั่งก่อน · คืน true = จัดการแล้ว ไม่ต้องเปลี่ยน history
+ */
+export function useHistoryGuard(guard: HistoryGuard) {
+  const latest = useRef(guard);
+  latest.current = guard;
+  useEffect(() => {
+    const entry: HistoryGuard = (direction) => latest.current(direction);
+    historyGuards.push(entry);
+    return () => {
+      const at = historyGuards.indexOf(entry);
+      if (at >= 0) historyGuards.splice(at, 1);
+    };
+  }, []);
+}
+
+/** มีหน้าก่อนหน้าให้ย้อนหรือไม่ — react-router เก็บลำดับของ entry ไว้ใน history.state.idx */
+export function canGoBack(): boolean {
+  const idx = (window.history.state as { idx?: number | null } | null)?.idx;
+  // entry ที่ไม่ได้สร้างผ่าน router ไม่มี idx (ในแอปไม่มี — เกิดได้เมื่อเปลี่ยน hash ตรง ๆ เช่นในเทสต์): ดูจากความยาวของ history แทน
+  return typeof idx === 'number' ? idx > 0 : window.history.length > 1;
+}
+
+/** กล่องหรือเมนูที่เปิดซ้อนอยู่ — ไม่นับหน้าแต่งภาพ ซึ่งรับคำสั่งเองผ่าน useHistoryGuard */
+function modalOpen(): boolean {
+  return Boolean(
+    document.querySelector(
+      '[role="dialog"][data-state="open"]:not([data-testid="photo-editor"]), [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]',
+    ),
+  );
+}
+
+/** ย้อนกลับ/ไปข้างหน้าแบบเบราว์เซอร์ ใช้ร่วมกันทั้งปุ่มบนจอ ปุ่มข้างของเมาส์ และแป้นลัด */
+export function useHistoryNav() {
+  const navigate = useNavigate();
+  return useCallback(
+    (direction: HistoryDirection) => {
+      // มีกล่องหรือเมนูเปิดค้าง: ไม่เปลี่ยนหน้าที่อยู่ข้างใต้ (ผู้ใช้ปิดกล่องนั้นก่อน)
+      if (modalOpen()) return;
+      if (historyGuards.at(-1)?.(direction)) return;
+      if (direction === 'back' && !canGoBack()) return;
+      void navigate(direction === 'back' ? -1 : 1);
+    },
+    [navigate],
   );
 }
 

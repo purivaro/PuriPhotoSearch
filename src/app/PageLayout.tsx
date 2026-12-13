@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link, useNavigationType } from 'react-router';
-import { Activity, ChevronRight, FolderPlus, Search, TriangleAlert } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
+import { Activity, ArrowLeft, ChevronRight, FolderPlus, Search, TriangleAlert } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Feedback';
 import { Tooltip } from '@/components/ui/Overlay';
 import { jobProgressText } from '@/features/jobs/jobText';
 import { cn } from '@/lib/cn';
 import { isJobActive, useActiveJobs } from '@/lib/queries';
 import { useUi } from '@/stores/ui';
-import { useBackgroundLocation, useStartImport } from './navigation';
-import { MOD_KEY } from '@/lib/platform';
+import { canGoBack, useBackgroundLocation, useHistoryNav, useStartImport } from './navigation';
+import { isMac, MOD_KEY } from '@/lib/platform';
 
 const scrollMemory = new Map<string, number>();
 
@@ -149,6 +149,21 @@ export function JobIndicator() {
   );
 }
 
+/** ย้อนไปหน้าก่อนหน้า (เหมือนปุ่มย้อนของเบราว์เซอร์): กลับถึงแท็บ ตัวกรอง และตำแหน่งเลื่อนเดิม */
+export function BackButton() {
+  // อ่านตำแหน่งเพื่อให้วาดใหม่เมื่อเปลี่ยนหน้า (สถานะ "ย้อนได้" มาจาก history ไม่ใช่ state ของ React)
+  useBackgroundLocation();
+  const go = useHistoryNav();
+  const label = isMac ? 'ย้อนกลับ (⌘[)' : 'ย้อนกลับ';
+  return (
+    <Tooltip label={label} side="bottom">
+      <IconButton label="ย้อนกลับ" title={undefined} data-testid="nav-back" disabled={!canGoBack()} onClick={() => go('back')} className="-ml-2 disabled:hover:bg-transparent">
+        <ArrowLeft className="size-5" aria-hidden />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
 export interface Crumb {
   label: string;
   to?: string;
@@ -162,12 +177,15 @@ interface PageHeaderProps {
   actions?: ReactNode;
   /** ซ่อนปุ่มเพิ่มโฟลเดอร์ (เช่นระหว่างขั้นตอนเพิ่มโฟลเดอร์เอง) */
   hideAddFolder?: boolean;
+  /** ซ่อนปุ่มย้อนกลับ (หน้าที่มีปุ่มกลับของตัวเองอยู่แล้ว) */
+  hideBack?: boolean;
 }
 
 /** แถบบนของหน้า: ชื่อหน้าชัด + ค้นหา/เพิ่มโฟลเดอร์/สถานะงาน; พื้นที่ว่างลากหน้าต่างได้ */
-export function PageHeader({ title, subtitle, breadcrumb, actions, hideAddFolder }: PageHeaderProps) {
+export function PageHeader({ title, subtitle, breadcrumb, actions, hideAddFolder, hideBack }: PageHeaderProps) {
   return (
     <header data-tauri-drag-region className="@container/header sticky top-0 z-20 -mx-7 mb-5 flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 bg-canvas/95 px-7 pt-4 pb-3 backdrop-blur-sm">
+      {!hideBack && <BackButton />}
       <div data-tauri-drag-region className="min-w-[220px] flex-1">
         {breadcrumb && breadcrumb.length > 0 && (
           <nav aria-label="ตำแหน่งหน้า" className="flex items-center gap-1.5 text-[15px] text-muted">

@@ -594,6 +594,14 @@
     await waitFor(() => Math.abs(Number(tid('editor-straighten').value) + 3) < 0.15, 'ปรับเอียงตามเส้นที่ลาก');
     expect(!tid('editor-level-surface'), 'ออกจากโหมดลากเส้นเอง');
     expect(!tid('editor-crop-suggestion-0'), 'กรอบที่เสนอไว้หายเมื่อเอียงใหม่ (คิดจากภาพก่อนเอียง)');
+    // ย้อนกลับ (ปุ่มข้างของเมาส์ / ⌘[) ระหว่างมีการแต่งที่ยังไม่บันทึก = ถามก่อน ไม่ออกจากรูปไปเฉย ๆ
+    {
+      const keepEditing = () => all('[role="alertdialog"] button, [role="dialog"] button').find((b) => text(b) === 'แต่งต่อ');
+      window.dispatchEvent(new CustomEvent('puri:history', { detail: 'back' }));
+      await click(await waitFor(keepEditing, 'กล่องถามเรื่องการแต่งที่ยังไม่บันทึก'), 'แต่งต่อ');
+      await waitFor(() => !keepEditing(), 'กล่องถามปิด');
+      expect(tid('photo-editor') && Math.abs(Number(tid('editor-straighten').value) + 3) < 0.15, 'ยังอยู่ในหน้าแต่งภาพ และค่าที่แต่งไว้ไม่หาย');
+    }
     await click(tid('editor-auto-straighten'), 'ปรับเอียงอัตโนมัติ');
     await waitFor(() => all('[data-sonner-toast]').some((t) => /เส้น|ตรงอยู่แล้ว|ปรับเอียง/.test(text(t))), 'ผลของปรับเอียงอัตโนมัติ (ปรับหรือบอกว่าไม่แน่ใจ)');
     // กลับค่าเดิมก่อนขั้นถัดไป (ขั้นแสงและสีกับขั้นเฉพาะส่วนอ่านพิกเซลตามตำแหน่งใบหน้า)
@@ -978,6 +986,37 @@
     await see('face-search-unavailable', 'หน้าค้นด้วยใบหน้าบอกว่ายังใช้ไม่ได้');
     expect(!tid('face-search-pick'), 'ไม่มีปุ่มเลือกภาพตัวอย่างเมื่อยังค้นไม่ได้');
     await stage('face-search-unavailable');
+
+    // ── ย้อนกลับ: หน้าบุคคลแท็บกิจกรรม → เปิดกิจกรรม → ย้อน = กลับถึงแท็บเดิม ไม่ใช่หน้ารายชื่อ
+    {
+      const isMac = /Mac/i.test(navigator.userAgent);
+      const personTab = `#/people/${kan.id}?tab=events`;
+      const onPersonTab = () => location.hash === personTab && tid('person-tab-events')?.getAttribute('aria-selected') === 'true';
+      location.hash = `#/people/${kan.id}`;
+      await click(await see('person-tab-events', 'แท็บกิจกรรมของบุคคล'), 'แท็บกิจกรรม');
+      await waitFor(onPersonTab, 'แท็บกิจกรรมอยู่ใน URL');
+      await click(await see('person-event-card', 'การ์ดกิจกรรมของบุคคล'), 'การ์ดกิจกรรม');
+      await waitFor(() => location.hash.startsWith('#/events/') && tid('event-title'), 'หน้ากิจกรรม');
+      const eventHash = location.hash;
+      expect(tid('nav-back') && !tid('nav-back').disabled, 'หน้ากิจกรรมมีปุ่มย้อนกลับที่กดได้');
+      await click(tid('nav-back'), 'ปุ่มย้อนกลับบนแถบบน');
+      await waitFor(onPersonTab, 'ปุ่มย้อนกลับพากลับถึงแท็บกิจกรรมของบุคคล');
+      await stage('back-button');
+      if (isMac) {
+        // ⌘] / ⌘[ (ดูจากตำแหน่งแป้น)
+        const press = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code === 'BracketLeft' ? '[' : ']', metaKey: true, bubbles: true, cancelable: true }));
+        press('BracketRight');
+        await waitFor(() => location.hash === eventHash, '⌘] ไปข้างหน้า');
+        press('BracketLeft');
+        await waitFor(onPersonTab, '⌘[ ย้อนกลับ');
+        // ปุ่มข้างของเมาส์: ใส่เหตุการณ์ของ AppKit ลงคิวของแอปเอง → ตัวดักฝั่ง native → หน้าเว็บ (ไม่ได้ทดสอบเมาส์/ไดรเวอร์จริง)
+        await invoke('e2e_side_button', { button: 4 });
+        await waitFor(() => location.hash === eventHash, 'ปุ่มข้างของเมาส์หมายเลข 4 ไปข้างหน้า');
+        await invoke('e2e_side_button', { button: 3 });
+        await waitFor(onPersonTab, 'ปุ่มข้างของเมาส์หมายเลข 3 ย้อนกลับ');
+        await stage('back-mouse');
+      }
+    }
 
     // ── S12/S13: นำกิจกรรมออกจากคลังแล้วนำกลับ (DECISIONS ข้อ 62) — รูปและจำนวนรูปของบุคคลหายไปด้วย ชื่อบุคคลถูกเก็บไว้ ไฟล์ไม่ถูกแตะ (ตัวรันตรวจต้นฉบับท้ายเทสต์)
     {

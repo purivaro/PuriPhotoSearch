@@ -19,5 +19,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 
+# ปุ่มข้างของเมาส์ (ย้อนกลับ/ไปข้างหน้า): ดักเหตุการณ์ของ AppKit ก่อนถึง webview — src/mouse_nav.rs
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

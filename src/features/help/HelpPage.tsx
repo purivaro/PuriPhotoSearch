@@ -36,6 +36,8 @@ export function HelpPage({ section }: { section: HelpSection }) {
       <PageHeader
         title="วิธีใช้"
         subtitle="คู่มือในแอป อ่านได้แม้ไม่มีอินเทอร์เน็ต"
+        // มีปุ่ม "กลับไปที่ทำงานอยู่" ที่บอกปลายทางชัดกว่าอยู่แล้ว ไม่ต้องมีปุ่มย้อนกลับซ้อนอีกปุ่ม
+        hideBack={canReturn}
         // อยู่บนแถบบนที่ค้างอยู่เสมอ: เห็นได้แม้เลื่อนลงไปที่หัวข้อแล้ว
         actions={
           canReturn && (
