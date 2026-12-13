@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { EllipsisVertical, FolderMinus, ImageMinus } from 'lucide-react';
 import { IconButton } from '@/components/ui/Button';
+import { cn } from '@/lib/cn';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Overlay';
 import { errorMessage, formatCount } from '@/lib/format';
@@ -28,7 +29,7 @@ export function restoreEvent(qc: QueryClient, eventId: Id, title: string) {
  * นำออกจากคลัง (DECISIONS ข้อ 62) สำหรับรูปที่ไฟล์ถูกลบไปแล้ว: ทั้งกิจกรรม หรือเฉพาะรูปที่ไม่พบไฟล์
  * ไม่ลบไฟล์ ไม่ลบชื่อบุคคล · กิจกรรมนำกลับได้จากรายการ "กิจกรรมที่นำออก" หรือเพิ่มโฟลเดอร์เดิมอีกครั้ง
  */
-export function useRemoveFromLibrary(event: EventSummary) {
+export function useRemoveFromLibrary(event: EventSummary, options: { stay?: boolean } = {}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [asking, setAsking] = useState<'event' | 'missing' | null>(null);
@@ -42,7 +43,9 @@ export function useRemoveFromLibrary(event: EventSummary) {
         duration: 10_000,
         action: { label: 'เลิกทำ', onClick: () => void restoreEvent(qc, result.eventId, result.title) },
       });
-      void navigate('/events');
+      // นำออกจากการ์ดในรายการ: อยู่หน้าเดิม (การ์ดหายไปเอง) · นำออกจากหน้าของกิจกรรมนั้น: หน้านั้นไม่มีแล้ว จึงกลับไปรายการกิจกรรม
+      // (แทนที่ history ของหน้านั้น — ย้อนกลับแล้วไม่ไปเจอหน้าของกิจกรรมที่เพิ่งนำออก)
+      if (!options.stay) void navigate('/events', { replace: true });
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -139,5 +142,49 @@ export function EventMoreMenu({ event, onRemoveEvent, onRemoveMissing }: { event
         </MenuItem>
       </MenuContent>
     </Menu>
+  );
+}
+
+/**
+ * เมนู ⋮ บนการ์ดกิจกรรม (รายการกิจกรรม · หน้าหลัก · แท็บกิจกรรมของบุคคล): นำกิจกรรมออกจากคลังได้โดยไม่ต้องเปิดเข้าไปก่อน
+ * วางทับมุมขวาบนของภาพปก — พ่อของมันต้องเป็น `group relative` · เห็นตลอดเมื่อโฟลเดอร์ต้นทางไม่อยู่ (คือการ์ดที่ผู้ใช้มักอยากนำออก)
+ * การ์ดอื่นเห็นเมื่อชี้หรือ focus เพื่อไม่ให้ทั้งหน้ารกด้วยปุ่มเดียวกันทุกใบ
+ */
+export function EventCardMenu({ event }: { event: EventSummary }) {
+  const removal = useRemoveFromLibrary(event, { stay: true });
+  return (
+    <>
+      <div
+        className={cn(
+          'absolute top-2 right-2 transition-opacity',
+          event.sourceAvailable && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100',
+        )}
+      >
+        <Menu>
+          <MenuTrigger asChild>
+            <IconButton
+              label={`คำสั่งของกิจกรรม ${event.title}`}
+              size="sm"
+              data-testid="event-card-more"
+              className="bg-black/60 text-white backdrop-blur-sm hover:bg-black/80 hover:text-white"
+            >
+              <EllipsisVertical className="size-[18px]" aria-hidden />
+            </IconButton>
+          </MenuTrigger>
+          <MenuContent align="end">
+            {/* โฟลเดอร์ยังอยู่แต่บางรูปถูกลบ (ภาพปกหายทั้งที่ไม่มีป้าย "โฟลเดอร์ไม่พร้อม"): นำเฉพาะรูปที่ไม่พบไฟล์ออก */}
+            {event.sourceAvailable && (
+              <MenuItem icon={<ImageMinus />} onSelect={removal.askRemoveMissing} data-testid="event-card-remove-missing">
+                นำรูปที่ไม่พบไฟล์ออก…
+              </MenuItem>
+            )}
+            <MenuItem tone="danger" icon={<FolderMinus />} onSelect={removal.askRemoveEvent} data-testid="event-card-remove">
+              นำกิจกรรมออกจากคลัง…
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </div>
+      {removal.dialogs}
+    </>
   );
 }

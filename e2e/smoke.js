@@ -1056,6 +1056,38 @@
       expect((await confirmedOf(kan.id)) === kanBefore, `รูปของคุณกานต์กลับมาครบ ${await confirmedOf(kan.id)}/${kanBefore}`);
       await click(tid('events-removed-back'), 'กลับไปกิจกรรมในคลัง');
       await waitFor(() => tids('event-card').some((c) => c.dataset.eventId === ai.id), 'การ์ดงานอบรม AI กลับมา');
+
+      // นำออกจากเมนู ⋮ บนการ์ดได้เลย ไม่ต้องเปิดกิจกรรมก่อน — อยู่หน้าเดิม แล้ว "เลิกทำ" จากแถบแจ้งผล
+      const confirmRemove = async () => {
+        await see('event-remove-effects', 'กล่องยืนยันนำกิจกรรมออก');
+        await click(all('[role="dialog"] button').find((b) => text(b) === 'นำออกจากคลัง'), 'นำออกจากคลัง');
+      };
+      const undoRemove = async () => click(await waitFor(() => all('[data-sonner-toast] button').find((b) => text(b) === 'เลิกทำ'), 'ปุ่มเลิกทำบนแถบแจ้งผล'), 'เลิกทำ');
+      const aiCard = () => tids('event-card').find((c) => c.dataset.eventId === ai.id);
+      await openMenu(tid('event-card-more', aiCard().parentElement), 'เมนูบนการ์ดกิจกรรม');
+      expect(await see('event-card-remove-missing', 'คำสั่งนำรูปที่ไม่พบไฟล์ออกบนการ์ด'), 'โฟลเดอร์ยังอยู่: การ์ดมีคำสั่งนำรูปที่ไม่พบไฟล์ออก');
+      await click(await see('event-card-remove'), 'นำกิจกรรมออกจากคลัง (จากการ์ด)');
+      await confirmRemove();
+      await waitFor(() => !aiCard() && tids('event-card').length === eventsBefore - 1, 'การ์ดหายจากรายการ');
+      expect(location.hash.startsWith('#/events') && !location.hash.includes(ai.id), `นำออกจากการ์ดแล้วยังอยู่หน้ารายการกิจกรรม (${location.hash})`);
+      await stage('event-card-removed');
+      await undoRemove();
+      await waitFor(aiCard, 'เลิกทำ: การ์ดงานอบรม AI กลับมา');
+
+      // แท็บกิจกรรมของบุคคล: นำออกจากการ์ดแล้วยังอยู่ที่แท็บเดิมของคนเดิม
+      const personTab = `#/people/${kan.id}?tab=events`;
+      location.hash = personTab;
+      const personCard = () => all('li[data-event-id]').find((li) => li.dataset.eventId === ai.id && tid('person-event-card', li));
+      await openMenu(await waitFor(() => personCard() && tid('event-card-more', personCard()), 'เมนูบนการ์ดกิจกรรมของบุคคล'), 'เมนูบนการ์ดกิจกรรมของบุคคล');
+      await click(await see('event-card-remove'), 'นำกิจกรรมออกจากคลัง (จากการ์ดในหน้าบุคคล)');
+      await confirmRemove();
+      await waitFor(() => !personCard(), 'การ์ดหายจากแท็บกิจกรรมของบุคคล');
+      expect(location.hash === personTab, `นำออกแล้วยังอยู่แท็บกิจกรรมของบุคคล (${location.hash})`);
+      expect((await confirmedOf(kan.id)) === 0, 'รูปของคุณกานต์ในกิจกรรมที่นำออกไม่ถูกนับ');
+      await stage('person-event-card-removed');
+      await undoRemove();
+      await waitFor(personCard, 'เลิกทำ: การ์ดกลับมาในแท็บกิจกรรมของบุคคล');
+      expect((await confirmedOf(kan.id)) === kanBefore, 'รูปของคุณกานต์กลับมาครบ');
     }
 
     // ── S22: วิธีใช้ — เปิดจากท้ายเมนูซ้าย · เปิดตรงหัวข้อ · ข้อมูลวินิจฉัยไม่มีชื่อคน กิจกรรม หรือไฟล์ แล้วบันทึกลงโฟลเดอร์ที่เลือก (DECISIONS ข้อ 55–56)
