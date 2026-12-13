@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
 import { ArrowLeft, Ban, ChevronLeft, ChevronRight, ClipboardPaste, Copy, EllipsisVertical, ExternalLink, Flag, FolderOpen, Image as ImageIcon, Minus, PanelRight, Plus, ScanFace, Palette, SlidersHorizontal, Sparkles, Undo2, Upload, X } from 'lucide-react';
-import { useBackHandler, useViewer, viewerPhotoIdNow, type ViewerLocationState } from '@/app/navigation';
+import { useHistoryGuard, useViewer, viewerPhotoIdNow, type ViewerLocationState } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
@@ -179,7 +179,8 @@ export function PhotoViewer() {
     window.setTimeout(() => viewer.restoreFocus(), 0);
   }, [state, navigate, viewer]);
   // ย้อนกลับด้วยปุ่มข้างของเมาส์ / ⌘[ = ปิดตัวดูภาพทางเดียวกับปุ่ม "กลับ" (คืน focus ให้จุดที่เปิด)
-  useBackHandler(() => {
+  useHistoryGuard((direction) => {
+    if (direction !== 'back') return false;
     close();
     return true;
   });

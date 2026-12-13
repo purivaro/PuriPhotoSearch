@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Aperture, ChevronRight, Crop, Eye, Info, Palette, Pipette, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Wand2 } from 'lucide-react';
-import { useBackHandler } from '@/app/navigation';
+import { useHistoryGuard } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
@@ -245,8 +245,9 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     return () => window.removeEventListener('keydown', onKey, true);
   }, [confirmDiscard, dismiss]);
   // ย้อนกลับ (ปุ่มข้างของเมาส์ / ⌘[) ระหว่างแต่งภาพ = Esc: ไม่ออกจากรูปไปทั้งที่ยังมีการแต่งที่ไม่ได้บันทึก
-  useBackHandler(() => {
-    dismiss();
+  // ไปข้างหน้า (⌘]) ไม่ทำอะไรระหว่างแต่งภาพ — ไม่ให้เปลี่ยนหน้าไปโดยไม่ผ่านคำถามเดียวกัน
+  useHistoryGuard((direction) => {
+    if (direction === 'back') dismiss();
     return true;
   });
 
