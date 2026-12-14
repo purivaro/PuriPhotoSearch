@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { ArchiveRestore, ArrowLeft, Calendar, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, Search, SearchX, Sparkles } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Calendar, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, ImageOff, Search, SearchX, Sparkles } from 'lucide-react';
 import { AddFolderButton, Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
@@ -12,7 +12,7 @@ import type { EventSummary, Id } from '@/lib/ipc/types';
 import { useEvents, useRemovedEvents } from '@/lib/queries';
 import { EventSelectionBar } from './BulkRemove';
 import { EVENT_GRID, EventCard } from './EventCard';
-import { restoreEvent } from './RemoveFromLibrary';
+import { hasMissingPhotos, restoreEvent } from './RemoveFromLibrary';
 
 type EventSort = 'event_date' | 'added' | 'title';
 
@@ -60,6 +60,7 @@ export function EventsPage() {
   const [picked, setPicked] = useState<ReadonlySet<Id>>(new Set());
   const selected = visible.filter((event) => picked.has(event.id));
   const missing = visible.filter((event) => !event.sourceAvailable);
+  const filesMissing = visible.filter(hasMissingPhotos);
   const toggle = (id: Id) =>
     setPicked((current) => {
       const next = new Set(current);
@@ -180,6 +181,23 @@ export function EventsPage() {
           </span>
         </InlineNotice>
       )}
+      {filesMissing.length > 0 && selected.length === 0 && (
+        <InlineNotice
+          tone="warn"
+          icon={<ImageOff aria-hidden />}
+          className="mb-4"
+          action={
+            <Button size="sm" onClick={() => setPicked(new Set(filesMissing.map((event) => event.id)))} data-testid="events-select-files-missing">
+              เลือกทั้ง {formatCount(filesMissing.length)} กิจกรรม
+            </Button>
+          }
+        >
+          <span data-testid="events-files-missing-notice">
+            <span className="font-semibold">{formatCount(filesMissing.length)} กิจกรรมมีรูปที่ไฟล์หาย</span> — โฟลเดอร์ยังอยู่ แต่ไม่พบไฟล์ของบางรูป (ถูกลบหรือย้าย) ·
+            เลือกแล้วกด “นำรูปที่หายออก…” เพื่อนำเฉพาะรูปที่ไม่พบไฟล์ออกจากคลัง
+          </span>
+        </InlineNotice>
+      )}
       {removedCount > 0 && (
         <div className="mb-4">
           <Button size="sm" variant="ghost" icon={<FolderMinus className="size-4" aria-hidden />} onClick={() => setShowRemoved(true)} data-testid="events-show-removed">
@@ -234,7 +252,7 @@ export function EventsPage() {
             missingCount={missing.length}
             onSelectVisible={() => setPicked(new Set(visible.map((event) => event.id)))}
             onSelectMissing={() => setPicked(new Set([...selected, ...missing].map((event) => event.id)))}
-            onClear={() => setPicked(new Set())}
+            onSelect={(ids) => setPicked(new Set(ids))}
           />
         </>
       )}

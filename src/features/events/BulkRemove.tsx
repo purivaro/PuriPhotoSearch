@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CloudOff, FolderMinus, X } from 'lucide-react';
+import { CloudOff, FolderMinus, ImageMinus, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { errorMessage, formatCount } from '@/lib/format';
@@ -28,6 +28,36 @@ async function setArchived(events: { id: Id; title: string }[], archived: boolea
   return outcome;
 }
 
+interface MissingOutcome {
+  /** กิจกรรมที่ตรวจไฟล์สำเร็จ */
+  checked: number;
+  /** กิจกรรมที่มีรูปถูกนำออก */
+  affected: number;
+  removed: number;
+  unchecked: number;
+  /** กิจกรรมที่ไม่เหลือรูปแล้วหลังนำออก */
+  emptied: Id[];
+  failed: Outcome['failed'];
+}
+
+/** ตรวจไฟล์แล้วนำรูปที่ไม่พบไฟล์ออกทีละกิจกรรม (คำสั่งเดิม `remove_missing_photos` — ตรวจดิสก์ตอนสั่ง) */
+async function removeMissing(events: EventSummary[]): Promise<MissingOutcome> {
+  const outcome: MissingOutcome = { checked: 0, affected: 0, removed: 0, unchecked: 0, emptied: [], failed: [] };
+  for (const event of events) {
+    try {
+      const result = await call('remove_missing_photos', { eventId: event.id });
+      outcome.checked += 1;
+      outcome.removed += result.removed;
+      outcome.unchecked += result.unchecked;
+      if (result.removed > 0) outcome.affected += 1;
+      if (result.removed > 0 && result.remaining === 0) outcome.emptied.push(event.id);
+    } catch (error) {
+      outcome.failed.push({ title: event.title, reason: errorMessage(error) });
+    }
+  }
+  return outcome;
+}
+
 function failureText(failed: Outcome['failed']): string {
   const first = failed[0];
   if (!first) return '';
@@ -37,6 +67,7 @@ function failureText(failed: Outcome['failed']): string {
 /**
  * แถบของกิจกรรมที่เลือกในหน้ารายการกิจกรรม: นำออกจากคลังพร้อมกันหลายกิจกรรม (DECISIONS ข้อ 62)
  * ยืนยันครั้งเดียว แจ้งผลครั้งเดียว และ "เลิกทำ" ครั้งเดียวนำกลับเฉพาะกิจกรรมที่นำออกสำเร็จ
+ * อีกคำสั่งหนึ่งสำหรับโฟลเดอร์ที่ยังอยู่: ตรวจไฟล์ของกิจกรรมที่เลือกแล้วนำเฉพาะรูปที่ไม่พบไฟล์ออก
  */
 export function EventSelectionBar({
   selected,
@@ -44,7 +75,7 @@ export function EventSelectionBar({
   missingCount,
   onSelectVisible,
   onSelectMissing,
-  onClear,
+  onSelect,
 }: {
   /** กิจกรรมที่เลือกและยังแสดงอยู่ในรายการ */
   selected: EventSummary[];
@@ -53,10 +84,13 @@ export function EventSelectionBar({
   missingCount: number;
   onSelectVisible: () => void;
   onSelectMissing: () => void;
-  onClear: () => void;
+  /** แทนที่เลือกอยู่ด้วยชุดนี้ (ชุดว่าง = ล้าง) */
+  onSelect: (ids: Id[]) => void;
 }) {
   const qc = useQueryClient();
+  const onClear = () => onSelect([]);
   const [asking, setAsking] = useState(false);
+  const [askingMissing, setAskingMissing] = useState(false);
   const photoCount = selected.reduce((sum, event) => sum + event.photoCount, 0);
   const withFolder = selected.filter((event) => event.sourceAvailable).length;
   const missingSelected = selected.length - withFolder;
@@ -87,6 +121,32 @@ export function EventSelectionBar({
     onError: (error) => toast.error(errorMessage(error)),
   });
 
+  // ตรวจได้เฉพาะกิจกรรมที่โฟลเดอร์ยังเปิดได้ (โฟลเดอร์ไม่อยู่ แยกไม่ออกว่ารูปถูกลบหรือไดรฟ์ไม่ได้ต่อ)
+  const checkable = selected.filter((event) => event.sourceAvailable && event.photoCount > 0);
+  const removeMissingPhotos = useMutation({
+    mutationFn: () => removeMissing(checkable),
+    onSuccess: (outcome) => {
+      setAskingMissing(false);
+      invalidatePeopleData(qc);
+      // กิจกรรมที่ไม่เหลือรูปแล้วถูกเลือกค้างไว้ ให้กด "นำออกจากคลัง" ต่อได้เลย · ตรวจไม่ได้สักกิจกรรม = คงที่เลือกไว้ให้ลองใหม่
+      if (outcome.checked > 0) onSelect(outcome.emptied);
+      const failed = outcome.failed.length > 0 ? ` · ตรวจไม่สำเร็จ ${failureText(outcome.failed)}` : '';
+      const unchecked = outcome.unchecked > 0 ? ` · ตรวจไฟล์ของ ${formatCount(outcome.unchecked)} รูปไม่ได้ (อาจไม่มีสิทธิ์อ่าน) จึงไม่ได้นำออก` : '';
+      if (outcome.removed === 0) {
+        if (outcome.checked === 0) toast.error(`ไม่ได้นำรูปใดออก${failed}`);
+        else toast[failed || unchecked ? 'warning' : 'info'](`ไม่มีรูปที่ไฟล์หายใน ${formatCount(outcome.checked)} กิจกรรมที่ตรวจ${unchecked}${failed}`);
+        return;
+      }
+      const emptied =
+        outcome.emptied.length > 0 ? ` · ${formatCount(outcome.emptied.length)} กิจกรรมไม่เหลือรูป จึงเลือกค้างไว้ให้ กด “นำออกจากคลัง…” ต่อได้เลย` : '';
+      toast[failed ? 'warning' : 'success'](
+        `นำ ${formatCount(outcome.removed)} รูปที่ไม่พบไฟล์ออกจาก ${formatCount(outcome.affected)} กิจกรรมแล้ว${emptied}${unchecked}${failed}`,
+        { duration: 12_000 },
+      );
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
   if (selected.length === 0) return null;
   return (
     <div className="sticky bottom-4 z-10 mt-4" data-testid="event-selection-bar">
@@ -112,6 +172,11 @@ export function EventSelectionBar({
         <Button size="sm" icon={<X className="size-4" aria-hidden />} onClick={onClear} data-testid="event-selection-clear">
           ล้างที่เลือก
         </Button>
+        {checkable.length > 0 && (
+          <Button icon={<ImageMinus className="size-4" aria-hidden />} onClick={() => setAskingMissing(true)} data-testid="event-selection-remove-missing">
+            นำรูปที่หายออก…
+          </Button>
+        )}
         <Button variant="danger" icon={<FolderMinus className="size-4" aria-hidden />} onClick={() => setAsking(true)} data-testid="event-selection-remove">
           นำออกจากคลัง…
         </Button>
@@ -149,6 +214,27 @@ export function EventSelectionBar({
         tone="danger"
         busy={remove.isPending}
         onConfirm={() => remove.mutate()}
+      />
+      <ConfirmDialog
+        open={askingMissing}
+        onOpenChange={(open) => !open && !removeMissingPhotos.isPending && setAskingMissing(false)}
+        title={`ตรวจ ${formatCount(checkable.length)} กิจกรรม แล้วนำรูปที่ไม่พบไฟล์ออก?`}
+        description={
+          <ul className="list-disc space-y-1.5 pl-5" data-testid="event-bulk-remove-missing-effects">
+            <li>แอปจะตรวจไฟล์ของทุกรูปในกิจกรรมที่เลือกตอนนี้ แล้วนำออกเฉพาะรูปที่ไม่พบไฟล์ รูปที่ยังมีไฟล์ไม่ถูกแตะ</li>
+            <li>ไม่ลบไฟล์ใด และชื่อบุคคลบนรูปที่นำออกถูกเก็บไว้</li>
+            <li>ถ้าไฟล์กลับมาที่เดิม กด “ตรวจรูปใหม่” ในกิจกรรมนั้น รูปจะกลับเข้าคลังพร้อมชื่อบุคคลเดิม</li>
+            {missingSelected > 0 && (
+              <li data-testid="event-bulk-remove-missing-skipped">
+                <b>ข้าม {formatCount(missingSelected)} กิจกรรมที่โฟลเดอร์ไม่พร้อม</b> — แยกไม่ออกว่ารูปถูกลบหรือไดรฟ์ไม่ได้ต่ออยู่
+              </li>
+            )}
+          </ul>
+        }
+        confirmLabel="ตรวจแล้วนำออก"
+        tone="danger"
+        busy={removeMissingPhotos.isPending}
+        onConfirm={() => removeMissingPhotos.mutate()}
       />
     </div>
   );

@@ -54,6 +54,8 @@ pub struct PersonEventCount {
     pub event_date: Option<String>,
     pub photo_count: i64,
     pub cover_photo_id: Option<String>,
+    /// ไฟล์ของรูปปกบนการ์ดนี้ไม่อยู่ที่เดิมแล้ว (ตรวจสด) — โฟลเดอร์หายทั้งโฟลเดอร์ก็เป็นจริงด้วย ผู้เรียกดู `sourceAvailable` ของกิจกรรมประกอบ
+    pub cover_file_missing: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -236,17 +238,20 @@ pub fn get(conn: &Connection, person_id: &str) -> Result<PersonDetail> {
     let events = conn
         .prepare(&format!(
             "{PERSON_PHOTOS_CTE}
-             SELECT e.id, e.title, e.event_date, COUNT(DISTINCT mine.photo_id), MIN(mine.photo_id)
-             FROM mine JOIN events e ON e.id = mine.event_id
-             GROUP BY e.id ORDER BY e.event_date IS NULL, e.event_date DESC, e.id DESC"
+             SELECT x.*, (SELECT l.os_path FROM photo_locations l WHERE l.photo_id = x.cover) FROM (
+               SELECT e.id, e.title, e.event_date, COUNT(DISTINCT mine.photo_id), MIN(mine.photo_id) AS cover
+               FROM mine JOIN events e ON e.id = mine.event_id GROUP BY e.id) x
+             ORDER BY x.event_date IS NULL, x.event_date DESC, x.id DESC"
         ))?
         .query_map([person_id], |r| {
+            let cover_path: Option<String> = r.get(5)?;
             Ok(PersonEventCount {
                 event_id: r.get(0)?,
                 title: r.get(1)?,
                 event_date: r.get(2)?,
                 photo_count: r.get(3)?,
                 cover_photo_id: r.get(4)?,
+                cover_file_missing: cover_path.is_some_and(|p| crate::catalog::file_gone(&p)),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

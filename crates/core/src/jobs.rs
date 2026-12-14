@@ -948,15 +948,13 @@ fn maintenance(inner: &Inner, conn: &Connection) -> Result<bool> {
     Ok(true)
 }
 
+/// รูปที่ถูกนำออกจากคลัง หรือที่การตรวจครั้งล่าสุดไม่พบไฟล์ ไม่ถูกเลือกเป็นปก
 fn set_cover_if_missing(conn: &Connection, event_id: &str) -> Result<()> {
     conn.execute(
-        "UPDATE events SET cover_photo_id = (
-           SELECT p.id FROM event_photos ep
-           JOIN photos p ON p.id = ep.photo_id
-           JOIN photo_revisions r ON r.id = p.current_revision_id
-           JOIN photo_locations l ON l.photo_id = p.id
-           WHERE ep.event_id = ?1 AND r.thumbnail_status = 'ready' ORDER BY l.filename_key LIMIT 1)
-         WHERE id = ?1 AND cover_photo_id IS NULL",
+        &format!(
+            "UPDATE events AS e SET cover_photo_id = {} WHERE e.id = ?1 AND e.cover_photo_id IS NULL",
+            crate::catalog::COVER_PICK_SQL
+        ),
         [event_id],
     )?;
     Ok(())

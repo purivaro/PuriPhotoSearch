@@ -7,7 +7,7 @@ import { formatCount, formatThaiDate } from '@/lib/format';
 import { assetUrl } from '@/lib/ipc/client';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { useCapabilities } from '@/lib/queries';
-import { EventCardMenu } from './RemoveFromLibrary';
+import { EventCardMenu, hasMissingPhotos } from './RemoveFromLibrary';
 
 /** สถานะ "ข้อมูลรูปพร้อม" ของกิจกรรม — แยกจากความพร้อมของโฟลเดอร์ต้นทาง */
 export function EventStatus({ event }: { event: EventSummary }) {
@@ -77,6 +77,15 @@ export function SourceMissingBadge() {
   );
 }
 
+/** ป้ายตำแหน่งเดียวกับ "โฟลเดอร์ไม่พร้อม": โฟลเดอร์ยังอยู่ แต่มีรูปที่ไม่พบไฟล์ (ถูกลบหรือย้าย) — นำเฉพาะรูปเหล่านั้นออกได้จากเมนูบนการ์ด */
+export function PhotosMissingBadge() {
+  return (
+    <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[12px] font-semibold text-white" data-testid="event-photos-missing">
+      <ImageOff className="size-3.5" aria-hidden /> มีรูปที่ไฟล์หาย
+    </span>
+  );
+}
+
 /** การเลือกหลายกิจกรรม (เฉพาะหน้ารายการกิจกรรม): ช่องเลือกที่มุมซ้ายบน แบบเดียวกับการ์ดรูป */
 export interface EventCardSelection {
   selected: boolean;
@@ -109,7 +118,7 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
             emptyLabel={event.photoCount === 0 ? 'ยังไม่มีรูป' : 'กำลังเตรียมภาพปก'}
             className="transition-transform duration-300 group-hover:scale-[1.02]"
           />
-          {!event.sourceAvailable && <SourceMissingBadge />}
+          {!event.sourceAvailable ? <SourceMissingBadge /> : hasMissingPhotos(event) && <PhotosMissingBadge />}
         </div>
         <div className="px-4 pt-3 pb-3.5">
           <div className="flex items-start justify-between gap-2">

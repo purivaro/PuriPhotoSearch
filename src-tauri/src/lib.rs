@@ -50,6 +50,7 @@ macro_rules! domain_commands {
                 restart_app,
                 e2e_report,
                 e2e_side_button,
+                e2e_hide_file,
                 render_preview,
                 render_loupe,
                 updater::update_status,
@@ -279,6 +280,18 @@ fn e2e_side_button(app: tauri::AppHandle, button: u32) {
     let _ = (app, button);
 }
 
+/// เทสต์ end-to-end: จำลองไฟล์รูปที่ผู้ใช้ลบ โดยเปลี่ยนชื่อไฟล์ในโฟลเดอร์ทดสอบ — debug build และเฉพาะเมื่อรันด้วยสคริปต์เทสต์
+#[tauri::command]
+fn e2e_hide_file(path: String) -> bool {
+    #[cfg(debug_assertions)]
+    return e2e::hide_file(&path);
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 fn asset_response(app: Option<Shared>, path: &str) -> tauri::http::Response<Vec<u8>> {
     let result = match app {
         Some(app) => api::asset(&app, path),
@@ -394,6 +407,11 @@ mod e2e {
         if let Some(path) = std::env::var_os("PURI_E2E_REPORT") {
             let _ = std::fs::write(path, text);
         }
+    }
+
+    /// ไม่ได้รันด้วยสคริปต์เทสต์ = ไม่ทำอะไร (แอป debug ที่เปิดใช้เองแตะไฟล์ของผู้ใช้ไม่ได้)
+    pub fn hide_file(path: &str) -> bool {
+        std::env::var_os("PURI_E2E_SCRIPT").is_some() && std::fs::rename(path, format!("{path}.e2e-hidden")).is_ok()
     }
 
     pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {

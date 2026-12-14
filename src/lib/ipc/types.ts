@@ -217,7 +217,10 @@ export interface EventSummary {
   failedCount: number;
   /** จำนวนรูปที่วิเคราะห์ใบหน้าเสร็จแล้ว (รวมรูปที่วิเคราะห์แล้วไม่พบใบหน้า) */
   faceAnalyzedCount: number;
+  /** ปกที่ตั้งไว้ หรือรูปแรกที่ยังมีไฟล์เมื่อปกเดิมถูกนำออกจากคลัง */
   coverPhotoId: Id | null;
+  /** โฟลเดอร์ยังเปิดได้ แต่ไฟล์ของรูปปกไม่อยู่ที่เดิมแล้ว (ตรวจ ณ เวลาที่ถาม) */
+  coverFileMissing: boolean;
   /** โฟลเดอร์ต้นทางเข้าถึงได้ ณ เวลาที่ถาม */
   sourceAvailable: boolean;
   /** รูปที่การตรวจครั้งล่าสุดไม่พบไฟล์ (ยังอยู่ในคลัง — นำออกได้ด้วย `remove_missing_photos`) */
@@ -1013,6 +1016,8 @@ export interface PersonEventCount {
   eventDate: string | null;
   photoCount: number;
   coverPhotoId: Id | null;
+  /** ไฟล์ของรูปปกบนการ์ดนี้ไม่อยู่ที่เดิมแล้ว — โฟลเดอร์หายทั้งโฟลเดอร์ก็เป็นจริงด้วย (ดู `sourceAvailable` ของกิจกรรมประกอบ) */
+  coverFileMissing: boolean;
 }
 
 export interface CoappearanceItem {

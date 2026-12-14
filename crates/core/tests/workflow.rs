@@ -882,6 +882,79 @@ fn removing_missing_photos_checks_the_disk_and_a_returned_file_comes_back_with_i
     assert_eq!(lib.query(json!({}))["total"], 3);
 }
 
+/// รูปปกถูกลบ (โฟลเดอร์ยังอยู่): รายการกิจกรรมและการ์ดในหน้าบุคคลบอกว่าไฟล์รูปปกหาย โดยไม่ต้องตรวจรูปใหม่ก่อน ·
+/// นำรูปที่ไม่พบไฟล์ออกแล้วกิจกรรมได้ปกจากรูปที่เหลือทันที (เดิมปกว่างค้าง การ์ดขึ้น "กำลังเตรียมภาพปก" ตลอด) ·
+/// ตรวจรูปใหม่ไม่หยิบรูปที่นำออกไปแล้วกลับมาเป็นปก · โฟลเดอร์หายทั้งโฟลเดอร์เป็นอีกสถานะหนึ่ง ไม่นับเป็นไฟล์รูปปกหาย
+#[test]
+fn a_deleted_cover_is_flagged_and_replaced_when_missing_photos_are_removed() {
+    let lib = Lib::new();
+    let (a, _b) = people_fixture(&lib);
+    let root = lib.photos().join("2026-11-18 งานอบรม AI");
+    let summary = || lib.call("list_events", json!({}))[0].clone();
+    let event = summary()["id"].clone();
+    let person_card = || lib.call("get_person", json!({ "personId": a }))["events"][0].clone();
+    let remove = || lib.call("remove_missing_photos", json!({ "eventId": event }));
+    let name_of = |id: &Value| {
+        let all = ["both.jpg", "nobody.jpg", "only_a.jpg", "only_b.jpg"];
+        *all.iter()
+            .find(|name| lib.filenames(json!({})).contains(&name.to_string()) && json!(lib.photo_id(name)) == *id)
+            .unwrap()
+    };
+    let archived_covers = || {
+        lib.count(
+            "SELECT COUNT(*) FROM events e JOIN photos p ON p.id = e.cover_photo_id WHERE p.catalog_state != 'active'",
+        )
+    };
+
+    let cover = summary()["coverPhotoId"].clone();
+    assert!(cover.is_string());
+    assert_eq!(
+        (summary()["coverFileMissing"].clone(), person_card()["coverFileMissing"].clone()),
+        (json!(false), json!(false))
+    );
+
+    // ลบไฟล์รูปปก ยังไม่ได้ตรวจรูปใหม่: แอปยังคิดว่าไฟล์อยู่ครบ แต่รายการบอกได้ว่าไฟล์รูปปกหาย
+    std::fs::remove_file(root.join(name_of(&cover))).unwrap();
+    let flagged = summary();
+    assert_eq!(
+        (
+            &flagged["coverPhotoId"],
+            &flagged["coverFileMissing"],
+            &flagged["sourceAvailable"],
+            &flagged["unavailablePhotoCount"]
+        ),
+        (&cover, &json!(true), &json!(true), &json!(0))
+    );
+    assert_eq!(lib.call("get_event", json!({ "eventId": event }))["coverFileMissing"], true);
+
+    // นำรูปที่ไม่พบไฟล์ออก: ได้ปกใหม่จากรูปที่เหลือ (รูปแรกตามชื่อไฟล์) ทันที
+    assert_eq!(remove()["removed"], 1);
+    let healed = summary();
+    assert_ne!(healed["coverPhotoId"], cover);
+    assert_eq!(name_of(&healed["coverPhotoId"]), lib.filenames(json!({}))[0]);
+    assert_eq!((&healed["coverFileMissing"], &healed["photoCount"]), (&json!(false), &json!(3)));
+    // ตรวจรูปใหม่: ปกที่ถูกเก็บลงคลังต้องเป็นรูปที่ยังอยู่ในคลัง ไม่ใช่รูปที่นำออกไปแล้ว
+    lib.call("rescan_event", json!({ "eventId": event }));
+    lib.run_jobs();
+    assert_eq!((summary()["coverPhotoId"].clone(), archived_covers()), (healed["coverPhotoId"].clone(), 0));
+
+    // การ์ดกิจกรรมในหน้าบุคคลใช้รูปของคนนั้นเป็นปก: ไฟล์ของรูปนั้นหายก็บอกได้ และนำออกแล้วการ์ดไม่ชี้รูปที่หายอีก
+    let mine = person_card()["coverPhotoId"].clone();
+    std::fs::remove_file(root.join(name_of(&mine))).unwrap();
+    assert_eq!(person_card()["coverFileMissing"], true);
+    assert_eq!(remove()["removed"], 1);
+    let events = lib.call("get_person", json!({ "personId": a }))["events"].clone();
+    assert!(arr(&events).iter().all(|e| e["coverPhotoId"] != mine && e["coverFileMissing"] == false), "{events}");
+    assert_eq!(archived_covers(), 0);
+
+    // โฟลเดอร์หายทั้งโฟลเดอร์: เป็น "โฟลเดอร์ไม่พร้อม" ไม่ใช่ไฟล์รูปปกหาย
+    std::fs::rename(&root, lib.tmp.path().join("moved-folder")).unwrap();
+    assert_eq!(
+        (summary()["sourceAvailable"].clone(), summary()["coverFileMissing"].clone()),
+        (json!(false), json!(false))
+    );
+}
+
 /// "อ่านไม่ได้" ไม่ใช่ "ไม่มีไฟล์": โฟลเดอร์ย่อยที่แอปไม่มีสิทธิ์เข้า ตรวจไฟล์ข้างในไม่ได้ — รูปในนั้นต้องไม่ถูกนำออก (DECISIONS ข้อ 62)
 #[cfg(unix)]
 #[test]
