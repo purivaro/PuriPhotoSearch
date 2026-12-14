@@ -1,19 +1,19 @@
 {
-  "version": "2.0.0-alpha.17",
-  "notes": "• นำหลายกิจกรรมออกจากคลังพร้อมกันได้ — หน้ากิจกรรม ติ๊กช่องที่มุมซ้ายบนของการ์ด แล้วกด “นำออกจากคลัง…” ในแถบด้านล่าง ยืนยันครั้งเดียว\n• มีกิจกรรมที่โฟลเดอร์ไม่พร้อม แอปขึ้นแถบบอกจำนวน พร้อมปุ่ม “เลือกทั้ง … กิจกรรม” ให้เลือกครบในครั้งเดียว (แค่เลือก ยังต้องกดนำออกและยืนยันเอง)\n• กล่องยืนยันแสดงรายชื่อทุกกิจกรรมที่จะนำออก และเตือนถ้ามีกิจกรรมที่โฟลเดอร์ยังอยู่ในเครื่อง\n• “เลิกทำ” ครั้งเดียวนำกลับทั้งชุด — ไม่มีไฟล์ใดถูกลบ และชื่อบุคคลถูกเก็บไว้เหมือนเดิม\n• ป้าย “โฟลเดอร์ไม่พร้อม” ย้ายไปมุมล่างซ้ายของภาพปก\n• รุ่นนี้ไม่ได้ปรับโครงสร้างคลัง คลังเดิมใช้ต่อได้ทันที",
-  "pub_date": "2026-12-13T10:36:11Z",
+  "version": "2.0.0-alpha.18",
+  "notes": "• แก้ไข: นำรูปที่ไม่พบไฟล์ออกแล้วการ์ดกิจกรรมค้างที่ “กำลังเตรียมภาพปก” (เกิดเมื่อรูปที่หายเป็นภาพปก) — ตอนนี้กิจกรรมได้ภาพปกจากรูปที่เหลือทันที และกิจกรรมที่ค้างอยู่แล้วกลับมามีภาพปกเองเมื่อเปิดด้วยรุ่นนี้\n• การ์ดกิจกรรมขึ้นป้าย “มีรูปที่ไฟล์หาย” เมื่อโฟลเดอร์ยังอยู่ แต่ไฟล์ของภาพปกถูกลบหรือย้ายไปแล้ว\n• หน้ากิจกรรมขึ้นแถบบอกจำนวนกิจกรรมที่มีรูปที่ไฟล์หาย พร้อมปุ่ม “เลือกทั้ง … กิจกรรม” (แค่เลือก ยังต้องกดนำออกและยืนยันเอง)\n• นำรูปที่หายออกได้หลายกิจกรรมพร้อมกัน — เลือกกิจกรรมแล้วกด “นำรูปที่หายออก…” ในแถบด้านล่าง แอปตรวจไฟล์ทุกรูปตอนกด และนำออกเฉพาะรูปที่ไม่พบไฟล์\n• กิจกรรมที่ไม่เหลือรูปเลยถูกเลือกค้างไว้ ให้กด “นำออกจากคลัง…” ต่อได้ทันที\n• ป้ายขึ้นเองเฉพาะเมื่อรูปที่หายเป็นภาพปก ถ้าสงสัยว่ารูปอื่นหาย กด “เลือกทั้งหมดที่แสดง” แล้ว “นำรูปที่หายออก…” เพื่อตรวจไฟล์ทุกกิจกรรมในครั้งเดียว\n• ไม่มีไฟล์ใดถูกลบ — แอปนำออกจากคลังเฉพาะรูปที่ไม่มีไฟล์อยู่แล้ว\n• รุ่นนี้ไม่ได้ปรับโครงสร้างคลัง คลังเดิมใช้ต่อได้ทันที",
+  "pub_date": "2026-12-14T19:25:14Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVlJzcDJZQVlLaTgwdUFEUFBLWUs2dXdwUUNQVi9SZ3U1d2lsdUJlVkdYbWtoM3FMaS9iMFIzdThSbGR0UG5mUXVZK2xCdjFURnBFUkhpbTlhNk5Pc2dNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU3Nzg1CWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjE3Cnh1UUZXZ0xVWENYSmJoN2lMbzlBcks2SlFQcnV2OFZMZ0pnVG1QYW5VN0tPNWZIdnREaWJJaEV5SExIQzM1RWdXTU9Gd284LzRtYlJ5NENydjBPU0N3PT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.17/PuriPhotoSearch-mac.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVlNxSytnYmZPc2IzOUlVUmhzQlNyZ0lyVGdBOHZhMDQ2K1lCaE9QbzZsbUJVZnRwK3gwbjNzMG5YeUpGSUl5MWNwOVpPRVFkdFNCOTBNWGlRMHRRR0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mjc2MjQxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjE4CmJQTnM3ZjZ6aGNyajI5bU02YU5yWXAxbnJhbit6NTQwbWJmVW1yclFUVXBpTDN6VWZWN2JSWXdQbXNBTk9iSkpqbGFwc3BQVFpmVjJOWHhMRDVkV0R3PT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.18/PuriPhotoSearch-mac.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVlJzcDJZQVlLaTgwdUFEUFBLWUs2dXdwUUNQVi9SZ3U1d2lsdUJlVkdYbWtoM3FMaS9iMFIzdThSbGR0UG5mUXVZK2xCdjFURnBFUkhpbTlhNk5Pc2dNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU3Nzg1CWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjE3Cnh1UUZXZ0xVWENYSmJoN2lMbzlBcks2SlFQcnV2OFZMZ0pnVG1QYW5VN0tPNWZIdnREaWJJaEV5SExIQzM1RWdXTU9Gd284LzRtYlJ5NENydjBPU0N3PT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.17/PuriPhotoSearch-mac.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVlNxSytnYmZPc2IzOUlVUmhzQlNyZ0lyVGdBOHZhMDQ2K1lCaE9QbzZsbUJVZnRwK3gwbjNzMG5YeUpGSUl5MWNwOVpPRVFkdFNCOTBNWGlRMHRRR0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mjc2MjQxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjE4CmJQTnM3ZjZ6aGNyajI5bU02YU5yWXAxbnJhbit6NTQwbWJmVW1yclFUVXBpTDN6VWZWN2JSWXdQbXNBTk9iSkpqbGFwc3BQVFpmVjJOWHhMRDVkV0R3PT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.18/PuriPhotoSearch-mac.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmJNQWlZNHZSeTlLUkREd1NsWHR1dGFtVkxheGUxWk9PeTRNNVZiOWcycDdXeDljdXprNE1PbDAxTHN2aWtPS25NN0RPQS93Y1FiNXJIMXZCTGNBa3dFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU4MTU1CWZpbGU6UHVyaSBQaG90byBTZWFyY2hfMi4wLjAtYWxwaGEuMTdfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4wLWFscGhhLjE3CjJaTmp5eUpwbmJzQUg2SldRbmlxUUZ6RmFsTWpUeWFQTlhMaGdQTmw5WG9uS1JvVFJXNHhTdGNKNjBIK20rdFRQM3lMYU1EWVRqeWEyOFlnMTdUbEF3PT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.17/PuriPhotoSearch-windows-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVlVZQVJWWmUzYXZhTmNoSExseXJJM1YraXhVVFo4MXZrNnUwYVkwaXNnS2E1R0xIaVJ4QXlIUGZhSGdMY3c1QUp3ZTFmM285RGswUjQvVExlNDFHSkEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mjc1ODM1CWZpbGU6UHVyaSBQaG90byBTZWFyY2hfMi4wLjAtYWxwaGEuMThfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4wLWFscGhhLjE4CkRaWjZQU2NlREdlOGM4ZzRwQi9INjgrdkdRZ1dZbHYrYjQ2WWtPaHhnNHpqem1Qc1lQd096TlV5Q2Zlem83dWlvQWZLWXdwc3VIK3BXZmZWUWVWUEJnPT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.18/PuriPhotoSearch-windows-setup.exe"
     }
   }
 }
