@@ -1146,11 +1146,11 @@
     await stage('help', { events: eventTitles.length });
 
     // ── ไฟล์รูปถูกลบโดยโฟลเดอร์ยังอยู่ (DECISIONS ข้อ 62): การ์ดมีป้าย "มีรูปที่ไฟล์หาย" + แถบเตือน → เลือก → "นำรูปที่หายออก…" → การ์ดได้ปกใหม่ทันที
-    // อยู่ท้ายสุดของเทสต์ เพราะทำให้คลังมีรูปน้อยลงหนึ่งรูป
+    // อยู่ท้ายสุดของเทสต์ เพราะทำให้คลังมีรูปน้อยลงหนึ่งรูป · ไฟล์ถูกคืนที่เดิมตอนจบ (ตัวรันตรวจว่าโฟลเดอร์ต้นฉบับไม่ถูกแตะ)
     {
       const target = (await rpc('list_events', {})).find((e) => e.coverPhotoId && e.sourceAvailable && e.photoCount > 1 && !e.coverFileMissing);
       const { path } = await rpc('get_photo_details', { photoId: target.coverPhotoId });
-      expect(await invoke('e2e_hide_file', { path }), `ซ่อนไฟล์รูปปกของ “${target.title}” เพื่อจำลองไฟล์ที่ถูกลบ`);
+      expect(await invoke('e2e_hide_file', { path, hidden: true }), `ซ่อนไฟล์รูปปกของ “${target.title}” เพื่อจำลองไฟล์ที่ถูกลบ`);
       const flagged = (await rpc('list_events', {})).find((e) => e.id === target.id);
       expect(flagged.coverFileMissing && flagged.sourceAvailable && flagged.coverPhotoId === target.coverPhotoId, `รายการกิจกรรมบอกว่าไฟล์รูปปกหาย: ${JSON.stringify(flagged)}`);
       // รายการในหน้าจอโหลดใหม่เมื่อข้อมูลเก่ากว่า 5 วินาที (ไฟล์ถูกลบนอกแอป ไม่มีสัญญาณข้อมูลเปลี่ยน)
@@ -1176,6 +1176,7 @@
       );
       await waitFor(() => card().querySelector('img')?.naturalWidth > 0, 'การ์ดแสดงภาพปกใหม่');
       await stage('events-files-missing-removed');
+      expect(await invoke('e2e_hide_file', { path, hidden: false }), 'คืนไฟล์รูปปกที่ซ่อนไว้');
     }
 
     expect(problems.length === 0, `มีปัญหาระหว่างรัน: ${problems.join(' | ')}`);
