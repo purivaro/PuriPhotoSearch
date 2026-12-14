@@ -12,6 +12,14 @@ import { call } from '@/lib/ipc/client';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { invalidatePeopleData } from '@/lib/queries';
 
+/**
+ * โฟลเดอร์ยังเปิดได้ แต่รู้ว่ามีรูปที่ไฟล์ไม่อยู่ที่เดิม: ไฟล์รูปปกหาย (ตรวจตอนโหลดรายการ) หรือการตรวจรูปครั้งล่าสุดไม่พบไฟล์บางรูป
+ * เป็นคนละสถานะกับ "โฟลเดอร์ไม่พร้อม" — กรณีนี้นำเฉพาะรูปที่ไม่พบไฟล์ออกได้ ไม่ต้องนำทั้งกิจกรรมออก
+ */
+export function hasMissingPhotos(event: EventSummary): boolean {
+  return event.sourceAvailable && (event.coverFileMissing || event.unavailablePhotoCount > 0);
+}
+
 /** นำกิจกรรมกลับเข้าคลัง — ใช้จากปุ่ม "เลิกทำ" ของแถบแจ้งผลและจากรายการกิจกรรมที่นำออก (ไม่ผูกกับ component ที่อาจปิดไปแล้ว) */
 export function restoreEvent(qc: QueryClient, eventId: Id, title: string) {
   return call('set_event_archived', { eventId, archived: false })
@@ -147,17 +155,19 @@ export function EventMoreMenu({ event, onRemoveEvent, onRemoveMissing }: { event
 
 /**
  * เมนู ⋮ บนการ์ดกิจกรรม (รายการกิจกรรม · หน้าหลัก · แท็บกิจกรรมของบุคคล): นำกิจกรรมออกจากคลังได้โดยไม่ต้องเปิดเข้าไปก่อน
- * วางทับมุมขวาบนของภาพปก — พ่อของมันต้องเป็น `group relative` · เห็นตลอดเมื่อโฟลเดอร์ต้นทางไม่อยู่ (คือการ์ดที่ผู้ใช้มักอยากนำออก)
+ * วางทับมุมขวาบนของภาพปก — พ่อของมันต้องเป็น `group relative` · เห็นตลอดเมื่อโฟลเดอร์ต้นทางไม่อยู่หรือมีรูปที่ไฟล์หาย
+ * (คือการ์ดที่ผู้ใช้มักอยากนำออก · `attention` = ผู้เรียกรู้เพิ่มว่าการ์ดนี้ต้องจัดการ เช่นรูปปกของบุคคลในกิจกรรมนี้หาย)
  * การ์ดอื่นเห็นเมื่อชี้หรือ focus เพื่อไม่ให้ทั้งหน้ารกด้วยปุ่มเดียวกันทุกใบ
  */
-export function EventCardMenu({ event }: { event: EventSummary }) {
+export function EventCardMenu({ event, attention }: { event: EventSummary; attention?: boolean }) {
   const removal = useRemoveFromLibrary(event, { stay: true });
+  const always = attention || !event.sourceAvailable || hasMissingPhotos(event);
   return (
     <>
       <div
         className={cn(
           'absolute top-2 right-2 transition-opacity',
-          event.sourceAvailable && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100',
+          !always && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100',
         )}
       >
         <Menu>

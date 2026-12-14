@@ -102,6 +102,8 @@ pub struct EventSummary {
     pub failed_count: i64,
     pub face_analyzed_count: i64,
     pub cover_photo_id: Option<String>,
+    /// โฟลเดอร์ยังเปิดได้ แต่ไฟล์ของรูปปกไม่อยู่ที่เดิมแล้ว (ตรวจสด) — สัญญาณว่ารูปในโฟลเดอร์ถูกลบหรือย้ายบางส่วน
+    pub cover_file_missing: bool,
     pub source_available: bool,
     /// รูปที่การตรวจครั้งล่าสุดไม่พบไฟล์ (ยังอยู่ในคลัง — นำออกได้ด้วย `remove_missing_photos`)
     pub unavailable_photo_count: i64,
@@ -137,8 +139,16 @@ pub struct EventDetail {
     pub jobs: Vec<JobSnapshot>,
 }
 
+/// ภาพปกของกิจกรรม `e` เมื่อยังไม่ได้เก็บไว้ (หรือปกเดิมถูกนำออกจากคลัง): รูปแรกตามชื่อไฟล์ที่ยังอยู่ในคลัง พบไฟล์ และมีภาพย่อแล้ว
+pub(crate) const COVER_PICK_SQL: &str = "(SELECT p.id FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+   JOIN photo_revisions r ON r.id = p.current_revision_id JOIN photo_locations l ON l.photo_id = p.id
+   WHERE ep.event_id = e.id AND p.catalog_state = 'active' AND l.available = 1 AND r.thumbnail_status = 'ready'
+   ORDER BY l.filename_key LIMIT 1)";
+
 /// `archived` = กิจกรรมที่ถูกนำออกจากคลัง (รายการแยก) · ไม่อย่างนั้นเฉพาะกิจกรรมในคลัง
 fn event_select(archived: bool) -> String {
+    // ปกที่เก็บไว้ว่าง (รูปปกเดิมถูกนำออกเพราะไฟล์หาย) → เลือกให้ตอนอ่าน การ์ดไม่ค้างที่ "กำลังเตรียมภาพปก"
+    let cover = format!("COALESCE(e.cover_photo_id, {COVER_PICK_SQL})");
     let count = |cond: &str| {
         format!(
             "(SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
@@ -148,14 +158,15 @@ fn event_select(archived: bool) -> String {
     };
     let state = if archived { "archived" } else { "active" };
     format!(
-        "SELECT e.id, e.title, e.event_date, e.date_source, {total}, {ready}, {failed}, e.cover_photo_id,
+        "SELECT e.id, e.title, e.event_date, e.date_source, {total}, {ready}, {failed}, {cover},
            COALESCE((SELECT b.folder_path FROM event_source_bindings b WHERE b.event_id = e.id AND b.active = 1 LIMIT 1), ''),
            (SELECT j.id FROM jobs j WHERE j.event_id = e.id AND j.state IN {ACTIVE_STATES} ORDER BY j.created_at LIMIT 1),
            e.created_at, e.record_version, e.notes, {analyzed},
            (SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
               JOIN photo_locations l ON l.photo_id = p.id
               WHERE ep.event_id = e.id AND p.catalog_state = 'active' AND l.available = 0),
-           e.catalog_state = 'archived'
+           e.catalog_state = 'archived',
+           (SELECT l.os_path FROM photo_locations l WHERE l.photo_id = {cover})
          FROM events e WHERE e.catalog_state = '{state}'",
         total = count(""),
         ready = count(" AND r.thumbnail_status = 'ready'"),
@@ -166,6 +177,9 @@ fn event_select(archived: bool) -> String {
 
 fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)> {
     let folder_path: String = r.get(8)?;
+    // ตรวจสด: ไดรฟ์หลุดแล้วต่อกลับ สถานะต้องตามจริงโดยไม่ต้องสแกนใหม่
+    let source_available = !folder_path.is_empty() && Path::new(&folder_path).is_dir();
+    let cover_path: Option<String> = r.get(16)?;
     Ok((
         EventSummary {
             id: r.get(0)?,
@@ -177,8 +191,9 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
             failed_count: r.get(6)?,
             face_analyzed_count: r.get(13)?,
             cover_photo_id: r.get(7)?,
-            // ตรวจสด: ไดรฟ์หลุดแล้วต่อกลับ สถานะต้องตามจริงโดยไม่ต้องสแกนใหม่
-            source_available: !folder_path.is_empty() && Path::new(&folder_path).is_dir(),
+            // โฟลเดอร์ไม่อยู่ = ไฟล์ทุกรูปไม่อยู่ ไม่นับเป็นกรณีนี้ · ถามระบบไฟล์ไม่สำเร็จ (ไม่มีสิทธิ์) ≠ ไม่มีไฟล์
+            cover_file_missing: source_available && cover_path.is_some_and(|p| file_gone(&p)),
+            source_available,
             unavailable_photo_count: r.get(14)?,
             archived: r.get(15)?,
             folder_path,
@@ -188,6 +203,11 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
         },
         r.get(12)?,
     ))
+}
+
+/// ยืนยันได้ว่าไม่มีไฟล์ที่ตำแหน่งนี้ (ถามระบบไฟล์ไม่สำเร็จ ไม่นับว่าหาย)
+pub(crate) fn file_gone(path: &str) -> bool {
+    matches!(Path::new(path).try_exists(), Ok(false))
 }
 
 /// เรียงวันกิจกรรมล่าสุดก่อน; งานไม่ทราบวันที่อยู่ท้ายเสมอ และ ID เป็นตัวตัดสินเมื่อเท่ากัน

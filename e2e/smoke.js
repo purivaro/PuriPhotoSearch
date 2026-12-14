@@ -1145,6 +1145,40 @@
     expect(text(saved).includes('PuriPhotoSearch-diagnostics-'), `ตำแหน่งไฟล์ที่บันทึก: ${text(saved)}`);
     await stage('help', { events: eventTitles.length });
 
+    // ── ไฟล์รูปถูกลบโดยโฟลเดอร์ยังอยู่ (DECISIONS ข้อ 62): การ์ดมีป้าย "มีรูปที่ไฟล์หาย" + แถบเตือน → เลือก → "นำรูปที่หายออก…" → การ์ดได้ปกใหม่ทันที
+    // อยู่ท้ายสุดของเทสต์ เพราะทำให้คลังมีรูปน้อยลงหนึ่งรูป · ไฟล์ถูกคืนที่เดิมตอนจบ (ตัวรันตรวจว่าโฟลเดอร์ต้นฉบับไม่ถูกแตะ)
+    {
+      const target = (await rpc('list_events', {})).find((e) => e.coverPhotoId && e.sourceAvailable && e.photoCount > 1 && !e.coverFileMissing);
+      const { path } = await rpc('get_photo_details', { photoId: target.coverPhotoId });
+      expect(await invoke('e2e_hide_file', { path, hidden: true }), `ซ่อนไฟล์รูปปกของ “${target.title}” เพื่อจำลองไฟล์ที่ถูกลบ`);
+      const flagged = (await rpc('list_events', {})).find((e) => e.id === target.id);
+      expect(flagged.coverFileMissing && flagged.sourceAvailable && flagged.coverPhotoId === target.coverPhotoId, `รายการกิจกรรมบอกว่าไฟล์รูปปกหาย: ${JSON.stringify(flagged)}`);
+      // รายการในหน้าจอโหลดใหม่เมื่อข้อมูลเก่ากว่า 5 วินาที (ไฟล์ถูกลบนอกแอป ไม่มีสัญญาณข้อมูลเปลี่ยน)
+      await new Promise((r) => setTimeout(r, 5500));
+      location.hash = '#/events';
+      const card = () => tids('event-card').find((c) => c.dataset.eventId === target.id);
+      await waitFor(() => card() && tid('event-photos-missing', card()), 'ป้าย “มีรูปที่ไฟล์หาย” บนการ์ด');
+      const notice = await see('events-files-missing-notice', 'แถบเตือนกิจกรรมที่มีรูปที่ไฟล์หาย');
+      expect(text(notice).startsWith('1 กิจกรรมมีรูปที่ไฟล์หาย') && !tid('events-missing-notice'), `แถบเตือน: ${text(notice)}`);
+      await stage('events-files-missing');
+      await click(tid('events-select-files-missing'), 'เลือกกิจกรรมที่มีรูปที่ไฟล์หาย');
+      await waitFor(() => text(tid('event-selection-count') ?? document.createElement('i')) === 'เลือก 1 กิจกรรม', 'แถบบอกว่าเลือก 1 กิจกรรม');
+      await click(tid('event-selection-remove-missing'), 'นำรูปที่หายออก… (หลายกิจกรรม)');
+      const effects = await see('event-bulk-remove-missing-effects', 'กล่องยืนยันนำรูปที่ไม่พบไฟล์ออก');
+      expect(text(effects).includes('นำออกเฉพาะรูปที่ไม่พบไฟล์') && text(effects).includes('ไม่ลบไฟล์ใด'), `ผลของการนำรูปที่หายออก: ${text(effects)}`);
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'ตรวจแล้วนำออก'), 'ตรวจแล้วนำออก');
+      await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('นำ 1 รูปที่ไม่พบไฟล์ออกจาก 1 กิจกรรมแล้ว')), 'แถบแจ้งผลนำรูปที่หายออก');
+      await waitFor(() => card() && !tid('event-photos-missing', card()) && !tid('event-selection-bar') && !tid('events-files-missing-notice'), 'ป้าย แถบเตือน และแถบของที่เลือกหายไป');
+      const healed = (await rpc('list_events', {})).find((e) => e.id === target.id);
+      expect(
+        healed.photoCount === target.photoCount - 1 && healed.coverPhotoId && healed.coverPhotoId !== target.coverPhotoId && !healed.coverFileMissing,
+        `กิจกรรมได้ปกใหม่จากรูปที่เหลือ: ${JSON.stringify(healed)}`,
+      );
+      await waitFor(() => card().querySelector('img')?.naturalWidth > 0, 'การ์ดแสดงภาพปกใหม่');
+      await stage('events-files-missing-removed');
+      expect(await invoke('e2e_hide_file', { path, hidden: false }), 'คืนไฟล์รูปปกที่ซ่อนไว้');
+    }
+
     expect(problems.length === 0, `มีปัญหาระหว่างรัน: ${problems.join(' | ')}`);
     await report('done', { summary });
   } catch (error) {

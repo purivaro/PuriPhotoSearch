@@ -9,8 +9,8 @@ import { ConfirmDialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
 import { Select, Tabs } from '@/components/ui/Form';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Overlay';
-import { EventCover, SourceMissingBadge } from '@/features/events/EventCard';
-import { EventCardMenu } from '@/features/events/RemoveFromLibrary';
+import { EventCover, PhotosMissingBadge, SourceMissingBadge } from '@/features/events/EventCard';
+import { EventCardMenu, hasMissingPhotos } from '@/features/events/RemoveFromLibrary';
 import { EditFilterSelect, EditProgress, progressPhrase } from '@/features/photos/EditProgress';
 import { FlagFilterSelect, FlagSummary } from '@/features/photos/PhotoFlags';
 import { PhotoResults } from '@/features/photos/PhotoResults';
@@ -522,6 +522,8 @@ function PersonEvents({ person }: { person: PersonDetail }) {
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
       {person.events.map((event) => {
         const summary = summaryOf.get(event.eventId);
+        // โฟลเดอร์ยังอยู่ แต่รูปของคนนี้ที่ใช้เป็นปกการ์ด (หรือรูปอื่นของกิจกรรม) ไม่พบไฟล์แล้ว
+        const filesMissing = !!summary && summary.sourceAvailable && (event.coverFileMissing || hasMissingPhotos(summary));
         return (
           <li key={event.eventId} className="group relative" data-event-id={event.eventId}>
             {/* เปิดกิจกรรมพร้อมตัวกรองคนเดิม */}
@@ -532,7 +534,7 @@ function PersonEvents({ person }: { person: PersonDetail }) {
             >
               <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
                 <EventCover photoId={event.coverPhotoId} />
-                {summary && !summary.sourceAvailable && <SourceMissingBadge />}
+                {summary && !summary.sourceAvailable ? <SourceMissingBadge /> : filesMissing && <PhotosMissingBadge />}
               </div>
               <div className="px-4 py-3">
                 <h3 className="truncate text-[16px] font-bold text-ink">{event.title}</h3>
@@ -542,7 +544,7 @@ function PersonEvents({ person }: { person: PersonDetail }) {
               </div>
             </Link>
             {/* นำกิจกรรมที่โฟลเดอร์ถูกลบไปแล้วออกจากคลังได้จากตรงนี้ ไม่ต้องเปิดเข้าไปก่อน */}
-            {summary && <EventCardMenu event={summary} />}
+            {summary && <EventCardMenu event={summary} attention={filesMissing} />}
           </li>
         );
       })}
