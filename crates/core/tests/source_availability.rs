@@ -242,3 +242,35 @@ fn folder_that_cannot_be_checked_is_hidden_not_removed() {
     assert_eq!(f.unnamed(), (5, 0, 5));
     assert!(arr(&f.removed_list()).is_empty());
 }
+
+/// ตัวจำแนกกับระบบไฟล์จริงของเครื่องที่รันเทสต์ (เทสต์ในตัวโมดูลใช้ระบบไฟล์จำลอง): ไดรฟ์ที่ไม่มีอยู่ต้องไม่ถูกมองว่า "ถูกลบ"
+#[test]
+fn real_filesystem_tells_a_deleted_folder_from_a_drive_that_is_not_there() {
+    use puri_core::availability::{classify, FolderState};
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("2569").join("งานบุญ");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert_eq!(classify(&folder), FolderState::Available);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(classify(&folder), FolderState::Deleted, "โฟลเดอร์แม่ยังอยู่บนดิสก์ที่ต่ออยู่");
+    assert_eq!(classify(&folder.join("กล้อง A")), FolderState::Deleted, "หายหลายชั้น");
+
+    #[cfg(windows)]
+    {
+        // ตัวอักษรไดรฟ์ที่ไม่มีอยู่ = ไดรฟ์ภายนอกที่ถอดไปแล้ว
+        let free =
+            (b'D'..=b'Z').rev().map(|c| format!("{}:\\", c as char)).find(|root| !std::path::Path::new(root).exists());
+        if let Some(root) = free {
+            let root = std::path::Path::new(&root);
+            let gone = root.join("Photos").join("2569").join("งานบุญ");
+            assert_eq!(classify(&gone), FolderState::Offline, "{}", gone.display());
+            assert_eq!(classify(root), FolderState::Offline, "{}", root.display());
+        }
+        assert_eq!(classify(std::path::Path::new(r"\\no-such-server-puri\share\งานบุญ")), FolderState::Offline);
+    }
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        classify(std::path::Path::new("/Volumes/NoSuchDrive-puri-test/Photos/2569/งานบุญ")),
+        FolderState::Offline
+    );
+}
