@@ -20,6 +20,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, include_str!("../migrations/0010_raw_pairs.sql")),
     (11, include_str!("../migrations/0011_photo_picks.sql")),
     (12, include_str!("../migrations/0012_ai_cull_preset_masks.sql")),
+    (13, include_str!("../migrations/0013_event_tags.sql")),
 ];
 
 pub fn latest_version() -> i64 {

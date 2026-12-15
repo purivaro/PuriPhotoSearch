@@ -113,6 +113,8 @@ pub struct EventSummary {
     pub unavailable_photo_count: i64,
     /// กิจกรรมถูกนำออกจากคลัง (อยู่เฉพาะในรายการ "กิจกรรมที่นำออก")
     pub archived: bool,
+    /// ป้ายของกิจกรรม เรียงตามชื่อ (DECISIONS ข้อ 67)
+    pub tags: Vec<crate::tags::EventTag>,
     pub folder_path: String,
     pub active_job_id: Option<String>,
     pub created_at: String,
@@ -215,6 +217,7 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
             source_available,
             unavailable_photo_count: r.get(14)?,
             archived: r.get(15)?,
+            tags: vec![],
             folder_path,
             active_job_id: r.get(9)?,
             created_at: r.get(10)?,
@@ -283,10 +286,12 @@ pub(crate) fn cover_details(conn: &Connection, photo_id: &str) -> Result<(Option
     Ok((Some(edit_id.unwrap_or(revision_id)), focus))
 }
 
-fn with_cover_details(conn: &Connection, mut event: EventSummary) -> Result<EventSummary> {
+/// ส่วนของสรุปกิจกรรมที่ไม่ได้มาจากแถวของ `event_select`: รายละเอียดภาพปก และป้ายของกิจกรรม
+fn with_details(conn: &Connection, mut event: EventSummary) -> Result<EventSummary> {
     if let Some(photo_id) = &event.cover_photo_id {
         (event.cover_version, event.cover_focus) = cover_details(conn, photo_id)?;
     }
+    event.tags = crate::tags::for_event(conn, &event.id)?;
     Ok(event)
 }
 
@@ -306,7 +311,7 @@ pub fn list_events(conn: &Connection, text: Option<&str>, archived: bool) -> Res
     sql.push_str(" ORDER BY e.event_date IS NULL, e.event_date DESC, e.created_at DESC, e.id DESC");
     let rows =
         conn.prepare(&sql)?.query_map(params_from_iter(args), event_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    rows.into_iter().map(|r| with_cover_details(conn, r.0)).collect()
+    rows.into_iter().map(|r| with_details(conn, r.0)).collect()
 }
 
 /// ผู้เรียกต้องเรียก `review::ensure_matches` ก่อน (คนในงานนับรูปที่ AI จัดให้ด้วย)
@@ -315,7 +320,7 @@ pub fn get_event(conn: &Connection, event_id: &str) -> Result<EventDetail> {
         .query_row(&format!("{} AND e.id = ?1", event_select(false)), [event_id], event_from_row)
         .optional()?
         .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
-    let summary = with_cover_details(conn, summary)?;
+    let summary = with_details(conn, summary)?;
     // คนในงาน: ยืนยันแล้ว + ที่ AI จัดให้ — คนที่ปักหมุดขึ้นก่อน (เลือกแต่งรูปให้คนสำคัญก่อนได้ง่าย)
     let people = conn
         .prepare(&format!(

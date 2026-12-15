@@ -4096,7 +4096,7 @@ fn library_from_alpha12_with_photos_people_and_jobs_upgrades_in_place() {
     let lib = lib.reopen_after(as_alpha12_library);
 
     // เปิดได้ เป็น schema ล่าสุด ข้อมูลเดิมครบ
-    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 12);
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 13);
     assert_eq!(lib.filenames(json!({})), names);
     assert_eq!(arr(&lib.call("list_events", json!({}))).len(), events);
     assert_eq!(lib.call("list_people", json!({}))[0]["displayName"], "คุณเดิม");

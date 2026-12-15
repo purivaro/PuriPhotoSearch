@@ -217,6 +217,29 @@ export interface CoverFocus {
   aspect: number;
 }
 
+/** สีของป้ายกิจกรรม — ชื่อสีจากชุดสีของแอป (ตรงกับ `tags::COLORS` ฝั่ง Rust) หน้าจอเลือกเฉดตามธีมเอง */
+export const EVENT_TAG_COLORS = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink', 'gray'] as const;
+export type EventTagColor = (typeof EVENT_TAG_COLORS)[number];
+
+/** ป้ายกิจกรรม (DECISIONS ข้อ 67): ผู้ใช้สร้างเอง ติดได้หลายป้ายต่อกิจกรรม */
+export interface EventTag {
+  id: Id;
+  name: string;
+  color: EventTagColor;
+}
+
+export interface EventTagSummary extends EventTag {
+  /** กิจกรรมในคลังที่ติดป้ายนี้ */
+  eventCount: number;
+}
+
+export interface EventTagResult {
+  tag: EventTagSummary;
+  changed: Id[];
+  unchanged: Id[];
+  missing: Id[];
+}
+
 export interface EventSummary {
   id: Id;
   title: string;
@@ -243,6 +266,8 @@ export interface EventSummary {
   unavailablePhotoCount: number;
   /** กิจกรรมถูกนำออกจากคลัง (มีเฉพาะในรายการ `list_events` ที่ขอ archived) */
   archived: boolean;
+  /** ป้ายของกิจกรรม เรียงตามชื่อ */
+  tags: EventTag[];
   folderPath: string;
   activeJobId: Id | null;
   createdAt: string;
@@ -1511,6 +1536,11 @@ export interface Commands {
   /** ตรวจรูปใหม่ในโฟลเดอร์ของกิจกรรม */
   rescan_event: [{ eventId: Id; requestId: Id }, JobSnapshot];
   set_event_cover: [{ eventId: Id; photoId: Id }, EventDetail];
+  list_event_tags: [Record<string, never>, EventTagSummary[]];
+  create_event_tag: [{ name: string; color: EventTagColor }, EventTagSummary];
+  update_event_tag: [{ tagId: Id; name: string; color: EventTagColor }, EventTagSummary];
+  delete_event_tag: [{ tagId: Id }, null];
+  set_events_tag: [{ eventIds: Id[]; tagId: Id; tagged: boolean }, EventTagResult];
   reveal_event_folder: [{ eventId: Id }, null];
 
   query_photos: [SearchParams, PhotoPage];

@@ -47,6 +47,7 @@ pub mod shrink;
 pub mod sky;
 pub mod split;
 pub mod subject;
+pub mod tags;
 pub mod util;
 pub mod watermark;
 
