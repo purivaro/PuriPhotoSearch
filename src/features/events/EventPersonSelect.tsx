@@ -22,6 +22,18 @@ export function matchEventPeople(people: PersonCount[], term: string, alsoIds: R
   return people.filter((item) => foldName(item.person.displayName).includes(key) || alsoIds.has(item.person.id));
 }
 
+/**
+ * ค้นคนในงานด้วยข้อความที่พิมพ์: ชื่อที่แสดงเทียบในเครื่องทันที · ชื่อเล่นและชื่ออื่นอยู่ในคลัง ไม่ได้มากับรายชื่อของงาน
+ * จึงถามคลังด้วยคำเดียวกันแล้วเก็บเฉพาะคนที่อยู่ในงานนี้ · `searching` = ยังรอคำตอบของคลังอยู่ (อย่าเพิ่งบอกว่าไม่พบ)
+ */
+export function useEventPeopleSearch(people: PersonCount[], text: string, enabled = true): { term: string; options: PersonCount[]; searching: boolean } {
+  const term = text.trim();
+  const deferred = useDeferredValue(term);
+  const library = usePeople({ text: deferred }, enabled && Boolean(deferred));
+  const aliasIds = new Set(deferred === term ? (library.data ?? []).map((p) => p.id) : []);
+  return { term, options: matchEventPeople(people, term, aliasIds), searching: Boolean(term) && (library.isFetching || deferred !== term) };
+}
+
 interface EventPersonSelectProps {
   /** คนที่พบในกิจกรรมนี้เท่านั้น (ยืนยันแล้ว + ที่ AI จัดให้) เรียงตามที่ Rust ส่งมา */
   people: PersonCount[];
@@ -37,12 +49,7 @@ interface EventPersonSelectProps {
 export function EventPersonSelect({ people, personId, onChange }: EventPersonSelectProps) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
-  const term = text.trim();
-  const deferred = useDeferredValue(term);
-  // ชื่อเล่นและชื่ออื่นอยู่ในคลัง ไม่ได้มากับรายชื่อของงาน: ถามคลังแล้วเก็บเฉพาะคนที่อยู่ในงานนี้
-  const library = usePeople({ text: deferred }, open && Boolean(deferred));
-  const aliasIds = new Set(deferred === term ? (library.data ?? []).map((p) => p.id) : []);
-  const options = matchEventPeople(people, term, aliasIds);
+  const { term, options, searching } = useEventPeopleSearch(people, text, open);
   const selected = people.find((item) => item.person.id === personId)?.person ?? null;
 
   // คุมรายการที่ไฮไลต์เอง (เหมือน PersonPicker): ผลค้นเปลี่ยนแล้วรายการแรกที่ยังแสดงต้องถูกเลือกเสมอ Enter จึงทำงาน
@@ -133,7 +140,7 @@ export function EventPersonSelect({ people, personId, onChange }: EventPersonSel
             ))}
             {term && options.length === 0 && (
               <p className="px-3 py-5 text-center text-[13.5px] text-muted" data-testid="event-person-none">
-                {library.isFetching || deferred !== term ? 'กำลังค้นหา…' : `ไม่พบ “${term}” ในงานนี้`}
+                {searching ? 'กำลังค้นหา…' : `ไม่พบ “${term}” ในงานนี้`}
               </p>
             )}
           </Command.List>

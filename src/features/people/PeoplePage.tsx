@@ -1,4 +1,5 @@
 import { useDeferredValue, useMemo, useState } from 'react';
+import { ExportDialog } from '@/features/export/ExportDialog';
 import { Link, useNavigate } from 'react-router';
 import { DatabaseBackup, Pin, ScanFace, Search, SearchX, UserPlus, Users, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
@@ -9,6 +10,7 @@ import { cn } from '@/lib/cn';
 import { formatCount } from '@/lib/format';
 import { useGroups, usePeople, useSetupState } from '@/lib/queries';
 import { useUi } from '@/stores/ui';
+import { PeopleExportBar } from './PeopleExportBar';
 import { PERSON_GRID, PersonCard } from './PersonCard';
 import { PersonEditorDialog } from './PersonEditorDialog';
 import { PersonQuickViewHost, useQuickView } from './PersonQuickView';
@@ -46,6 +48,17 @@ export function PeoplePage() {
   const openSetup = useUi((s) => s.setSetupOpen);
   const filtered = Boolean(term || groupId || pinnedOnly);
   const sorted = useMemo(() => sortPeople(people.data ?? [], sort), [people.data, sort]);
+  // เลือกหลายคนเพื่อส่งออกแยกโฟลเดอร์ตามบุคคล: นับเฉพาะคนที่ยังแสดงอยู่ตามตัวกรอง (เปลี่ยนตัวกรองแล้วคนที่หายไปไม่ถูกส่งออกโดยไม่เห็น)
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [exporting, setExporting] = useState<{ personIds: string[]; count: number } | null>(null);
+  const selected = useMemo(() => sorted.filter((p) => selectedIds.has(p.id)), [sorted, selectedIds]);
+  const selectedPhotos = selected.reduce((sum, p) => sum + p.confirmedPhotoCount + p.aiPhotoCount, 0);
+  const toggleSelected = (id: string) =>
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   const clearFilters = () => {
     setText('');
@@ -175,10 +188,19 @@ export function PeoplePage() {
                   onQuickView={quickView.toggle}
                   onTogglePin={(p) => togglePin.mutate(p)}
                   pinBusy={togglePin.isPending && togglePin.variables?.id === person.id}
+                  selection={{ selected: selectedIds.has(person.id), anySelected: selected.length > 0, onToggle: () => toggleSelected(person.id) }}
                 />
               </li>
             ))}
           </ul>
+          <PeopleExportBar
+            count={selected.length}
+            photoCount={selectedPhotos}
+            visibleCount={sorted.length}
+            onSelectVisible={() => setSelectedIds(new Set(sorted.map((p) => p.id)))}
+            onClear={() => setSelectedIds(new Set())}
+            onExport={() => setExporting({ personIds: selected.map((p) => p.id), count: selectedPhotos })}
+          />
         </>
       )}
 
@@ -188,6 +210,9 @@ export function PeoplePage() {
         </Link>
       )}
 
+      {exporting && (
+        <ExportDialog open onOpenChange={(open) => !open && setExporting(null)} people={{ personIds: exporting.personIds }} count={exporting.count} />
+      )}
       <PersonEditorDialog open={creating} onOpenChange={setCreating} onSaved={(person) => navigate(`/people/${person.id}`)} />
     </Page>
   );

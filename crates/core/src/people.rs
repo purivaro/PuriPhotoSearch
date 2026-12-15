@@ -216,7 +216,7 @@ pub fn coappearances(conn: &Connection, person_id: &str, limit: i64) -> Result<V
 }
 
 /// รูปของบุคคลหนึ่ง (?1) แยกตามกิจกรรม: ที่ยืนยันแล้ว รวมกับที่ AI จัดให้ (`temp.ai_matches`)
-const PERSON_PHOTOS_CTE: &str = "WITH mine(photo_id, event_id) AS (
+pub(crate) const PERSON_PHOTOS_CTE: &str = "WITH mine(photo_id, event_id) AS (
        SELECT v.photo_id, v.event_id FROM v_confirmed v WHERE v.person_id = ?1
        UNION
        SELECT p.id, ep.event_id FROM temp.ai_matches m

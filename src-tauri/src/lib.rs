@@ -119,6 +119,7 @@ domain_commands!(
     retry_failed_items,
     create_selection,
     preview_export,
+    preview_person_export,
     start_export,
     get_export_report,
     reveal_export_destination,

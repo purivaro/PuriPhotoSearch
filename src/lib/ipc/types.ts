@@ -1288,6 +1288,22 @@ export interface ExportPlan {
   sampleNames: { source: string; output: string }[];
   canStart: boolean;
   blockedReason: string | null;
+  /** ส่งออกแยกตามบุคคล: โฟลเดอร์ละคน ตามลำดับที่เลือก (ว่าง = ส่งออกแบบเดิม ทุกไฟล์อยู่ที่ปลายทาง) */
+  folders: ExportPlanFolder[];
+  /** จำนวนรูปไม่ซ้ำ — รูปที่มีหลายคนที่เลือกนับครั้งเดียวที่นี่ แต่มีสำเนาในโฟลเดอร์ของทุกคน (`inputCount`) */
+  photoCount: number;
+  /** บุคคลที่เลือกแต่ไม่มีรูปในขอบเขตนี้ ไม่สร้างโฟลเดอร์ให้ */
+  emptyPeople: number;
+}
+
+export interface ExportPlanFolder {
+  personId: Id;
+  /** path ใต้ปลายทาง คั่นด้วย "/" เช่น "งานอบรม AI/คุณกานต์" */
+  path: string;
+  /** รูปของคนนี้ในขอบเขตที่เลือก (เท่ากับตัวเลขบนการ์ด) */
+  inputCount: number;
+  /** ในจำนวนนั้น รูปที่ต้นฉบับพร้อมและจะถูกส่งออก */
+  plannedCount: number;
 }
 
 export interface ExportReportItem {
@@ -1296,6 +1312,8 @@ export interface ExportReportItem {
   status: 'copied' | 'failed' | 'cancelled' | 'unavailable' | 'planned';
   outputPath: string | null;
   error: string | null;
+  /** โฟลเดอร์ย่อยใต้ปลายทางของรูปนี้ (ส่งออกแยกตามบุคคล) */
+  folder: string | null;
 }
 
 export interface ExportReport {
@@ -1311,6 +1329,8 @@ export interface ExportReport {
   /** ขนาดรวมของต้นฉบับและของสำเนา เฉพาะรูปที่ส่งออกสำเร็จ */
   sourceBytes: number;
   outputBytes: number;
+  /** จำนวนโฟลเดอร์ย่อยของงานนี้ (0 = ทุกไฟล์อยู่ที่ปลายทางตรง ๆ) */
+  folderCount: number;
   items: ExportReportItem[];
 }
 
@@ -1548,6 +1568,8 @@ export interface Commands {
   /** แช่แข็งผลค้นหาทั้งหมด ณ ตอนนี้ (ไม่ใช่เฉพาะหน้าที่โหลด) */
   create_selection: [SearchParams, SelectionSnapshot];
   preview_export: [{ selection: SelectionSpec; destination: string; resize?: ExportResize; watermark?: WatermarkSpec | null }, ExportPlan];
+  /** ส่งออกแยกโฟลเดอร์ตามบุคคล: ทุกรูปของแต่ละคน ทั้งคลัง หรือเฉพาะกิจกรรม `eventId` (ครอบด้วยโฟลเดอร์ชื่อกิจกรรม) */
+  preview_person_export: [{ personIds: Id[]; eventId?: Id | null; destination: string; resize?: ExportResize; watermark?: WatermarkSpec | null }, ExportPlan];
   start_export: [{ planId: Id; requestId: Id }, JobSnapshot];
   get_export_report: [{ jobId: Id }, ExportReport];
   /** แสดงโฟลเดอร์ปลายทางของงานส่งออกในตัวจัดการไฟล์ */

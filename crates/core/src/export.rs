@@ -110,8 +110,10 @@ struct PlanItem {
     filename: String,
     source_path: String,
     size: u64,
-    /// None = ต้นฉบับไม่พร้อม จึงไม่มีไฟล์ปลายทาง
+    /// None = ต้นฉบับไม่พร้อม จึงไม่มีไฟล์ปลายทาง · มีโฟลเดอร์ย่อย: path ใต้ปลายทางคั่นด้วย "/" เช่น "คุณกานต์/IMG_0001.jpg"
     planned_name: Option<String>,
+    /// โฟลเดอร์ย่อยของรูปนี้ ("คุณกานต์/" หรือว่างเมื่อวางที่ปลายทางตรง ๆ) — ให้รายงานบอกโฟลเดอร์ของรูปที่ต้นฉบับไม่พร้อมได้
+    dir: String,
 }
 
 pub struct PlanData {
@@ -119,7 +121,22 @@ pub struct PlanData {
     resize: Resize,
     watermark: Option<WatermarkSpec>,
     items: Vec<PlanItem>,
+    /// จำนวนโฟลเดอร์บุคคลของแผน (0 = ส่งออกแบบเดิม ทุกไฟล์อยู่ที่ปลายทาง)
+    folders: usize,
     created: Instant,
+}
+
+/// โฟลเดอร์ของบุคคลหนึ่งคนในแผนส่งออกแยกตามบุคคล
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanFolder {
+    pub person_id: String,
+    /// path ใต้ปลายทาง คั่นด้วย "/" เช่น "งานอบรม AI/คุณกานต์"
+    pub path: String,
+    /// รูปของคนนี้ในขอบเขตที่เลือก (เท่ากับตัวเลขบนการ์ด)
+    pub input_count: usize,
+    /// ในจำนวนนั้น รูปที่ต้นฉบับพร้อมและจะถูกส่งออก
+    pub planned_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,6 +167,12 @@ pub struct ExportPlan {
     pub sample_names: Vec<SampleName>,
     pub can_start: bool,
     pub blocked_reason: Option<String>,
+    /// ส่งออกแยกตามบุคคล: โฟลเดอร์ละคน ตามลำดับที่เลือก (ว่าง = ส่งออกแบบเดิม)
+    pub folders: Vec<PlanFolder>,
+    /// จำนวนรูปไม่ซ้ำของแผน — รูปที่มีหลายคนที่เลือกถูกนับครั้งเดียวที่นี่ แต่มีสำเนาในโฟลเดอร์ของทุกคน
+    pub photo_count: usize,
+    /// บุคคลที่เลือกแต่ไม่มีรูปในขอบเขตนี้ (ไม่สร้างโฟลเดอร์ให้)
+    pub empty_people: usize,
 }
 
 fn split_name(name: &str) -> (&str, &str) {
@@ -169,6 +192,55 @@ fn unique_name(name: &str, taken: &mut HashSet<String>) -> String {
         n += 1;
     }
     candidate
+}
+
+/// ชื่อโฟลเดอร์จากชื่อที่ผู้ใช้ตั้ง (ชื่อบุคคล/กิจกรรม) ที่ใช้ได้ทั้ง macOS และ Windows:
+/// ตัวคั่น path และอักขระต้องห้ามเป็นช่องว่าง · ไม่ขึ้นต้น/ลงท้ายด้วยจุดหรือช่องว่าง ("." ".." จึงเป็นไปไม่ได้) ·
+/// ชื่อสงวนของ Windows (CON, NUL, COM1 …) เติม "_" นำหน้า · ยาวไม่เกิน 80 ตัวอักษร · ว่าง = `fallback`
+fn folder_name(name: &str, fallback: &str) -> String {
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
+        "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    let edge = |c: char| c == '.' || c == ' ';
+    let cleaned: String =
+        name.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
+    let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = joined.trim_matches(edge).chars().take(80).collect();
+    let mut out = short.trim_end_matches(edge).to_string();
+    if out.is_empty() {
+        return fallback.to_string();
+    }
+    let stem = out.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    if RESERVED.contains(&stem.as_str()) {
+        out.insert(0, '_');
+    }
+    out
+}
+
+/// ชื่อโฟลเดอร์ที่ไม่ชนกับ `taken` (ไม่สนตัวพิมพ์): คนชื่อเดียวกันสองคนได้ "ชื่อ" กับ "ชื่อ (2)" ไม่ถูกรวมเป็นโฟลเดอร์เดียว
+fn unique_folder(name: &str, taken: &mut HashSet<String>) -> String {
+    let mut candidate = name.to_string();
+    let mut n = 2;
+    while !taken.insert(candidate.to_lowercase()) {
+        candidate = format!("{name} ({n})");
+        n += 1;
+    }
+    candidate
+}
+
+/// ชื่อของสิ่งที่ไม่ใช่โฟลเดอร์ใน `dir` — โฟลเดอร์บุคคลใช้ชื่อเหล่านี้ไม่ได้ (โฟลเดอร์ชื่อเดียวกันที่มีอยู่แล้วใช้ต่อได้)
+fn file_names(dir: &Path) -> Result<HashSet<String>> {
+    let mut names = HashSet::new();
+    if dir.is_dir() {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if !entry.path().is_dir() {
+                names.insert(entry.file_name().to_string_lossy().to_lowercase());
+            }
+        }
+    }
+    Ok(names)
 }
 
 fn existing_names(dir: &Path) -> Result<HashSet<String>> {
@@ -192,23 +264,38 @@ pub(crate) struct SourceRow {
     pub edited: bool,
 }
 
-pub(crate) fn load_items(conn: &Connection, selection: &SelectionSpec) -> Result<Vec<SourceRow>> {
-    const ROW: &str =
-        "p.id, p.current_revision_id, l.filename, l.os_path, r.size, r.width, r.height, pe.photo_id IS NOT NULL
+const ROW: &str =
+    "p.id, p.current_revision_id, l.filename, l.os_path, r.size, r.width, r.height, pe.photo_id IS NOT NULL
         FROM photos p JOIN photo_locations l ON l.photo_id = p.id JOIN photo_revisions r ON r.id = p.current_revision_id
         LEFT JOIN photo_edits pe ON pe.photo_id = p.id";
-    let map = |r: &rusqlite::Row| {
-        Ok(SourceRow {
-            photo_id: r.get(0)?,
-            revision_id: r.get(1)?,
-            filename: r.get(2)?,
-            source_path: r.get(3)?,
-            size: r.get::<_, i64>(4)? as u64,
-            width: r.get(5)?,
-            height: r.get(6)?,
-            edited: r.get(7)?,
-        })
-    };
+
+fn source_row(r: &rusqlite::Row) -> rusqlite::Result<SourceRow> {
+    Ok(SourceRow {
+        photo_id: r.get(0)?,
+        revision_id: r.get(1)?,
+        filename: r.get(2)?,
+        source_path: r.get(3)?,
+        size: r.get::<_, i64>(4)? as u64,
+        width: r.get(5)?,
+        height: r.get(6)?,
+        edited: r.get(7)?,
+    })
+}
+
+/// รูปของบุคคลหนึ่งคน (ยืนยันแล้ว + ที่ AI จัดให้ — ชุดเดียวกับตัวเลขบนการ์ด) ทั้งคลัง หรือเฉพาะกิจกรรมเดียว
+/// เรียงตามวันถ่ายแล้วชื่อไฟล์ · ผู้เรียกต้องเรียก `review::ensure_matches` ก่อน
+fn person_items(conn: &Connection, person_id: &str, event_id: Option<&str>) -> Result<Vec<SourceRow>> {
+    let sql = format!(
+        "{} SELECT {ROW} WHERE p.id IN (SELECT photo_id FROM mine WHERE ?2 IS NULL OR event_id = ?2) AND {}
+         ORDER BY r.taken_at_local IS NULL, r.taken_at_local, l.filename_key, p.id",
+        crate::people::PERSON_PHOTOS_CTE,
+        catalog::PHOTO_IN_LIBRARY
+    );
+    Ok(conn.prepare(&sql)?.query_map(params![person_id, event_id], source_row)?.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn load_items(conn: &Connection, selection: &SelectionSpec) -> Result<Vec<SourceRow>> {
+    let map = source_row;
     match selection {
         SelectionSpec::Explicit { photo_ids } => {
             if photo_ids.len() > MAX_EXPLICIT {
@@ -261,15 +348,10 @@ pub(crate) fn inside_tracked_source(conn: &Connection, dest: &Path) -> Result<bo
     Ok(roots.iter().any(|root| dest.starts_with(root)))
 }
 
-pub fn preview(
-    app: &App,
-    selection: &SelectionSpec,
-    destination: &str,
-    resize: Resize,
-    watermark: Option<WatermarkSpec>,
-) -> Result<ExportPlan> {
+/// ตรวจตัวเลือกและปลายทางของแผน: คืน path จริงของปลายทาง
+fn check_request(app: &App, destination: &str, resize: Resize, watermark: Option<&WatermarkSpec>) -> Result<PathBuf> {
     resize.validate()?;
-    if let Some(w) = &watermark {
+    if let Some(w) = watermark {
         w.validate(&app.db())?;
     }
     let dest = util::canonical(destination)
@@ -277,6 +359,24 @@ pub fn preview(
     if !dest.is_dir() {
         return Err(AppError::invalid("ปลายทางต้องเป็นโฟลเดอร์"));
     }
+    Ok(dest)
+}
+
+/// รูปชุดหนึ่งที่ลงโฟลเดอร์เดียวกัน: `dir` ว่าง = วางที่ปลายทางตรง ๆ
+struct Group {
+    dir: Vec<String>,
+    person_id: Option<String>,
+    rows: Vec<SourceRow>,
+}
+
+pub fn preview(
+    app: &App,
+    selection: &SelectionSpec,
+    destination: &str,
+    resize: Resize,
+    watermark: Option<WatermarkSpec>,
+) -> Result<ExportPlan> {
+    let dest = check_request(app, destination, resize, watermark.as_ref())?;
     let (rows, inside) = {
         let conn = app.db();
         (load_items(&conn, selection)?, inside_tracked_source(&conn, &dest)?)
@@ -284,40 +384,132 @@ pub fn preview(
     if rows.is_empty() {
         return Err(AppError::invalid("ยังไม่ได้เลือกรูปที่จะส่งออก"));
     }
+    plan(app, dest, inside, vec![Group { dir: vec![], person_id: None, rows }], 0, resize, watermark)
+}
 
-    let mut taken = existing_names(&dest)?;
-    let (mut items, mut samples) = (Vec::with_capacity(rows.len()), Vec::new());
+/// แผนส่งออกแยกโฟลเดอร์ตามบุคคล: โฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล ใส่ทุกรูปของคนนั้น (ยืนยันแล้ว + ที่ AI จัดให้)
+/// `event_id` = เฉพาะรูปในกิจกรรมนั้น และครอบด้วยโฟลเดอร์ชื่อกิจกรรม · รูปที่มีหลายคนที่เลือกมีสำเนาในโฟลเดอร์ของทุกคน
+pub fn preview_people(
+    app: &App,
+    person_ids: &[String],
+    event_id: Option<&str>,
+    destination: &str,
+    resize: Resize,
+    watermark: Option<WatermarkSpec>,
+) -> Result<ExportPlan> {
+    let dest = check_request(app, destination, resize, watermark.as_ref())?;
+    crate::review::ensure_matches(app)?;
+    let (groups, empty, inside) = {
+        let conn = app.db();
+        let base = match event_id {
+            Some(id) => {
+                let title: String = conn
+                    .query_row("SELECT title FROM events WHERE id = ?1 AND catalog_state = 'active'", [id], |r| {
+                        r.get(0)
+                    })
+                    .optional()?
+                    .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
+                vec![unique_folder(&folder_name(&title, "กิจกรรม"), &mut file_names(&dest)?)]
+            }
+            None => vec![],
+        };
+        let mut taken = file_names(&base.iter().fold(dest.clone(), |p, c| p.join(c)))?;
+        let (mut groups, mut empty, mut seen) = (vec![], 0usize, HashSet::new());
+        for id in person_ids.iter().filter(|id| seen.insert(id.as_str())) {
+            let name: String = conn
+                .query_row(
+                    "SELECT display_name FROM persons WHERE id = ?1 AND catalog_state IN ('active', 'archived')",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| AppError::not_found("บุคคล").ids(vec![id.clone()]))?;
+            let rows = person_items(&conn, id, event_id)?;
+            if rows.is_empty() {
+                empty += 1;
+                continue;
+            }
+            let mut dir = base.clone();
+            dir.push(unique_folder(&folder_name(&name, "ไม่มีชื่อ"), &mut taken));
+            groups.push(Group { dir, person_id: Some(id.clone()), rows });
+        }
+        (groups, empty, inside_tracked_source(&conn, &dest)?)
+    };
+    if groups.is_empty() {
+        return Err(AppError::invalid(if event_id.is_some() {
+            "บุคคลที่เลือกไม่มีรูปในกิจกรรมนี้"
+        } else {
+            "บุคคลที่เลือกยังไม่มีรูปในคลัง"
+        }));
+    }
+    plan(app, dest, inside, groups, empty, resize, watermark)
+}
+
+fn plan(
+    app: &App,
+    dest: PathBuf,
+    inside: bool,
+    groups: Vec<Group>,
+    empty_people: usize,
+    resize: Resize,
+    watermark: Option<WatermarkSpec>,
+) -> Result<ExportPlan> {
+    let (mut items, mut samples, mut folders) = (Vec::new(), Vec::<(bool, SampleName)>::new(), Vec::new());
     let (mut planned, mut unavailable, mut renamed, mut resized) = (0usize, 0usize, 0usize, 0usize);
     let (mut bytes, mut source_bytes) = (0u64, 0u64);
-    for SourceRow { photo_id, revision_id, filename, source_path, size, width, height, edited } in rows {
-        let planned_name = if Path::new(&source_path).is_file() {
-            // RAW ส่งออกเป็น JPEG เสมอ (ผู้รับเปิดไฟล์ RAW ไม่ได้) — เหมือนรูปที่แต่ง
-            let raw = crate::raw::is_raw_path(Path::new(&filename));
-            let fit = fit_with(resize, watermark.is_some() || edited || raw, size, width, height);
-            let wanted = if fit.is_some() { jpeg_name(&filename) } else { filename.clone() };
-            let name = unique_name(&wanted, &mut taken);
-            planned += 1;
-            bytes += estimate_bytes(fit, size, width, height);
-            source_bytes += size;
-            resized += resize.fit_for(size, width, height).is_some() as usize;
-            if name != wanted {
-                renamed += 1;
-            }
-            // ตัวอย่างชื่อ: ให้เห็นรายการที่ถูกเติมเลขท้ายก่อน
-            if samples.len() < 5
-                || (name != filename && samples.iter().filter(|s: &&SampleName| s.source != s.output).count() < 3)
-            {
-                samples.push(SampleName { source: filename.clone(), output: name.clone() });
-            }
-            Some(name)
-        } else {
-            unavailable += 1;
-            None
-        };
-        items.push(PlanItem { photo_id, revision_id, filename, source_path, size, planned_name });
+    let mut photos = HashSet::new();
+    for Group { dir, person_id, rows } in groups {
+        // ชื่อไฟล์ไม่ชนกันภายในโฟลเดอร์เดียวกัน และไม่ทับไฟล์ที่โฟลเดอร์นั้นมีอยู่แล้ว (โฟลเดอร์ยังไม่มี = ยังไม่มีชื่อที่ถูกใช้)
+        let folder = dir.iter().fold(dest.clone(), |p, c| p.join(c));
+        let mut taken = if folder.is_dir() { existing_names(&folder)? } else { HashSet::new() };
+        let prefix: String = dir.iter().map(|c| format!("{c}/")).collect();
+        let (input_count, before) = (rows.len(), planned);
+        for SourceRow { photo_id, revision_id, filename, source_path, size, width, height, edited } in rows {
+            let planned_name = if Path::new(&source_path).is_file() {
+                // RAW ส่งออกเป็น JPEG เสมอ (ผู้รับเปิดไฟล์ RAW ไม่ได้) — เหมือนรูปที่แต่ง
+                let raw = crate::raw::is_raw_path(Path::new(&filename));
+                let fit = fit_with(resize, watermark.is_some() || edited || raw, size, width, height);
+                let wanted = if fit.is_some() { jpeg_name(&filename) } else { filename.clone() };
+                let name = unique_name(&wanted, &mut taken);
+                planned += 1;
+                bytes += estimate_bytes(fit, size, width, height);
+                source_bytes += size;
+                resized += resize.fit_for(size, width, height).is_some() as usize;
+                if name != wanted {
+                    renamed += 1;
+                }
+                // ตัวอย่างชื่อ: ให้เห็นรายการที่ถูกเติมเลขท้ายก่อน
+                let changed = name != filename;
+                if samples.len() < 5 || (changed && samples.iter().filter(|s| s.0).count() < 3) {
+                    samples.push((changed, SampleName { source: filename.clone(), output: format!("{prefix}{name}") }));
+                }
+                Some(format!("{prefix}{name}"))
+            } else {
+                unavailable += 1;
+                None
+            };
+            photos.insert(photo_id.clone());
+            items.push(PlanItem {
+                photo_id,
+                revision_id,
+                filename,
+                source_path,
+                size,
+                planned_name,
+                dir: prefix.clone(),
+            });
+        }
+        if let Some(person_id) = person_id {
+            folders.push(PlanFolder {
+                person_id,
+                path: prefix.trim_end_matches('/').to_string(),
+                input_count,
+                planned_count: planned - before,
+            });
+        }
     }
-    samples.sort_by_key(|s| s.source == s.output);
-    samples.truncate(5);
+    samples.sort_by_key(|s| !s.0);
+    let samples: Vec<SampleName> = samples.into_iter().take(5).map(|s| s.1).collect();
 
     let blocked_reason = if inside {
         Some("ปลายทางอยู่ในโฟลเดอร์ที่คลังติดตามอยู่ กรุณาเลือกโฟลเดอร์อื่น เพื่อไม่ให้สำเนาถูกเพิ่มกลับเข้าคลังซ้ำ".to_string())
@@ -344,12 +536,15 @@ pub fn preview(
         sample_names: samples,
         can_start: blocked_reason.is_none(),
         blocked_reason,
+        photo_count: photos.len(),
+        empty_people,
+        folders,
     };
     let mut plans = app.export_plans.lock().unwrap_or_else(|e| e.into_inner());
     plans.retain(|_, p| p.created.elapsed() < PLAN_TTL);
     plans.insert(
         plan.plan_id.clone(),
-        PlanData { destination: dest, resize, watermark, items, created: Instant::now() },
+        PlanData { destination: dest, resize, watermark, items, folders: plan.folders.len(), created: Instant::now() },
     );
     Ok(plan)
 }
@@ -385,12 +580,15 @@ pub fn start(app: &App, plan_id: &str, request_id: &str) -> Result<JobSnapshot> 
         if let Some(w) = &plan.watermark {
             w.validate(&tx)?;
         }
-        let title = match (plan.resize != Resize::Original, plan.watermark.is_some()) {
+        let mut title = match (plan.resize != Resize::Original, plan.watermark.is_some()) {
             (false, false) => format!("ส่งออกสำเนา {planned} รูป"),
             (true, false) => format!("ส่งออกสำเนาแบบย่อขนาด {planned} รูป"),
             (false, true) => format!("ส่งออกสำเนาใส่ลายน้ำ {planned} รูป"),
             (true, true) => format!("ส่งออกสำเนาแบบย่อขนาดและใส่ลายน้ำ {planned} รูป"),
         };
+        if plan.folders > 0 {
+            title.push_str(&format!(" แยกตามบุคคล {} โฟลเดอร์", plan.folders));
+        }
         tx.execute(
             "INSERT INTO jobs(id, kind, state, stage, title, dedup_key, total, skipped, total_known, created_at, updated_at)
              VALUES (?1, 'export', 'queued', 'copy', ?2, ?3, ?4, ?5, 1, ?6, ?6)",
@@ -413,7 +611,8 @@ pub fn start(app: &App, plan_id: &str, request_id: &str) -> Result<JobSnapshot> 
                     item.revision_id,
                     item.filename,
                     item.source_path,
-                    item.planned_name,
+                    // ต้นฉบับไม่พร้อม: ไม่มีชื่อปลายทาง — เก็บเฉพาะโฟลเดอร์ที่รูปนี้ควรอยู่ (ถ้ามี) ให้รายงานบอกได้ว่าของใคร
+                    item.planned_name.clone().or_else(|| (!item.dir.is_empty()).then(|| format!("{}{}", item.dir, item.filename))),
                     if item.planned_name.is_some() { "planned" } else { "unavailable" },
                     item.size as i64
                 ],
@@ -606,15 +805,25 @@ fn copy_one(
         }
     };
 
-    let mut name = item.planned_name.clone();
+    // ชื่อที่วางแผนไว้อาจมีโฟลเดอร์ย่อย ("คุณกานต์/IMG_0001.jpg") — ต่อ path ทีละชั้น ไม่พึ่งตัวคั่นของระบบ
+    // โฟลเดอร์ถูกสร้างเมื่อมีสำเนาแรกที่เขียนสำเร็จเท่านั้น: คนที่ต้นฉบับไม่พร้อมทุกรูปไม่ได้โฟลเดอร์ว่าง
+    let (dir, file) = item.planned_name.rsplit_once('/').unwrap_or(("", &item.planned_name));
+    let folder = dir.split('/').filter(|c| !c.is_empty()).fold(dest.to_path_buf(), |p, c| p.join(c));
+    if !dir.is_empty() {
+        if let Err(e) = std::fs::create_dir_all(&folder) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+    }
+    let mut name = file.to_string();
     let mut attempt = 2;
     loop {
-        let target = dest.join(&name);
+        let target = folder.join(&name);
         match rename_noreplace(&tmp, &target) {
             Ok(()) => return Ok((target, written)),
             // มีไฟล์ชื่อนี้เกิดขึ้นหลังวางแผน: เติมเลขท้ายต่อ ไม่เขียนทับ
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 10_000 => {
-                let (stem, ext) = split_name(&item.planned_name);
+                let (stem, ext) = split_name(file);
                 name = format!("{stem} ({attempt}){ext}");
                 attempt += 1;
             }
@@ -758,6 +967,8 @@ pub struct ReportItem {
     pub status: String,
     pub output_path: Option<String>,
     pub error: Option<String>,
+    /// โฟลเดอร์ย่อยใต้ปลายทางของรูปนี้ (ส่งออกแยกตามบุคคล) เช่น "งานอบรม AI/คุณกานต์"
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -775,6 +986,8 @@ pub struct ExportReport {
     /// ขนาดรวมของต้นฉบับและของสำเนา (เฉพาะรูปที่ส่งออกสำเร็จ)
     pub source_bytes: u64,
     pub output_bytes: u64,
+    /// จำนวนโฟลเดอร์ย่อยของงานนี้ (0 = ทุกไฟล์อยู่ที่ปลายทางตรง ๆ)
+    pub folder_count: usize,
     pub items: Vec<ReportItem>,
 }
 
@@ -799,15 +1012,17 @@ pub fn report(conn: &Connection, job_id: &str) -> Result<ExportReport> {
     )?;
     let items: Vec<ReportItem> = conn
         .prepare(
-            "SELECT photo_id, filename, status, output_path, error FROM export_items WHERE run_id = ?1 ORDER BY ord",
+            "SELECT photo_id, filename, status, output_path, error, planned_name FROM export_items WHERE run_id = ?1 ORDER BY ord",
         )?
         .query_map([&run_id], |r| {
+            let planned: Option<String> = r.get(5)?;
             Ok(ReportItem {
                 photo_id: r.get(0)?,
                 filename: r.get(1)?,
                 status: r.get(2)?,
                 output_path: r.get(3)?,
                 error: r.get(4)?,
+                folder: planned.and_then(|p| p.rsplit_once('/').map(|(dir, _)| dir.to_string())),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -824,6 +1039,41 @@ pub fn report(conn: &Connection, job_id: &str) -> Result<ExportReport> {
         watermark,
         source_bytes: source_bytes as u64,
         output_bytes: output_bytes as u64,
+        folder_count: items.iter().filter_map(|i| i.folder.as_deref()).collect::<HashSet<_>>().len(),
         items,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_names_are_safe_on_mac_and_windows() {
+        let name = |s: &str| folder_name(s, "ไม่มีชื่อ");
+        assert_eq!(name("คุณกานต์"), "คุณกานต์");
+        assert_eq!(name("ดร.ดาว/ทีม \"ก\""), "ดร.ดาว ทีม ก", "จุดกลางชื่ออยู่ ตัวคั่น path และเครื่องหมายคำพูดเป็นช่องว่าง");
+        assert_eq!(name("a\\b:c*d?e<f>g|h"), "a b c d e f g h");
+        assert_eq!(name("  คุณ \t มะลิ . "), "คุณ มะลิ", "ไม่ลงท้ายด้วยจุดหรือช่องว่าง (Windows ตัดทิ้งเอง)");
+        assert_eq!(name("..hidden"), "hidden");
+        for empty in ["", " ", ".", "..", "/", "\\..\\"] {
+            assert_eq!(name(empty), "ไม่มีชื่อ", "{empty:?}");
+        }
+        assert_eq!(name("CON"), "_CON");
+        assert_eq!(name("nul.txt"), "_nul.txt");
+        assert_eq!(name("com1 . x"), "_com1 . x");
+        assert_eq!(name("CONSOLE"), "CONSOLE");
+        let long = name(&"ก".repeat(200));
+        assert_eq!(long.chars().count(), 80);
+        assert_eq!(name(&format!("{}. x", "ก".repeat(79))), "ก".repeat(79), "ตัดความยาวแล้วไม่เหลือจุดท้ายชื่อ");
+    }
+
+    #[test]
+    fn folders_with_the_same_name_get_a_number() {
+        let mut taken = HashSet::from(["สมชาย".to_string()]);
+        assert_eq!(unique_folder("สมชาย", &mut taken), "สมชาย (2)");
+        assert_eq!(unique_folder("สมชาย", &mut taken), "สมชาย (3)");
+        assert_eq!(unique_folder("Dr.Dao", &mut taken), "Dr.Dao");
+        assert_eq!(unique_folder("dr.dao", &mut taken), "dr.dao (2)", "ไม่สนตัวพิมพ์ และไม่แทรกเลขก่อนจุดในชื่อ");
+    }
 }

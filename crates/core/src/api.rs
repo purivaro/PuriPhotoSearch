@@ -229,6 +229,18 @@ enum Command {
         #[serde(default)]
         watermark: Option<watermark::WatermarkSpec>,
     },
+    /// ส่งออกแยกโฟลเดอร์ตามบุคคล: ทุกรูปของแต่ละคน (ทั้งคลัง หรือเฉพาะกิจกรรม `event_id`)
+    #[serde(rename_all = "camelCase")]
+    PreviewPersonExport {
+        person_ids: Vec<String>,
+        #[serde(default)]
+        event_id: Option<String>,
+        destination: String,
+        #[serde(default)]
+        resize: export::Resize,
+        #[serde(default)]
+        watermark: Option<watermark::WatermarkSpec>,
+    },
     #[serde(rename_all = "camelCase")]
     SavePhotoEdit {
         photo_id: String,
@@ -522,6 +534,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "retry_failed_items",
     "create_selection",
     "preview_export",
+    "preview_person_export",
     "start_export",
     "get_export_report",
     "reveal_export_destination",
@@ -734,6 +747,9 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         CreateSelection(p) => ok(catalog::create_selection(app, &p)?),
         PreviewExport { selection, destination, resize, watermark } => {
             ok(export::preview(app, &selection, &destination, resize, watermark)?)
+        }
+        PreviewPersonExport { person_ids, event_id, destination, resize, watermark } => {
+            ok(export::preview_people(app, &person_ids, event_id.as_deref(), &destination, resize, watermark)?)
         }
         SavePhotoEdit { photo_id, settings } => ok(edit::save(app, &photo_id, settings)?),
         ResetPhotoEdit { photo_id } => ok(edit::reset(app, &photo_id)?),

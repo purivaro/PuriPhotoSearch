@@ -1,5 +1,5 @@
 import { forwardRef } from 'react';
-import { Eye, Pin, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Check, Eye, Pin, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatCount } from '@/lib/format';
 import type { PersonSummary } from '@/lib/ipc/types';
@@ -13,14 +13,16 @@ interface PersonCardProps {
   onQuickView: (person: PersonSummary, trigger: HTMLElement) => void;
   onTogglePin: (person: PersonSummary) => void;
   pinBusy?: boolean;
+  /** เลือกหลายคน (หน้าบุคคล): ช่องติ๊กมุมซ้ายบน — ไม่ส่งมา = การ์ดนี้เลือกไม่ได้ */
+  selection?: { selected: boolean; anySelected: boolean; onToggle: () => void };
 }
 
 /**
  * การ์ดบุคคลสี่เหลี่ยมมน ใช้ชุดเดียวทั้งหน้าหลักและหน้าบุคคล (Blueprint 4.2, S05, S08)
- * คลิกการ์ด = เปิดรายละเอียด · ปุ่มตาหรือ Space = ดูเร็ว · ปักหมุดเป็นคำสั่งแยกที่ไม่เปิดการ์ด
+ * คลิกการ์ด = เปิดรายละเอียด · ปุ่มตาหรือ Space = ดูเร็ว · ปักหมุด (มุมขวาบน) และช่องติ๊กเลือก (มุมซ้ายบน) เป็นคำสั่งแยกที่ไม่เปิดการ์ด
  */
 export const PersonCard = forwardRef<HTMLDivElement, PersonCardProps>(function PersonCard(
-  { person, quickViewActive, onOpen, onQuickView, onTogglePin, pinBusy },
+  { person, quickViewActive, onOpen, onQuickView, onTogglePin, pinBusy, selection },
   ref,
 ) {
   return (
@@ -30,7 +32,7 @@ export const PersonCard = forwardRef<HTMLDivElement, PersonCardProps>(function P
       data-person-id={person.id}
       className={cn(
         'group relative rounded-card border bg-surface shadow-card transition-shadow hover:shadow-raised',
-        quickViewActive ? 'border-brand ring-2 ring-brand' : 'border-line',
+        quickViewActive || selection?.selected ? 'border-brand ring-2 ring-brand' : 'border-line',
         person.archived && 'opacity-70',
       )}
     >
@@ -76,6 +78,24 @@ export const PersonCard = forwardRef<HTMLDivElement, PersonCardProps>(function P
         </span>
       </button>
 
+      {selection && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={selection.selected}
+          aria-label={`เลือก ${person.displayName}`}
+          data-testid="person-card-select"
+          onClick={selection.onToggle}
+          className={cn(
+            'absolute top-2 left-2 flex size-7 items-center justify-center rounded-md border-2 shadow-card transition-opacity',
+            selection.selected ? 'border-action bg-action text-on-action' : 'border-white bg-black/30 text-transparent hover:bg-black/45',
+            !selection.selected && !selection.anySelected && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100',
+          )}
+        >
+          <Check className="size-4" strokeWidth={3} aria-hidden />
+        </button>
+      )}
+
       <button
         type="button"
         data-testid="person-pin"
@@ -88,7 +108,7 @@ export const PersonCard = forwardRef<HTMLDivElement, PersonCardProps>(function P
           onTogglePin(person);
         }}
         className={cn(
-          'absolute top-2 left-2 flex size-8 items-center justify-center rounded-lg border shadow-card transition-opacity',
+          'absolute top-2 right-2 flex size-8 items-center justify-center rounded-lg border shadow-card transition-opacity',
           person.pinned
             ? 'border-brand-line bg-surface text-brand'
             : 'border-line bg-surface/95 text-muted opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100',

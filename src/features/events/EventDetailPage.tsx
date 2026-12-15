@@ -2,14 +2,16 @@ import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
-import { CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, SlidersHorizontal, Sparkles, TriangleAlert, UserRoundSearch } from 'lucide-react';
+import { Check, CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, Search, SlidersHorizontal, Sparkles, TriangleAlert, Upload, UserRoundSearch } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
 import { Field, Select, Tabs, TextArea, TextInput } from '@/components/ui/Form';
 import { HelpLink } from '@/components/ui/HelpLink';
+import { ExportDialog } from '@/features/export/ExportDialog';
 import { JobCard, JobStrip } from '@/features/jobs/JobCard';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
+import { PeopleExportBar } from '@/features/people/PeopleExportBar';
 import { ThumbSizeSlider } from '@/features/photos/ThumbSizeSlider';
 import { EditFilterSelect, EditProgress, progressPhrase } from '@/features/photos/EditProgress';
 import { FlagFilterSelect, FlagSummary } from '@/features/photos/PhotoFlags';
@@ -25,7 +27,7 @@ import { FILE_MANAGER } from '@/lib/platform';
 import { useFolderChooser } from '@/app/FolderChooser';
 import { CoverPickerDialog } from './CoverPicker';
 import { EventCover } from './EventCard';
-import { EventPersonSelect } from './EventPersonSelect';
+import { EventPersonSelect, useEventPeopleSearch } from './EventPersonSelect';
 import { RelinkDialog } from './RelinkDialog';
 import { EventMoreMenu, RemoveFromLibrary } from './RemoveFromLibrary';
 
@@ -528,6 +530,21 @@ function PersonChip({
 
 function PeopleTab({ event, onShowPhotos, onEditPhotos }: { event: EventDetail; onShowPhotos: (personId: string) => void; onEditPhotos: (personId: string) => void }) {
   const capabilities = useCapabilities();
+  const [text, setText] = useState('');
+  const { term, options: shown, searching } = useEventPeopleSearch(event.people, text);
+  // เลือกหลายคนเพื่อส่งออกแยกโฟลเดอร์ตามบุคคล: นับเฉพาะคนที่ยังแสดงอยู่ตามคำค้น
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [exporting, setExporting] = useState<{ personIds: string[]; count: number } | null>(null);
+  const selected = shown.filter((item) => selectedIds.has(item.person.id));
+  const selectedPhotos = selected.reduce((sum, item) => sum + item.photoCount, 0);
+  const toggle = (id: string) =>
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const selectShown = () => setSelectedIds(new Set(shown.map((item) => item.person.id)));
+
   if (event.people.length === 0) {
     return (
       <EmptyState
@@ -544,57 +561,123 @@ function PeopleTab({ event, onShowPhotos, onEditPhotos }: { event: EventDetail; 
   return (
     <div>
       <p className="mb-3 text-sm text-muted">
-        คนในงานนี้ ทั้งที่ยืนยันแล้วและที่ AI จัดให้ (ยังไม่มีคนตรวจ) · คนที่ปักหมุดไว้ขึ้นก่อน · จำนวนรูปนับแบบไม่ซ้ำ · กด “แต่งรูป” เพื่อแต่งรูปของคนนั้นที่ยังไม่แต่งทีละรูป
+        คนในงานนี้ ทั้งที่ยืนยันแล้วและที่ AI จัดให้ (ยังไม่มีคนตรวจ) · คนที่ปักหมุดไว้ขึ้นก่อน · จำนวนรูปนับแบบไม่ซ้ำ · “ส่งออก” = สำเนารูปของคนนั้นในงานนี้ ลงโฟลเดอร์ชื่อคนนั้น
       </p>
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3">
-        {event.people.map((item) => {
-          const confirmed = item.photoCount - item.aiPhotoCount;
-          return (
-            <li key={item.person.id} className="flex items-center gap-3 rounded-card border border-line bg-surface p-3 shadow-card" data-testid="event-person-row">
-              <FaceAvatar asset={item.person.coverAsset} name={item.person.displayName} shape="rounded" decorative className="size-14 text-xl" />
-              <div className="min-w-0 flex-1">
-                <Link to={`/people/${item.person.id}`} className="flex items-center gap-1.5 text-[15.5px] font-bold text-ink hover:text-action hover:underline">
-                  {item.pinned && <Pin className="size-3.5 shrink-0 text-action" fill="currentColor" aria-label="ปักหมุดไว้" />}
-                  <span className="truncate">{item.person.displayName}</span>
-                </Link>
-                <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
-                  <span className="font-semibold text-ink">{formatCount(item.photoCount)} รูป</span>
-                  {confirmed > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <CircleCheck className="size-3.5 text-ok" aria-hidden />
-                      ยืนยัน {formatCount(confirmed)}
-                    </span>
-                  )}
-                  {item.aiPhotoCount > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <Sparkles className="size-3.5 text-brand" aria-hidden />
-                      AI จัดให้ {formatCount(item.aiPhotoCount)}
-                    </span>
-                  )}
-                </p>
-                <p className="text-[12.5px] text-muted" data-testid="event-person-unedited">
-                  {item.uneditedPhotoCount > 0 ? `ยังไม่แต่ง ${formatCount(item.uneditedPhotoCount)} รูป` : 'แต่งครบทุกรูปแล้ว'}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-col gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  icon={<SlidersHorizontal className="size-4" aria-hidden />}
-                  disabled={item.uneditedPhotoCount === 0}
-                  onClick={() => onEditPhotos(item.person.id)}
-                  data-testid="event-person-edit"
-                >
-                  แต่งรูป
-                </Button>
-                <Button size="sm" onClick={() => onShowPhotos(item.person.id)}>
-                  ดูรูปในงานนี้
-                </Button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <div className="mb-3 flex flex-wrap items-center gap-2.5">
+        <div className="relative min-w-[220px] flex-1 sm:max-w-[320px]">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-[18px] -translate-y-1/2 text-muted" aria-hidden />
+          <TextInput type="search" aria-label="ค้นชื่อบุคคลในงานนี้" value={text} onChange={(e) => setText(e.target.value)} placeholder="ค้นชื่อบุคคลในงานนี้" className="pl-10" data-testid="event-people-search" />
+        </div>
+        <p className="text-sm text-muted" aria-live="polite">
+          {term ? `พบ ${formatCount(shown.length)} จาก ${formatCount(event.people.length)} คน` : `${formatCount(event.people.length)} คน`}
+        </p>
+        {shown.length > 0 && selected.length < shown.length && (
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={selectShown} data-testid="event-people-select-all">
+            เลือกทั้งหมด ({formatCount(shown.length)})
+          </Button>
+        )}
+      </div>
+      {shown.length === 0 ? (
+        <EmptyState
+          icon={<UserRoundSearch aria-hidden />}
+          title={searching ? 'กำลังค้นหา…' : `ไม่พบ “${term}” ในงานนี้`}
+          action={<Button onClick={() => setText('')}>ล้างคำค้น</Button>}
+        />
+      ) : (
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3">
+          {shown.map((item) => {
+            const confirmed = item.photoCount - item.aiPhotoCount;
+            const checked = selectedIds.has(item.person.id);
+            return (
+              <li
+                key={item.person.id}
+                className={cn('rounded-card border bg-surface p-3 shadow-card', checked ? 'border-brand ring-2 ring-brand' : 'border-line')}
+                data-testid="event-person-row"
+                data-person-id={item.person.id}
+              >
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    aria-label={`เลือก ${item.person.displayName}`}
+                    onClick={() => toggle(item.person.id)}
+                    data-testid="event-person-select-box"
+                    className={cn(
+                      'flex size-6 shrink-0 items-center justify-center rounded-md border-2 transition-colors',
+                      checked ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface text-transparent hover:border-action',
+                    )}
+                  >
+                    <Check className="size-4" strokeWidth={3} aria-hidden />
+                  </button>
+                  <FaceAvatar asset={item.person.coverAsset} name={item.person.displayName} shape="rounded" decorative className="size-14 text-xl" />
+                  <div className="min-w-0 flex-1">
+                    <Link to={`/people/${item.person.id}`} className="flex items-center gap-1.5 text-[15.5px] font-bold text-ink hover:text-action hover:underline">
+                      {item.pinned && <Pin className="size-3.5 shrink-0 text-action" fill="currentColor" aria-label="ปักหมุดไว้" />}
+                      <span className="truncate">{item.person.displayName}</span>
+                    </Link>
+                    <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
+                      <span className="font-semibold text-ink">{formatCount(item.photoCount)} รูป</span>
+                      {confirmed > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                          <CircleCheck className="size-3.5 text-ok" aria-hidden />
+                          ยืนยัน {formatCount(confirmed)}
+                        </span>
+                      )}
+                      {item.aiPhotoCount > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                          <Sparkles className="size-3.5 text-brand" aria-hidden />
+                          AI จัดให้ {formatCount(item.aiPhotoCount)}
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[12.5px] text-muted" data-testid="event-person-unedited">
+                      {item.uneditedPhotoCount > 0 ? `ยังไม่แต่ง ${formatCount(item.uneditedPhotoCount)} รูป` : 'แต่งครบทุกรูปแล้ว'}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-1.5 pl-9">
+                  <Button size="sm" onClick={() => onShowPhotos(item.person.id)} title="ดูรูปของคนนี้ในงานนี้">
+                    ดูรูป
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<SlidersHorizontal className="size-4" aria-hidden />}
+                    disabled={item.uneditedPhotoCount === 0}
+                    onClick={() => onEditPhotos(item.person.id)}
+                    title="แต่งรูปของคนนี้ที่ยังไม่แต่ง ทีละรูป"
+                    data-testid="event-person-edit"
+                  >
+                    แต่งรูป
+                  </Button>
+                  <Button
+                    size="sm"
+                    icon={<Upload className="size-4" aria-hidden />}
+                    onClick={() => setExporting({ personIds: [item.person.id], count: item.photoCount })}
+                    title={`ส่งออกสำเนารูปของ ${item.person.displayName} ในงานนี้`}
+                    data-testid="event-person-export"
+                  >
+                    ส่งออก
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <PeopleExportBar
+        count={selected.length}
+        photoCount={selectedPhotos}
+        visibleCount={shown.length}
+        scope="ในงานนี้"
+        onSelectVisible={selectShown}
+        onClear={() => setSelectedIds(new Set())}
+        onExport={() => setExporting({ personIds: selected.map((item) => item.person.id), count: selectedPhotos })}
+      />
+      {exporting && (
+        <ExportDialog open onOpenChange={(open) => !open && setExporting(null)} people={{ personIds: exporting.personIds, eventId: event.id }} count={exporting.count} />
+      )}
     </div>
   );
 }
