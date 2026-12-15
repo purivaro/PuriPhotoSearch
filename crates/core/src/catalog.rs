@@ -102,6 +102,8 @@ pub struct EventSummary {
     pub failed_count: i64,
     pub face_analyzed_count: i64,
     pub cover_photo_id: Option<String>,
+    /// ส่วนของภาพปกที่ต้องอยู่ในกรอบเมื่อการ์ดตัดภาพให้เต็มช่อง (ใบหน้าที่สแกนพบ) — None = ไม่มีใบหน้า จัดกึ่งกลางตามเดิม
+    pub cover_focus: Option<CoverFocus>,
     /// โฟลเดอร์ยังเปิดได้ แต่ไฟล์ของรูปปกไม่อยู่ที่เดิมแล้ว (ตรวจสด) — สัญญาณว่ารูปในโฟลเดอร์ถูกลบหรือย้ายบางส่วน
     pub cover_file_missing: bool,
     pub source_available: bool,
@@ -113,6 +115,19 @@ pub struct EventSummary {
     pub active_job_id: Option<String>,
     pub created_at: String,
     pub record_version: i64,
+}
+
+/// ส่วนของภาพปกที่ต้องไม่ถูกตัดออกเมื่อการ์ดแสดงภาพแบบเต็มช่อง: กรอบรวมของใบหน้าในรูป เผื่อศีรษะแล้ว
+/// พิกัดเป็นสัดส่วน [0,1] บนภาพย่อที่แสดง (ภาพที่แต่งแล้ว เมื่อรูปถูกตัดหรือหมุนในแอป)
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverFocus {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// กว้าง÷สูง ของภาพที่แสดง — หน้าจอใช้คิดว่าช่องของการ์ดตัดภาพด้านไหน เท่าไร
+    pub aspect: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -191,6 +206,7 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
             failed_count: r.get(6)?,
             face_analyzed_count: r.get(13)?,
             cover_photo_id: r.get(7)?,
+            cover_focus: None,
             // โฟลเดอร์ไม่อยู่ = ไฟล์ทุกรูปไม่อยู่ ไม่นับเป็นกรณีนี้ · ถามระบบไฟล์ไม่สำเร็จ (ไม่มีสิทธิ์) ≠ ไม่มีไฟล์
             cover_file_missing: source_available && cover_path.is_some_and(|p| file_gone(&p)),
             source_available,
@@ -203,6 +219,66 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
         },
         r.get(12)?,
     ))
+}
+
+/// กรอบรวมของใบหน้าบนภาพ เผื่อศีรษะ (กรอบของตัวตรวจใบหน้าเริ่มที่หน้าผาก ผมและกระหม่อมอยู่เหนือกรอบ) —
+/// ใบหน้าเล็กมากเมื่อเทียบกับใบที่ใหญ่สุด (คนเดินผ่านด้านหลัง) ไม่นับ ไม่อย่างนั้นกรอบรวมจะกว้างจนไม่ช่วยอะไร
+fn focus_region(boxes: &[faces::BBox]) -> Option<faces::BBox> {
+    let largest = boxes.iter().map(|b| b.w * b.h).fold(0.0, f64::max);
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for b in boxes.iter().filter(|b| b.w * b.h >= largest * 0.2) {
+        x0 = x0.min(b.x - b.w * 0.3);
+        x1 = x1.max(b.x + b.w * 1.3);
+        y0 = y0.min(b.y - b.h * 0.6);
+        y1 = y1.max(b.y + b.h * 1.3);
+    }
+    let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(1.0), y1.min(1.0));
+    (x1 > x0 && y1 > y0).then_some(faces::BBox { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
+}
+
+/// ส่วนของรูปที่การ์ดกิจกรรมต้องไม่ตัดออกเมื่อใช้รูปนี้เป็นภาพปก — กรอบใบหน้าเก็บบนภาพเดิม จึงแปลงไปยังภาพที่แต่ง
+/// (ภาพย่อที่การ์ดแสดง) แบบเดียวกับกรอบในตัวดูภาพ · ใบหน้าที่ถูกตัดออกจากภาพไปแล้วไม่นับ
+pub(crate) fn cover_focus(conn: &Connection, photo_id: &str) -> Result<Option<CoverFocus>> {
+    let Some((revision_id, width, height)) = conn
+        .query_row(
+            "SELECT r.id, r.width, r.height FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id
+             WHERE p.id = ?1",
+            [photo_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    if width == 0 || height == 0 {
+        return Ok(None);
+    }
+    let geometry = crate::edit::geometry_for_revision(conn, &revision_id)?;
+    let boxes = conn
+        .prepare_cached(
+            "SELECT bbox_x, bbox_y, bbox_w, bbox_h FROM faces WHERE photo_revision_id = ?1 AND status = 'active'",
+        )?
+        .query_map([&revision_id], |r| Ok(faces::BBox { x: r.get(0)?, y: r.get(1)?, w: r.get(2)?, h: r.get(3)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let boxes: Vec<_> = match &geometry {
+        Some(g) => boxes.into_iter().filter_map(|b| g.map_box(b)).collect(),
+        None => boxes,
+    };
+    let (shown_w, shown_h) = geometry.map_or((width, height), |g| g.output_size());
+    Ok(focus_region(&boxes).map(|b| CoverFocus {
+        x: b.x,
+        y: b.y,
+        w: b.w,
+        h: b.h,
+        aspect: f64::from(shown_w) / f64::from(shown_h),
+    }))
+}
+
+fn with_cover_focus(conn: &Connection, mut event: EventSummary) -> Result<EventSummary> {
+    if let Some(photo_id) = &event.cover_photo_id {
+        event.cover_focus = cover_focus(conn, photo_id)?;
+    }
+    Ok(event)
 }
 
 /// ยืนยันได้ว่าไม่มีไฟล์ที่ตำแหน่งนี้ (ถามระบบไฟล์ไม่สำเร็จ ไม่นับว่าหาย)
@@ -221,7 +297,7 @@ pub fn list_events(conn: &Connection, text: Option<&str>, archived: bool) -> Res
     sql.push_str(" ORDER BY e.event_date IS NULL, e.event_date DESC, e.created_at DESC, e.id DESC");
     let rows =
         conn.prepare(&sql)?.query_map(params_from_iter(args), event_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows.into_iter().map(|r| r.0).collect())
+    rows.into_iter().map(|r| with_cover_focus(conn, r.0)).collect()
 }
 
 /// ผู้เรียกต้องเรียก `review::ensure_matches` ก่อน (คนในงานนับรูปที่ AI จัดให้ด้วย)
@@ -230,6 +306,7 @@ pub fn get_event(conn: &Connection, event_id: &str) -> Result<EventDetail> {
         .query_row(&format!("{} AND e.id = ?1", event_select(false)), [event_id], event_from_row)
         .optional()?
         .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
+    let summary = with_cover_focus(conn, summary)?;
     // คนในงาน: ยืนยันแล้ว + ที่ AI จัดให้ — คนที่ปักหมุดขึ้นก่อน (เลือกแต่งรูปให้คนสำคัญก่อนได้ง่าย)
     let people = conn
         .prepare(&format!(

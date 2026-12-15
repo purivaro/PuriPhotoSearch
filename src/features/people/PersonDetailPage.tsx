@@ -533,7 +533,7 @@ function PersonEvents({ person }: { person: PersonDetail }) {
               data-testid="person-event-card"
             >
               <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
-                <EventCover photoId={event.coverPhotoId} />
+                <EventCover photoId={event.coverPhotoId} focus={event.coverFocus} />
                 {summary && !summary.sourceAvailable ? <SourceMissingBadge /> : filesMissing && <PhotosMissingBadge />}
               </div>
               <div className="px-4 py-3">
@@ -544,7 +544,7 @@ function PersonEvents({ person }: { person: PersonDetail }) {
               </div>
             </Link>
             {/* นำกิจกรรมที่โฟลเดอร์ถูกลบไปแล้วออกจากคลังได้จากตรงนี้ ไม่ต้องเปิดเข้าไปก่อน */}
-            {summary && <EventCardMenu event={summary} attention={filesMissing} />}
+            {summary && <EventCardMenu event={summary} attention={filesMissing} cover={false} />}
           </li>
         );
       })}

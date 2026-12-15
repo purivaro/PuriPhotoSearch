@@ -163,6 +163,30 @@
     await waitFor(() => all('[data-testid="photo-card"] img').filter((i) => i.naturalWidth > 0).length >= 5, 'ภาพย่อโหลดจริง', 60000);
     await stage('event-detail');
 
+    // แถวป้ายคนอยู่เหนือแถวตัวกรองเต็มความกว้าง (ตัวกรองไม่แทรกกลางรายชื่อคน)
+    {
+      const chips = tid('event-person-chips').getBoundingClientRect();
+      const filters = tid('event-photo-filters').getBoundingClientRect();
+      expect(chips.bottom <= filters.top && Math.abs(chips.left - filters.left) < 1 && Math.abs(chips.width - filters.width) < 1, `ป้ายคนกับตัวกรองอยู่คนละแถว: ${JSON.stringify([chips, filters])}`);
+    }
+
+    // เลือกภาพปกจากรูปในงาน: ปุ่มบนภาพปก → เลือกรูปอื่น → ภาพปกของกิจกรรมเปลี่ยนในคลังและบนหน้า
+    {
+      const before = (await rpc('get_event', { eventId: ai.id })).coverPhotoId;
+      await click(await see('event-cover-change', 'ปุ่มเปลี่ยนปก'), 'เปลี่ยนปก');
+      await waitFor(() => tids('cover-picker-photo').length === 6, 'รูปหกใบในตัวเลือกภาพปก');
+      expect(tid('cover-picker-save').disabled, 'ยังไม่เลือกรูป: ปุ่มใช้เป็นภาพปกกดไม่ได้');
+      const pick = tids('cover-picker-photo').find((b) => !b.disabled && b.dataset.photoId !== before);
+      await click(pick, 'รูปที่จะใช้เป็นภาพปก');
+      await waitFor(() => pick.getAttribute('aria-checked') === 'true' && !tid('cover-picker-save').disabled, 'เลือกรูปแล้วปุ่มกดได้');
+      await stage('cover-picker');
+      await click(tid('cover-picker-save'), 'ใช้เป็นภาพปก');
+      await waitFor(() => !tid('cover-picker'), 'ตัวเลือกภาพปกปิด');
+      const after = (await rpc('get_event', { eventId: ai.id })).coverPhotoId;
+      expect(after === pick.dataset.photoId && after !== before, `ภาพปกเปลี่ยนเป็นรูปที่เลือก: ${before} → ${after}`);
+      await waitFor(() => tid('event-cover')?.src.includes(after), 'ภาพปกบนหน้ากิจกรรมเป็นรูปใหม่');
+    }
+
     // ── S15: ตัวดูภาพ + ระบุใบหน้าเอง
     await click(tid('photo-card-open', photoCard('IMG_0248.jpg')), 'เปิดรูป IMG_0248.jpg');
     await see('photo-viewer');
