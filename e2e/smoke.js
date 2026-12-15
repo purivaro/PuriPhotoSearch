@@ -271,8 +271,10 @@
       key(input, 'Enter');
       await waitFor(() => option('สัมมนา')?.dataset.state === 'all' && option('อบรม')?.dataset.state === 'none' && input.value === '', 'Enter = สร้างป้ายและติดให้กิจกรรมนี้');
       key(input, 'ArrowDown');
+      // สองปุ่มที่ส่งติดกันในจังหวะเดียวไม่มีการวาดหน้าคั่น (คนกดจริงเป็นคนละจังหวะเสมอ): รอให้แถบเลือกเลื่อนก่อน
+      await waitFor(() => option('อบรม')?.classList.contains('bg-sunken'), '↓ เลื่อนแถบเลือกไปที่ป้าย อบรม');
       key(input, 'Enter');
-      await waitFor(() => option('อบรม')?.dataset.state === 'all', '↓ แล้ว Enter = ติดป้าย อบรม');
+      await waitFor(() => option('อบรม')?.dataset.state === 'all' && option('สัมมนา')?.dataset.state === 'all', '↓ แล้ว Enter = ติดป้าย อบรม (ป้าย สัมมนา ยังติดอยู่)');
       await closeDialog();
       await waitFor(() => pills(ai.id).join() === 'สัมมนา,อบรม', `การ์ดมีสองป้าย: ${pills(ai.id)}`);
 
