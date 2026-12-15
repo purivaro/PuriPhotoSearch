@@ -1451,6 +1451,9 @@
       location.hash = '#/events';
       await waitFor(() => tids('event-card').some((c) => c.dataset.eventId === target.id), 'การ์ดของกิจกรรมกลับมาในหน้ากิจกรรม');
       await stage('source-restored', { tags: tagNames(back) });
+      // ขั้นถัดไปต้องเปิดหน้ากิจกรรมใหม่ (รายการโหลดใหม่ตอนเปิดหน้า): ออกจากหน้านี้ก่อน
+      location.hash = '#/help';
+      await waitFor(() => location.hash === '#/help' && tids('event-card').length === 0, 'ออกจากหน้ากิจกรรม');
     }
 
     // ── ไฟล์รูปถูกลบโดยโฟลเดอร์ยังอยู่ (DECISIONS ข้อ 62): การ์ดมีป้าย "มีรูปที่ไฟล์หาย" + แถบเตือน → เลือก → "นำรูปที่หายออก…" → การ์ดได้ปกใหม่ทันที
