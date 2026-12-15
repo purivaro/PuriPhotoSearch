@@ -7,7 +7,7 @@
 use crate::error::{AppError, Result};
 use crate::{
     ai, assets, assistant, backup, catalog, db, diagnostics, edit, export, faces, history, import, jobs, legacy, media,
-    people, platform, preset, relink, review, setup, shrink, split, watermark, App,
+    people, platform, preset, relink, review, setup, shrink, split, tags, watermark, App,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -65,6 +65,28 @@ enum Command {
     #[serde(rename_all = "camelCase")]
     RevealEventFolder {
         event_id: String,
+    },
+    ListEventTags {},
+    CreateEventTag {
+        name: String,
+        color: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    UpdateEventTag {
+        tag_id: String,
+        name: String,
+        color: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteEventTag {
+        tag_id: String,
+    },
+    /// ติด (`tagged`) หรือนำป้ายหนึ่งออกจากหลายกิจกรรม
+    #[serde(rename_all = "camelCase")]
+    SetEventsTag {
+        event_ids: Vec<String>,
+        tag_id: String,
+        tagged: bool,
     },
 
     QueryPhotos(catalog::SearchParams),
@@ -492,6 +514,11 @@ pub const COMMAND_NAMES: &[&str] = &[
     "rescan_event",
     "set_event_cover",
     "reveal_event_folder",
+    "list_event_tags",
+    "create_event_tag",
+    "update_event_tag",
+    "delete_event_tag",
+    "set_events_tag",
     "query_photos",
     "prepare_face_query",
     "get_face_query",
@@ -666,6 +693,11 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
             let folder = catalog::event_folder(&app.db(), &event_id)?;
             ok(platform::reveal(Path::new(&folder))?)
         }
+        ListEventTags {} => ok(tags::list(&app.db())?),
+        CreateEventTag { name, color } => ok(tags::create(app, &name, &color)?),
+        UpdateEventTag { tag_id, name, color } => ok(tags::update(app, &tag_id, &name, &color)?),
+        DeleteEventTag { tag_id } => ok(tags::delete(app, &tag_id)?),
+        SetEventsTag { event_ids, tag_id, tagged } => ok(tags::set_events_tag(app, &event_ids, &tag_id, tagged)?),
 
         QueryPhotos(p) => {
             if p.include_suggested || p.face_search.is_some() {

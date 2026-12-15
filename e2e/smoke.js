@@ -209,6 +209,97 @@
       await waitFor(() => !location.hash.includes('from=') && !location.hash.includes('to=') && tids('event-card').length === events.length && !tid('events-date-clear'), 'ล้างแล้วกลับมาครบทุกกิจกรรม');
     }
 
+    // ── ป้ายกิจกรรม (DECISIONS ข้อ 67): สร้างป้ายแรก → ติดให้หลายกิจกรรม → กรอง → ติดจากเมนูการ์ดด้วยการพิมพ์ชื่อใหม่ → แก้ชื่อ/สี → ลบ
+    {
+      const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+      const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const closeDialog = async () => {
+        await click(all('[role="dialog"] button[aria-label="ปิด"]').at(-1), 'ปิดกล่อง');
+        await waitFor(() => !tid('manage-tags') && !tid('tag-chooser'), 'กล่องปิด');
+      };
+      const cardOf = (id) => tids('event-card').find((c) => c.dataset.eventId === id);
+      const pills = (id) => tids('event-tag', cardOf(id)).map(text);
+      const chip = (name) => tids('events-tag-chip').find((c) => text(c).startsWith(name));
+      const option = (name) => tids('tag-chooser-option').find((o) => text(o).startsWith(name));
+      const row = (name) => tids('manage-tags-row').find((r) => text(r).startsWith(name));
+      const form = () => tid('tag-create-form');
+      const [first, second] = events.filter((e) => e.id !== ai.id);
+
+      // ยังไม่มีป้าย: แถวกรองเป็นทางเข้าสร้างป้ายแรก · ชื่อซ้ำ (ต่างแค่ช่องว่าง) บอกที่ฟอร์มและไม่ถูกสร้าง
+      expect(tids('event-tag').length === 0 && tids('events-tag-chip').length === 0, 'คลังใหม่ยังไม่มีป้าย');
+      await click(await see('events-tags-create', 'ปุ่มสร้างป้ายในแถวกรอง'), 'สร้างป้าย');
+      await see('tag-create-form', 'ฟอร์มป้ายใหม่');
+      await type(tid('tag-form-name', form()), 'อบรม');
+      await click(tid('tag-form-submit', form()), 'สร้างป้าย อบรม');
+      await waitFor(() => tids('manage-tags-row').length === 1 && tid('tag-form-name', form()).value === '', 'ป้ายแรกอยู่ในรายการ ฟอร์มว่างพร้อมสร้างต่อ');
+      await type(tid('tag-form-name', form()), ' อบรม ');
+      await click(tid('tag-form-submit', form()), 'สร้างป้ายชื่อซ้ำ');
+      await waitFor(() => text(tid('tag-form-error') ?? document.createElement('i')) === 'มีป้ายชื่อนี้อยู่แล้ว', 'ชื่อซ้ำ: บอกที่ฟอร์ม');
+      expect((await rpc('list_event_tags')).length === 1, 'ชื่อซ้ำไม่ถูกสร้าง');
+      await closeDialog();
+      await waitFor(() => chip('อบรม') && !tid('events-tags-create'), 'ป้ายขึ้นในแถวกรอง');
+
+      // เลือกสองกิจกรรมแล้วติดป้ายจากแถบของที่เลือก: ติ๊ก = ติดทันที การ์ดที่ไม่ได้เลือกไม่ถูกแตะ
+      for (const event of [first, second]) await click(tid('event-card-select', cardOf(event.id).parentElement), 'ช่องเลือกบนการ์ดกิจกรรม');
+      await click(await see('event-selection-tags', 'ปุ่มติดป้ายบนแถบของที่เลือก'), 'ติดป้าย');
+      await click(await waitFor(() => option('อบรม'), 'ป้าย อบรม ในรายการ'), 'ติ๊กป้าย อบรม');
+      await waitFor(() => option('อบรม')?.dataset.state === 'all' && [first, second].every((event) => pills(event.id).join() === 'อบรม'), 'ป้ายขึ้นบนการ์ดทั้งสองใบ');
+      expect(pills(ai.id).length === 0, 'กิจกรรมที่ไม่ได้เลือกไม่ถูกติดป้าย');
+      await stage('event-tags-bulk', { tagged: [first.title, second.title] });
+      esc();
+      await waitFor(() => !tid('tag-chooser'), 'Esc ปิดรายการป้าย');
+      await click(tid('event-selection-clear'), 'ล้างที่เลือก');
+
+      // กรอง: ป้ายที่เลือก (อยู่ใน URL) · รวม "ยังไม่มีป้าย" · เฉพาะที่ยังไม่มีป้าย · ล้าง
+      await click(chip('อบรม'), 'กรองด้วยป้าย อบรม');
+      await waitFor(() => tids('event-card').length === 2 && location.hash.includes('tags=') && chip('อบรม').getAttribute('aria-pressed') === 'true', 'เหลือสองกิจกรรมที่ติดป้าย');
+      await click(tid('events-tag-none'), 'รวมกิจกรรมที่ยังไม่มีป้าย');
+      await waitFor(() => tids('event-card').length === events.length && location.hash.includes('notag=1'), 'ติดป้ายที่เลือก หรือยังไม่มีป้าย = ทุกกิจกรรม');
+      await click(chip('อบรม'), 'เอาป้าย อบรม ออกจากตัวกรอง');
+      await waitFor(() => tids('event-card').length === events.length - 2 && !cardOf(first.id) && cardOf(ai.id), 'เหลือเฉพาะกิจกรรมที่ยังไม่มีป้าย');
+      await stage('event-tags-filter', { untagged: events.length - 2 });
+      await click(tid('events-tag-clear'), 'ล้างป้าย');
+      await waitFor(() => tids('event-card').length === events.length && !location.hash.includes('tags=') && !location.hash.includes('notag=') && !tid('events-tag-clear'), 'ล้างแล้วกลับมาครบทุกกิจกรรม');
+
+      // เมนูบนการ์ด → ป้าย…: พิมพ์ชื่อที่ยังไม่มีแล้ว Enter = สร้างและติด · ↓ Enter = ติดป้ายถัดไปด้วยแป้นพิมพ์
+      await openMenu(tid('event-card-more', cardOf(ai.id).parentElement), 'เมนูบนการ์ดกิจกรรม');
+      await click(await see('event-card-tags', 'คำสั่งป้ายบนการ์ด'), 'ป้าย…');
+      const input = await see('tag-chooser-input', 'ช่องค้นป้าย');
+      await type(input, 'สัมมนา');
+      await see('tag-chooser-create', 'เสนอสร้างป้ายชื่อที่พิมพ์');
+      expect(!option('อบรม'), 'พิมพ์แล้วรายการเหลือเฉพาะป้ายที่ชื่อตรง');
+      key(input, 'Enter');
+      await waitFor(() => option('สัมมนา')?.dataset.state === 'all' && option('อบรม')?.dataset.state === 'none' && input.value === '', 'Enter = สร้างป้ายและติดให้กิจกรรมนี้');
+      key(input, 'ArrowDown');
+      // สองปุ่มที่ส่งติดกันในจังหวะเดียวไม่มีการวาดหน้าคั่น (คนกดจริงเป็นคนละจังหวะเสมอ): รอให้แถบเลือกเลื่อนก่อน
+      await waitFor(() => option('อบรม')?.classList.contains('bg-sunken'), '↓ เลื่อนแถบเลือกไปที่ป้าย อบรม');
+      key(input, 'Enter');
+      await waitFor(() => option('อบรม')?.dataset.state === 'all' && option('สัมมนา')?.dataset.state === 'all', '↓ แล้ว Enter = ติดป้าย อบรม (ป้าย สัมมนา ยังติดอยู่)');
+      await closeDialog();
+      await waitFor(() => pills(ai.id).join() === 'สัมมนา,อบรม', `การ์ดมีสองป้าย: ${pills(ai.id)}`);
+
+      // จัดการป้าย: แก้ชื่อและสี (การ์ดเปลี่ยนตาม) · ลบป้าย (บอกจำนวนกิจกรรม) — กิจกรรมและรูปอยู่ครบ
+      await click(tid('events-tags-manage'), 'จัดการป้าย');
+      await click(tid('manage-tags-edit', await waitFor(() => row('สัมมนา'), 'แถวป้าย สัมมนา')), 'แก้ป้าย สัมมนา');
+      const edit = await see('tag-edit-form', 'ฟอร์มแก้ป้าย');
+      await type(tid('tag-form-name', edit), 'สัมมนาวิชาการ');
+      await click(tids('tag-color', edit).find((b) => b.dataset.color === 'purple'), 'สีม่วง');
+      await click(tid('tag-form-submit', edit), 'บันทึกป้าย');
+      await waitFor(() => !tid('tag-edit-form') && row('สัมมนาวิชาการ'), 'ชื่อใหม่ในรายการป้าย');
+      await waitFor(() => tids('event-tag', cardOf(ai.id)).some((p) => text(p) === 'สัมมนาวิชาการ' && p.classList.contains('tag-purple')), 'ป้ายบนการ์ดเปลี่ยนชื่อและสีตาม');
+      await click(tid('manage-tags-delete', row('อบรม')), 'ลบป้าย อบรม');
+      await waitFor(() => all('[role="dialog"], [role="alertdialog"]').some((d) => text(d).includes('3 กิจกรรมที่ติดป้ายนี้จะไม่มีป้ายนี้อีก')), 'กล่องยืนยันบอกจำนวนกิจกรรมที่ติดป้ายนี้');
+      await stage('event-tags-manage');
+      await click(all('[role="dialog"] button, [role="alertdialog"] button').find((b) => text(b) === 'ลบป้าย'), 'ยืนยันลบป้าย');
+      await waitFor(() => tids('manage-tags-row').length === 1 && [first, second].every((event) => pills(event.id).length === 0) && pills(ai.id).join() === 'สัมมนาวิชาการ', 'ป้ายที่ลบหายจากทุกการ์ด');
+      await closeDialog();
+      const after = await rpc('list_events');
+      expect(after.length === events.length && after.every((e) => e.photoCount === events.find((x) => x.id === e.id).photoCount), 'ลบป้ายแล้วกิจกรรมและรูปอยู่ครบ');
+      const tags = await rpc('list_event_tags');
+      expect(tags.length === 1 && tags[0].name === 'สัมมนาวิชาการ' && tags[0].color === 'purple' && tags[0].eventCount === 1, `ป้ายในคลัง: ${JSON.stringify(tags)}`);
+      await stage('event-tags', { tags: tags.map((t) => [t.name, t.color, t.eventCount]) });
+    }
+
     // ── S13: แสดงรูปของกิจกรรม
     await click(tids('event-card').find((c) => c.dataset.eventId === ai.id), 'เปิดงานอบรม AI');
     await waitFor(() => location.hash.startsWith(`#/events/${ai.id}`), 'หน้ารายละเอียดกิจกรรม');
@@ -216,6 +307,7 @@
     // ภาพย่อโหลดแบบ lazy — ตอนเครื่องถูกงานอื่นใช้ CPU หนัก (เช่น mediaanalysisd ของ macOS) ใช้เวลาเกิน 20 วินาทีได้
     await waitFor(() => all('[data-testid="photo-card"] img').filter((i) => i.naturalWidth > 0).length >= 5, 'ภาพย่อโหลดจริง', 60000);
     await stage('event-detail');
+    expect(tids('event-tag', tid('event-detail-tags')).map(text).join() === 'สัมมนาวิชาการ' && text(tid('event-tags-button')) === 'ป้าย', 'หัวหน้ากิจกรรมแสดงป้ายของงาน และมีปุ่มป้าย');
 
     // แถวป้ายคนอยู่เหนือแถวตัวกรองเต็มความกว้าง (ตัวกรองไม่แทรกกลางรายชื่อคน)
     {

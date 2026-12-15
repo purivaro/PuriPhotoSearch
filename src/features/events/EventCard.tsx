@@ -8,6 +8,7 @@ import { assetUrl } from '@/lib/ipc/client';
 import type { CoverFocus, EventSummary, Id } from '@/lib/ipc/types';
 import { useCapabilities } from '@/lib/queries';
 import { CARD_COVER_ASPECT, coverPosition } from './coverFocus';
+import { TagPills } from './EventTags';
 import { EventCardMenu, hasMissingPhotos } from './RemoveFromLibrary';
 
 /** สถานะ "ข้อมูลรูปพร้อม" ของกิจกรรม — แยกจากความพร้อมของโฟลเดอร์ต้นทาง */
@@ -129,14 +130,14 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
   const facePending = faceReady && event.photoCount > 0 && event.faceAnalyzedCount < event.photoCount;
   return (
     // ปุ่มเมนูอยู่นอก Link (ปุ่มซ้อนในลิงก์ไม่ได้) วางทับมุมภาพปก
-    <div className="group relative">
+    <div className="group relative h-full">
       <Link
         to={`/events/${event.id}`}
         data-testid="event-card"
         data-event-id={event.id}
         title={event.folderPath}
         className={cn(
-          'block overflow-hidden rounded-card border bg-surface shadow-card transition-shadow hover:shadow-raised',
+          'block h-full overflow-hidden rounded-card border bg-surface shadow-card transition-shadow hover:shadow-raised',
           selection?.selected ? 'border-action ring-2 ring-action/50' : highlighted ? 'border-brand ring-2 ring-brand/40' : 'border-line',
         )}
       >
@@ -168,6 +169,7 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
               {formatCount(event.photoCount)} รูป
             </span>
           </p>
+          <TagPills tags={event.tags} className="mt-2" />
           {facePending && (
             <p className="mt-1 flex items-center gap-1.5 text-[13px] text-muted" data-testid="event-face-progress">
               <ScanFace className="size-4" aria-hidden />

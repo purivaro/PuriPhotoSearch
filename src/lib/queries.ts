@@ -62,6 +62,11 @@ export function useRemovedEvents() {
   return useQuery({ queryKey: ['events', 'removed'], queryFn: () => call('list_events', { archived: true }) });
 }
 
+/** ป้ายกิจกรรมทั้งหมด (DECISIONS ข้อ 67) — key ขึ้นต้นด้วย 'events' จึงโหลดใหม่พร้อมรายการกิจกรรม */
+export function useEventTags() {
+  return useQuery({ queryKey: ['events', 'tags'], queryFn: () => call('list_event_tags', {}) });
+}
+
 export function useEvent(eventId: Id | undefined) {
   return useQuery({
     queryKey: qk.event(eventId ?? ''),

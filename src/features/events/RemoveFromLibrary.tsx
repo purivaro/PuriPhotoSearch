@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { EllipsisVertical, FolderMinus, Image as ImageIcon, ImageMinus } from 'lucide-react';
+import { EllipsisVertical, FolderMinus, Image as ImageIcon, ImageMinus, Tag } from 'lucide-react';
 import { IconButton } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -12,6 +12,7 @@ import { call } from '@/lib/ipc/client';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { invalidatePeopleData } from '@/lib/queries';
 import { CoverPickerDialog } from './CoverPicker';
+import { EventTagsDialog } from './EventTags';
 
 /**
  * โฟลเดอร์ยังเปิดได้ แต่รู้ว่ามีรูปที่ไฟล์ไม่อยู่ที่เดิม: ไฟล์รูปปกหาย (ตรวจตอนโหลดรายการ) หรือการตรวจรูปครั้งล่าสุดไม่พบไฟล์บางรูป
@@ -165,6 +166,7 @@ export function EventMoreMenu({ event, onRemoveEvent, onRemoveMissing }: { event
 export function EventCardMenu({ event, attention, cover = true }: { event: EventSummary; attention?: boolean; cover?: boolean }) {
   const removal = useRemoveFromLibrary(event, { stay: true });
   const [pickingCover, setPickingCover] = useState(false);
+  const [tagging, setTagging] = useState(false);
   const always = attention || !event.sourceAvailable || hasMissingPhotos(event);
   return (
     <>
@@ -187,13 +189,14 @@ export function EventCardMenu({ event, attention, cover = true }: { event: Event
           </MenuTrigger>
           <MenuContent align="end">
             {cover && event.photoCount > 0 && (
-              <>
-                <MenuItem icon={<ImageIcon />} onSelect={() => setPickingCover(true)} data-testid="event-card-cover">
-                  เปลี่ยนภาพปก…
-                </MenuItem>
-                <MenuSeparator />
-              </>
+              <MenuItem icon={<ImageIcon />} onSelect={() => setPickingCover(true)} data-testid="event-card-cover">
+                เปลี่ยนภาพปก…
+              </MenuItem>
             )}
+            <MenuItem icon={<Tag />} onSelect={() => setTagging(true)} data-testid="event-card-tags">
+              ป้าย…
+            </MenuItem>
+            <MenuSeparator />
             {/* โฟลเดอร์ยังอยู่แต่บางรูปถูกลบ (ภาพปกหายทั้งที่ไม่มีป้าย "โฟลเดอร์ไม่พร้อม"): นำเฉพาะรูปที่ไม่พบไฟล์ออก */}
             {event.sourceAvailable && (
               <MenuItem icon={<ImageMinus />} onSelect={removal.askRemoveMissing} data-testid="event-card-remove-missing">
@@ -208,6 +211,7 @@ export function EventCardMenu({ event, attention, cover = true }: { event: Event
       </div>
       {removal.dialogs}
       <CoverPickerDialog event={event} open={pickingCover} onOpenChange={setPickingCover} />
+      <EventTagsDialog event={event} open={tagging} onOpenChange={setTagging} />
     </>
   );
 }

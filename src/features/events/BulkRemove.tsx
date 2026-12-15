@@ -8,6 +8,7 @@ import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { invalidatePeopleData } from '@/lib/queries';
+import { EventTagsButton } from './EventTags';
 
 interface Outcome {
   done: { id: Id; title: string }[];
@@ -172,6 +173,9 @@ export function EventSelectionBar({
         <Button size="sm" icon={<X className="size-4" aria-hidden />} onClick={onClear} data-testid="event-selection-clear">
           ล้างที่เลือก
         </Button>
+        <EventTagsButton events={selected} size="md" testId="event-selection-tags">
+          ติดป้าย
+        </EventTagsButton>
         {checkable.length > 0 && (
           <Button icon={<ImageMinus className="size-4" aria-hidden />} onClick={() => setAskingMissing(true)} data-testid="event-selection-remove-missing">
             นำรูปที่หายออก…
