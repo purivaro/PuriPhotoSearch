@@ -9,7 +9,7 @@ const faces = [
 ];
 
 function overview(partial: Partial<ReviewOverview>): ReviewOverview {
-  return { reviewRevision: 1, unnamedFaceCount: 0, suggested: [], clusters: [], singleFaceCount: 0, unexaminedFaceCount: 0, photosPendingAnalysis: 0, ...partial };
+  return { reviewRevision: 1, unnamedFaceCount: 0, suggested: [], clusters: [], singleFaceCount: 0, unexaminedFaceCount: 0, photosPendingAnalysis: 0, hiddenEventCount: 0, ...partial };
 }
 
 describe('การเลือกใบหน้าในคิวตรวจ', () => {
