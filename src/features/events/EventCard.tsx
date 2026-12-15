@@ -58,12 +58,15 @@ export function EventStatus({ event }: { event: EventSummary }) {
  */
 export function EventCover({
   photoId,
+  version,
   focus,
   boxAspect = CARD_COVER_ASPECT,
   emptyLabel,
   className,
 }: {
   photoId: Id | null;
+  /** รุ่นของภาพย่อ (`coverVersion`): แต่งรูปปกแล้วได้ภาพใหม่ ไม่ใช้ภาพเดิมใน cache */
+  version?: string | null;
   focus?: CoverFocus | null;
   boxAspect?: number;
   emptyLabel?: string;
@@ -73,7 +76,7 @@ export function EventCover({
   if (photoId && failed !== photoId) {
     return (
       <img
-        src={assetUrl('thumb', photoId)}
+        src={assetUrl('thumb', photoId, version ?? undefined)}
         alt=""
         loading="lazy"
         onError={() => setFailed(photoId)}
@@ -140,6 +143,7 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
         <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
           <EventCover
             photoId={event.coverPhotoId}
+            version={event.coverVersion}
             focus={event.coverFocus}
             emptyLabel={event.photoCount === 0 ? 'ยังไม่มีรูป' : 'กำลังเตรียมภาพปก'}
             className="transition-transform duration-300 group-hover:scale-[1.02]"

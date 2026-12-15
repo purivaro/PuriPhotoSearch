@@ -136,7 +136,7 @@ export function EventDetailPage() {
 
       <div className="mb-4 flex flex-wrap items-start gap-5">
         <div className="relative aspect-[16/10] w-[250px] shrink-0 overflow-hidden rounded-card bg-sunken">
-          <EventCover photoId={data.coverPhotoId} focus={data.coverFocus} boxAspect={16 / 10} />
+          <EventCover photoId={data.coverPhotoId} version={data.coverVersion} focus={data.coverFocus} boxAspect={16 / 10} />
           {data.photoCount > 0 && (
             <button
               type="button"

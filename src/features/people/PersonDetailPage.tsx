@@ -533,7 +533,7 @@ function PersonEvents({ person }: { person: PersonDetail }) {
               data-testid="person-event-card"
             >
               <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
-                <EventCover photoId={event.coverPhotoId} focus={event.coverFocus} />
+                <EventCover photoId={event.coverPhotoId} version={event.coverVersion} focus={event.coverFocus} />
                 {summary && !summary.sourceAvailable ? <SourceMissingBadge /> : filesMissing && <PhotosMissingBadge />}
               </div>
               <div className="px-4 py-3">

@@ -54,7 +54,8 @@ pub struct PersonEventCount {
     pub event_date: Option<String>,
     pub photo_count: i64,
     pub cover_photo_id: Option<String>,
-    /// ส่วนของรูปปกที่การ์ดต้องไม่ตัดออก (ใบหน้าในรูป) — แบบเดียวกับการ์ดกิจกรรม
+    /// รุ่นของภาพย่อ และส่วนของรูปปกที่การ์ดต้องไม่ตัดออก (ใบหน้าในรูป) — แบบเดียวกับการ์ดกิจกรรม
+    pub cover_version: Option<String>,
     pub cover_focus: Option<crate::catalog::CoverFocus>,
     /// ไฟล์ของรูปปกบนการ์ดนี้ไม่อยู่ที่เดิมแล้ว (ตรวจสด) — โฟลเดอร์หายทั้งโฟลเดอร์ก็เป็นจริงด้วย ผู้เรียกดู `sourceAvailable` ของกิจกรรมประกอบ
     pub cover_file_missing: bool,
@@ -253,6 +254,7 @@ pub fn get(conn: &Connection, person_id: &str) -> Result<PersonDetail> {
                 event_date: r.get(2)?,
                 photo_count: r.get(3)?,
                 cover_photo_id: r.get(4)?,
+                cover_version: None,
                 cover_focus: None,
                 cover_file_missing: cover_path.is_some_and(|p| crate::catalog::file_gone(&p)),
             })
@@ -262,7 +264,7 @@ pub fn get(conn: &Connection, person_id: &str) -> Result<PersonDetail> {
         .into_iter()
         .map(|mut event: PersonEventCount| {
             if let Some(photo_id) = &event.cover_photo_id {
-                event.cover_focus = crate::catalog::cover_focus(conn, photo_id)?;
+                (event.cover_version, event.cover_focus) = crate::catalog::cover_details(conn, photo_id)?;
             }
             Ok(event)
         })

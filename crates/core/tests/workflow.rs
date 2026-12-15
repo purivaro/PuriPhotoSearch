@@ -988,16 +988,23 @@ fn the_event_cover_reports_where_its_faces_are() {
         lib.call("save_photo_edit", json!({ "photoId": only_b, "settings": settings }));
     };
     set_cover("only_b.jpg");
+    // รุ่นของภาพปก (ใส่ใน URL ของภาพย่อ) เปลี่ยนทุกครั้งที่แต่งรูปนั้น: การ์ดได้ภาพใหม่พร้อมตำแหน่งใหม่ ไม่ใช้ภาพเดิมที่ค้างใน cache
+    let version = || lib.call("list_events", json!({}))[0]["coverVersion"].as_str().unwrap().to_string();
+    let unedited = version();
     crop(0.0);
     assert_focus(&listed(), [0.08, 0.0, 0.64, 0.49, 32.0 / 48.0]);
+    let cropped = version();
+    assert_ne!(cropped, unedited);
     // ตัดเหลือครึ่งขวา: ใบหน้าไม่อยู่ในภาพแล้ว
     crop(0.5);
     assert!(listed().is_null());
+    assert_ne!(version(), cropped);
     assert!(lib.call("get_event", json!({ "eventId": event }))["coverFocus"].is_null());
 
     // การ์ดกิจกรรมในหน้าบุคคล (ปกเป็นรูปของคนนั้น) บอกแบบเดียวกัน
     let card = lib.call("get_person", json!({ "personId": a }))["events"][0].clone();
     assert!(card["coverFocus"]["aspect"].as_f64().is_some_and(|v| (v - 64.0 / 48.0).abs() < 1e-6), "{card}");
+    assert!(card["coverVersion"].is_string(), "{card}");
 }
 
 /// "อ่านไม่ได้" ไม่ใช่ "ไม่มีไฟล์": โฟลเดอร์ย่อยที่แอปไม่มีสิทธิ์เข้า ตรวจไฟล์ข้างในไม่ได้ — รูปในนั้นต้องไม่ถูกนำออก (DECISIONS ข้อ 62)

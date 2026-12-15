@@ -184,7 +184,8 @@
       await waitFor(() => !tid('cover-picker'), 'ตัวเลือกภาพปกปิด');
       const after = (await rpc('get_event', { eventId: ai.id })).coverPhotoId;
       expect(after === pick.dataset.photoId && after !== before, `ภาพปกเปลี่ยนเป็นรูปที่เลือก: ${before} → ${after}`);
-      await waitFor(() => tid('event-cover')?.src.includes(after), 'ภาพปกบนหน้ากิจกรรมเป็นรูปใหม่');
+      // URL ของภาพปกมีรุ่นของภาพย่อ: แต่งรูปปกแล้วได้ภาพใหม่ ไม่ใช้ภาพเดิมที่ค้างใน cache ของหน้าต่างแอป
+      await waitFor(() => tid('event-cover')?.src.includes(`${after}?v=`), 'ภาพปกบนหน้ากิจกรรมเป็นรูปใหม่ พร้อมรุ่นของภาพ');
     }
 
     // ── S15: ตัวดูภาพ + ระบุใบหน้าเอง

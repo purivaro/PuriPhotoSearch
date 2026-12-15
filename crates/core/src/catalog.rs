@@ -102,6 +102,8 @@ pub struct EventSummary {
     pub failed_count: i64,
     pub face_analyzed_count: i64,
     pub cover_photo_id: Option<String>,
+    /// รุ่นของภาพย่อของรูปปก (เปลี่ยนเมื่อแต่งรูปนั้นใหม่หรือไฟล์เปลี่ยน) — ใส่ใน URL ของภาพ
+    pub cover_version: Option<String>,
     /// ส่วนของภาพปกที่ต้องอยู่ในกรอบเมื่อการ์ดตัดภาพให้เต็มช่อง (ใบหน้าที่สแกนพบ) — None = ไม่มีใบหน้า จัดกึ่งกลางตามเดิม
     pub cover_focus: Option<CoverFocus>,
     /// โฟลเดอร์ยังเปิดได้ แต่ไฟล์ของรูปปกไม่อยู่ที่เดิมแล้ว (ตรวจสด) — สัญญาณว่ารูปในโฟลเดอร์ถูกลบหรือย้ายบางส่วน
@@ -206,6 +208,7 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
             failed_count: r.get(6)?,
             face_analyzed_count: r.get(13)?,
             cover_photo_id: r.get(7)?,
+            cover_version: None,
             cover_focus: None,
             // โฟลเดอร์ไม่อยู่ = ไฟล์ทุกรูปไม่อยู่ ไม่นับเป็นกรณีนี้ · ถามระบบไฟล์ไม่สำเร็จ (ไม่มีสิทธิ์) ≠ ไม่มีไฟล์
             cover_file_missing: source_available && cover_path.is_some_and(|p| file_gone(&p)),
@@ -236,47 +239,53 @@ fn focus_region(boxes: &[faces::BBox]) -> Option<faces::BBox> {
     (x1 > x0 && y1 > y0).then_some(faces::BBox { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
 }
 
-/// ส่วนของรูปที่การ์ดกิจกรรมต้องไม่ตัดออกเมื่อใช้รูปนี้เป็นภาพปก — กรอบใบหน้าเก็บบนภาพเดิม จึงแปลงไปยังภาพที่แต่ง
-/// (ภาพย่อที่การ์ดแสดง) แบบเดียวกับกรอบในตัวดูภาพ · ใบหน้าที่ถูกตัดออกจากภาพไปแล้วไม่นับ
-pub(crate) fn cover_focus(conn: &Connection, photo_id: &str) -> Result<Option<CoverFocus>> {
-    let Some((revision_id, width, height)) = conn
+/// สิ่งที่การ์ดต้องรู้เพื่อแสดงรูปนี้เป็นภาพปก: (รุ่นของภาพย่อ, ส่วนของรูปที่ต้องไม่ตัดออก)
+///
+/// รุ่น = รหัสการแต่งล่าสุด หรือ revision เมื่อยังไม่แต่ง — หน้าจอใส่ใน URL ของภาพย่อ แต่งรูปปกแล้วการ์ดจึงได้ภาพใหม่พร้อมกับ
+/// ตำแหน่งใหม่ (ไม่อย่างนั้นภาพเดิมค้างใน cache ของหน้าต่างแอป แต่ตำแหน่งคิดจากภาพที่ตัดแล้ว) · กรอบใบหน้าเก็บบนภาพเดิม
+/// จึงแปลงไปยังภาพที่แต่ง (ภาพย่อที่การ์ดแสดง) แบบเดียวกับกรอบในตัวดูภาพ · ใบหน้าที่ถูกตัดออกจากภาพไปแล้วไม่นับ
+pub(crate) fn cover_details(conn: &Connection, photo_id: &str) -> Result<(Option<String>, Option<CoverFocus>)> {
+    let Some((revision_id, width, height, edit_id)) = conn
         .query_row(
-            "SELECT r.id, r.width, r.height FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id
-             WHERE p.id = ?1",
+            "SELECT r.id, r.width, r.height, pe.edit_id FROM photos p
+             JOIN photo_revisions r ON r.id = p.current_revision_id
+             LEFT JOIN photo_edits pe ON pe.photo_id = p.id WHERE p.id = ?1",
             [photo_id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?, r.get::<_, Option<String>>(3)?)),
         )
         .optional()?
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
-    if width == 0 || height == 0 {
-        return Ok(None);
-    }
-    let geometry = crate::edit::geometry_for_revision(conn, &revision_id)?;
-    let boxes = conn
-        .prepare_cached(
-            "SELECT bbox_x, bbox_y, bbox_w, bbox_h FROM faces WHERE photo_revision_id = ?1 AND status = 'active'",
-        )?
-        .query_map([&revision_id], |r| Ok(faces::BBox { x: r.get(0)?, y: r.get(1)?, w: r.get(2)?, h: r.get(3)? }))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let boxes: Vec<_> = match &geometry {
-        Some(g) => boxes.into_iter().filter_map(|b| g.map_box(b)).collect(),
-        None => boxes,
+    let focus = if width == 0 || height == 0 {
+        None
+    } else {
+        let geometry = crate::edit::geometry_for_revision(conn, &revision_id)?;
+        let boxes = conn
+            .prepare_cached(
+                "SELECT bbox_x, bbox_y, bbox_w, bbox_h FROM faces WHERE photo_revision_id = ?1 AND status = 'active'",
+            )?
+            .query_map([&revision_id], |r| Ok(faces::BBox { x: r.get(0)?, y: r.get(1)?, w: r.get(2)?, h: r.get(3)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let boxes: Vec<_> = match &geometry {
+            Some(g) => boxes.into_iter().filter_map(|b| g.map_box(b)).collect(),
+            None => boxes,
+        };
+        let (shown_w, shown_h) = geometry.map_or((width, height), |g| g.output_size());
+        focus_region(&boxes).map(|b| CoverFocus {
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+            aspect: f64::from(shown_w) / f64::from(shown_h),
+        })
     };
-    let (shown_w, shown_h) = geometry.map_or((width, height), |g| g.output_size());
-    Ok(focus_region(&boxes).map(|b| CoverFocus {
-        x: b.x,
-        y: b.y,
-        w: b.w,
-        h: b.h,
-        aspect: f64::from(shown_w) / f64::from(shown_h),
-    }))
+    Ok((Some(edit_id.unwrap_or(revision_id)), focus))
 }
 
-fn with_cover_focus(conn: &Connection, mut event: EventSummary) -> Result<EventSummary> {
+fn with_cover_details(conn: &Connection, mut event: EventSummary) -> Result<EventSummary> {
     if let Some(photo_id) = &event.cover_photo_id {
-        event.cover_focus = cover_focus(conn, photo_id)?;
+        (event.cover_version, event.cover_focus) = cover_details(conn, photo_id)?;
     }
     Ok(event)
 }
@@ -297,7 +306,7 @@ pub fn list_events(conn: &Connection, text: Option<&str>, archived: bool) -> Res
     sql.push_str(" ORDER BY e.event_date IS NULL, e.event_date DESC, e.created_at DESC, e.id DESC");
     let rows =
         conn.prepare(&sql)?.query_map(params_from_iter(args), event_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    rows.into_iter().map(|r| with_cover_focus(conn, r.0)).collect()
+    rows.into_iter().map(|r| with_cover_details(conn, r.0)).collect()
 }
 
 /// ผู้เรียกต้องเรียก `review::ensure_matches` ก่อน (คนในงานนับรูปที่ AI จัดให้ด้วย)
@@ -306,7 +315,7 @@ pub fn get_event(conn: &Connection, event_id: &str) -> Result<EventDetail> {
         .query_row(&format!("{} AND e.id = ?1", event_select(false)), [event_id], event_from_row)
         .optional()?
         .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
-    let summary = with_cover_focus(conn, summary)?;
+    let summary = with_cover_details(conn, summary)?;
     // คนในงาน: ยืนยันแล้ว + ที่ AI จัดให้ — คนที่ปักหมุดขึ้นก่อน (เลือกแต่งรูปให้คนสำคัญก่อนได้ง่าย)
     let people = conn
         .prepare(&format!(
