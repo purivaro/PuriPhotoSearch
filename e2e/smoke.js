@@ -590,6 +590,74 @@
       await waitFor(() => !location.hash.includes('person='), 'ล้างตัวกรองบุคคล');
     }
 
+    // ── S08 + S18: หน้าบุคคล — ติ๊กหลายคน → ส่งออกสำเนาแยกโฟลเดอร์ละคน (ตั้งชื่อตามชื่อบุคคล)
+    const lastExport = async () => {
+      const job = (await rpc('list_jobs', {})).find((j) => j.kind === 'export');
+      return rpc('get_export_report', { jobId: job.id });
+    };
+    {
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
+      expect(!tid('people-selection-bar'), 'ยังไม่ติ๊กใคร ไม่มีแถบเลือก');
+      await click(tid('person-card-select', tids('person-card')[0]), 'ติ๊กคนแรก');
+      await waitFor(() => tid('people-selection-count') && text(tid('people-selection-count')).includes('1'), 'แถบเลือกบอกหนึ่งคน');
+      expect(location.hash.replace(/\?.*/, '') === '#/people', 'ติ๊กเลือกไม่เปิดหน้าบุคคล');
+      await click(tid('people-select-visible'), 'เลือกทั้งหมดที่แสดง');
+      await waitFor(() => text(tid('people-selection-count')).includes('2'), 'เลือกครบสองคน');
+      await click(tid('people-export-button'), 'ส่งออกสำเนา');
+      await click(await see('export-pick-destination'), 'เลือกปลายทางของโฟลเดอร์บุคคล');
+      await see('export-plan');
+      await waitFor(() => tids('export-plan-folder').length === 2, 'แผน: โฟลเดอร์ละคน');
+      const folders = tids('export-plan-folder').map(text);
+      expect(folders.some((f) => f.startsWith('คุณกานต์')) && folders.some((f) => f.startsWith('คุณเมย์')), `โฟลเดอร์ตั้งชื่อตามบุคคล: ${folders}`);
+      await stage('people-export-plan', { folders });
+      await click(tid('export-confirm'), 'เริ่มส่งออกแยกตามบุคคล');
+      await see('export-report', 'รายงานส่งออกแยกตามบุคคล', 30000);
+      const report = await lastExport();
+      const kanNow = (await rpc('list_people', {})).find((p) => p.id === kan.id);
+      const kanCount = kanNow.confirmedPhotoCount + kanNow.aiPhotoCount;
+      expect(report.folderCount === 2 && report.failed === 0 && report.unavailable === 0, `รายงาน: ${JSON.stringify([report.folderCount, report.failed, report.unavailable])}`);
+      expect(report.items.every((i) => i.status === 'copied' && (i.folder === 'คุณกานต์' || i.folder === 'คุณเมย์')), 'ทุกสำเนาอยู่ในโฟลเดอร์ของบุคคล');
+      expect(report.items.filter((i) => i.folder === 'คุณกานต์').length === kanCount, `โฟลเดอร์คุณกานต์มีครบทุกรูปของคุณกานต์ (${kanCount})`);
+      // IMG_0248.jpg มีทั้งสองคน: ต้องได้สำเนาในโฟลเดอร์ของทั้งคู่
+      expect(report.items.filter((i) => i.filename === 'IMG_0248.jpg').length === 2, 'รูปที่มีสองคนถูกคัดลอกลงโฟลเดอร์ของทั้งสองคน');
+      await stage('people-export-report', { copied: report.copied });
+      await click(tid('export-done'), 'ปิดรายงาน');
+      await click(tid('people-selection-clear'), 'ล้างที่เลือก');
+      await waitFor(() => !tid('people-selection-bar'), 'ล้างแล้วแถบเลือกหาย');
+    }
+
+    // ── S13 + S18: แท็บ "บุคคลที่พบ" ของกิจกรรม — ค้นชื่อ · ปุ่มส่งออกที่การ์ดของคนนั้น (เฉพาะรูปในงานนี้) · เลือกทั้งหมด
+    {
+      const inEvent = (await rpc('get_event', { eventId: ai.id })).people;
+      const target = inEvent[0];
+      location.hash = `#/events/${ai.id}?tab=people`;
+      await waitFor(() => tids('event-person-row').length === inEvent.length, 'การ์ดบุคคลของงานครบ');
+      await type(tid('event-people-search'), target.person.displayName.replace('คุณ', 'คุณ '));
+      await waitFor(() => tids('event-person-row').length === 1 && tids('event-person-row')[0].dataset.personId === target.person.id, 'ค้นชื่อแล้วเหลือคนนั้น');
+      await click(tid('event-person-export', tids('event-person-row')[0]), 'ส่งออกรูปของคนนี้ในงานนี้');
+      await click(await see('export-pick-destination'), 'เลือกปลายทาง');
+      await see('export-plan');
+      await waitFor(() => tids('export-plan-folder').length === 1, 'แผน: โฟลเดอร์เดียว');
+      const folder = text(tids('export-plan-folder')[0]);
+      expect(folder.startsWith(`${ai.title}/${target.person.displayName}`), `โฟลเดอร์บุคคลอยู่ใต้โฟลเดอร์ชื่อกิจกรรม: ${folder}`);
+      await stage('event-person-export-plan', { folder });
+      await click(tid('export-confirm'), 'เริ่มส่งออก');
+      await see('export-report', 'รายงานส่งออกของคนในงาน', 30000);
+      const report = await lastExport();
+      expect(report.folderCount === 1 && report.copied === target.photoCount && report.failed === 0, `ส่งออกเท่าจำนวนรูปของคนนั้นในงานนี้: ${report.copied}/${target.photoCount}`);
+      expect(report.items.every((i) => i.folder === `${ai.title}/${target.person.displayName}`), 'ทุกสำเนาอยู่ในโฟลเดอร์ กิจกรรม/บุคคล');
+      await click(tid('export-done'), 'ปิดรายงาน');
+      await type(tid('event-people-search'), '');
+      await waitFor(() => tids('event-person-row').length === inEvent.length, 'ล้างคำค้นแล้วกลับมาครบ');
+      await click(tid('event-people-select-all'), 'เลือกทั้งหมด');
+      await waitFor(() => tid('people-selection-count') && text(tid('people-selection-count')).includes(String(inEvent.length)), 'เลือกทุกคนในงาน');
+      expect(tids('event-person-select-box').every((b) => b.getAttribute('aria-checked') === 'true'), 'ช่องติ๊กทุกใบถูกเลือก');
+      await stage('event-people-selected', { people: inEvent.length });
+      await click(tid('people-selection-clear'), 'ล้างที่เลือก');
+      await waitFor(() => !tid('people-selection-bar'), 'ล้างแล้วแถบเลือกหาย');
+    }
+
     // ── ค้นด้วยชื่อไฟล์ข้ามกิจกรรม → เลือกผลค้นหาทั้งหมด → ส่งออกซ้ำที่เดิม (ชื่อชนต้องไม่ถูกเขียนทับ)
     // ค้นผ่าน ⌘K: พิมพ์แล้ว Enter = "ค้นรูปด้วยคำว่า …" (เคยไม่มีรายการถูกเลือก กด Enter แล้วไม่เกิดอะไร)
     const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true };
@@ -614,7 +682,8 @@
     await see('export-report', 'รายงานส่งออกรอบสอง', 30000);
     const jobs = await rpc('list_jobs', {});
     const exports = jobs.filter((j) => j.kind === 'export');
-    expect(exports.length === 2 && exports.every((j) => j.state === 'completed'), `งานส่งออก: ${exports.map((j) => j.state)}`);
+    // สองรอบของรูปที่เลือก + สองรอบแยกตามบุคคล (หน้าบุคคล · แท็บบุคคลที่พบ)
+    expect(exports.length === 4 && exports.every((j) => j.state === 'completed'), `งานส่งออก: ${exports.map((j) => j.state)}`);
     const second = await rpc('get_export_report', { jobId: exports[0].id });
     expect(second.copied === 2 && second.items.some((i) => / \(\d+\)\.jpg$/.test(i.outputPath)), 'ชื่อชนถูกเติมเลขท้าย ไม่เขียนทับ');
     await stage('export-collision', { outputs: second.items.map((i) => i.outputPath.split('/').pop()) });

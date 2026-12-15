@@ -17,16 +17,25 @@ import { EXPORT_OPTIONS, EXPORT_WATERMARK_OPTIONS, toResize } from './resizeChoi
 import { WatermarkRow, useWatermarks } from './WatermarkDialog';
 import { toWatermarkSpec, watermarkKeyOf } from './watermarkChoice';
 
-interface ExportDialogProps {
+/** ส่งออกแยกโฟลเดอร์ตามบุคคล: โฟลเดอร์ละคน ใส่ทุกรูปของคนนั้น — ทั้งคลัง หรือเฉพาะกิจกรรมเดียว */
+export interface PeopleExport {
+  personIds: Id[];
+  /** เฉพาะรูปในกิจกรรมนี้ และครอบโฟลเดอร์บุคคลด้วยโฟลเดอร์ชื่อกิจกรรม */
+  eventId?: Id;
+}
+
+interface ExportDialogBase {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  selection: SelectionSpec;
   /** จำนวนรูปที่ผู้ใช้เห็นว่าเลือกไว้ (ยอดจริงใช้จากแผนของ Rust) */
   count: number;
   /** รูปที่ใช้แสดงตัวอย่างลายน้ำ (รูปแรกที่เลือก) */
   previewPhotoId?: Id | null;
   onFinished?: () => void;
 }
+
+/** ส่งออกรูปที่เลือก (`selection`) หรือส่งออกแยกตามบุคคล (`people`) อย่างใดอย่างหนึ่ง */
+type ExportDialogProps = ExportDialogBase & ({ selection: SelectionSpec; people?: undefined } | { people: PeopleExport; selection?: undefined });
 
 const FINISHED: JobSnapshot['state'][] = ['completed', 'completed_with_errors', 'cancelled', 'failed'];
 
@@ -46,7 +55,7 @@ function resizeKeyOf(r: ExportResize | null): string {
 }
 
 /** S18 — ส่งออกสำเนา: เลือกปลายทาง → ตรวจแผน → คัดลอก → รายงานรายไฟล์ (ต้นฉบับไม่ถูกย้ายหรือแก้) */
-export function ExportDialog({ open, onOpenChange, selection, count, previewPhotoId = null, onFinished }: ExportDialogProps) {
+export function ExportDialog({ open, onOpenChange, selection, people, count, previewPhotoId = null, onFinished }: ExportDialogProps) {
   const qc = useQueryClient();
   const choose = useFolderChooser();
   const [plan, setPlan] = useState<ExportPlan | null>(null);
@@ -76,7 +85,8 @@ export function ExportDialog({ open, onOpenChange, selection, count, previewPhot
   }, [open]);
 
   const preview = useMutation({
-    mutationFn: (args: { destination: string; resize: ExportResize; watermark: WatermarkSpec | null }) => call('preview_export', { selection, ...args }),
+    mutationFn: (args: { destination: string; resize: ExportResize; watermark: WatermarkSpec | null }) =>
+      people ? call('preview_person_export', { personIds: people.personIds, eventId: people.eventId ?? null, ...args }) : call('preview_export', { selection, ...args }),
     onSuccess: (result) => setPlan(result),
   });
 
@@ -204,7 +214,11 @@ export function ExportDialog({ open, onOpenChange, selection, count, previewPhot
         <ResizePicker value={choice} onChange={setChoice} error={resizeError} {...pickerOptions} />
         <WatermarkRow choice={watermarkChoice} onChange={setWatermarkChoice} error={watermarkError} previewPhotoId={previewPhotoId} />
         <dl className={`grid grid-cols-2 gap-x-6 gap-y-2.5 text-sm transition-opacity sm:grid-cols-3 ${outdated ? 'opacity-50' : ''}`} data-testid="export-plan-stats">
-          <PlanStat label="รูปที่เลือก" value={`${formatCount(plan.inputCount)} รูป`} />
+          {plan.folders.length > 0 ? (
+            <PlanStat label="โฟลเดอร์บุคคล" value={`${formatCount(plan.folders.length)} โฟลเดอร์`} note={`${formatCount(plan.photoCount)} รูป`} />
+          ) : (
+            <PlanStat label="รูปที่เลือก" value={`${formatCount(plan.inputCount)} รูป`} />
+          )}
           <PlanStat label="ไฟล์ที่จะสร้าง" value={`${formatCount(plan.plannedOutputCount)} สำเนา`} />
           <PlanStat
             label={plan.resize.mode === 'max_bytes' && plan.resizedCount > 0 ? 'ขนาดรวมไม่เกิน' : 'ขนาดรวมโดยประมาณ'}
@@ -212,6 +226,7 @@ export function ExportDialog({ open, onOpenChange, selection, count, previewPhot
             note={plan.resizedCount > 0 || plan.watermark ? `ต้นฉบับ ${formatBytes(plan.sourceBytes)}` : undefined}
           />
         </dl>
+        {plan.folders.length > 0 && <PlanFolders plan={plan} inEvent={Boolean(people?.eventId)} />}
         {(plan.resize.mode !== 'original' || plan.watermark) && plan.plannedOutputCount > 0 && !outdated && (
           <InlineNotice tone="info" icon={<Info aria-hidden />}>
             {plan.watermark
@@ -228,7 +243,7 @@ export function ExportDialog({ open, onOpenChange, selection, count, previewPhot
         )}
         {plan.unavailableInputs > 0 && (
           <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
-            มี {formatCount(plan.unavailableInputs)} รูปที่ไฟล์ต้นฉบับไม่พร้อม จะไม่ถูกส่งออกในรอบนี้ (ไม่ใช้ภาพย่อแทน) เชื่อมต่อไดรฟ์ต้นทางแล้วส่งออกอีกครั้งได้
+            มี {formatCount(plan.unavailableInputs)} {plan.folders.length > 0 ? 'สำเนา' : 'รูป'}ที่ไฟล์ต้นฉบับไม่พร้อม จะไม่ถูกส่งออกในรอบนี้ (ไม่ใช้ภาพย่อแทน) เชื่อมต่อไดรฟ์ต้นทางแล้วส่งออกอีกครั้งได้
           </InlineNotice>
         )}
         {plan.renamedCount > 0 && (
@@ -294,8 +309,10 @@ export function ExportDialog({ open, onOpenChange, selection, count, previewPhot
   } else {
     body = (
       <div className="space-y-4 py-1">
-        <p className="text-sm text-muted">
-          เลือกขนาดและโฟลเดอร์ที่จะวางสำเนาของ {formatCount(count)} รูปที่เลือก แอปจะแสดงแผนให้ตรวจก่อนเริ่ม
+        <p className="text-sm text-muted" data-testid="export-intro">
+          {people
+            ? `แอปจะสร้างโฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล แล้วใส่ทุกรูปของคนนั้น${people.eventId ? 'ในกิจกรรมนี้ (อยู่ในโฟลเดอร์ชื่อกิจกรรม)' : ''} — ${formatCount(people.personIds.length)} คน รวม ${formatCount(count)} รูป เลือกขนาดและโฟลเดอร์ปลายทาง แล้วตรวจแผนก่อนเริ่ม`
+            : `เลือกขนาดและโฟลเดอร์ที่จะวางสำเนาของ ${formatCount(count)} รูปที่เลือก แอปจะแสดงแผนให้ตรวจก่อนเริ่ม`}
         </p>
         <ResizePicker value={choice} onChange={setChoice} error={resizeError} {...pickerOptions} />
         <WatermarkRow choice={watermarkChoice} onChange={setWatermarkChoice} error={watermarkError} previewPhotoId={previewPhotoId} />
@@ -323,9 +340,43 @@ export function ExportDialog({ open, onOpenChange, selection, count, previewPhot
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="ส่งออกสำเนารูปภาพ" size="lg" footer={footer} dismissible={!start.isPending}>
+    <Dialog open={open} onOpenChange={onOpenChange} title={people ? 'ส่งออกสำเนาแยกตามบุคคล' : 'ส่งออกสำเนารูปภาพ'} size="lg" footer={footer} dismissible={!start.isPending}>
       {body}
     </Dialog>
+  );
+}
+
+/** โฟลเดอร์ที่จะสร้างเมื่อส่งออกแยกตามบุคคล: บอกชื่อโฟลเดอร์และจำนวนรูปของแต่ละคนก่อนเริ่ม */
+function PlanFolders({ plan, inEvent }: { plan: ExportPlan; inEvent: boolean }) {
+  const shared = plan.inputCount - plan.photoCount;
+  return (
+    <div data-testid="export-plan-folders">
+      <p className="mb-1 text-[13px] font-semibold text-muted">โฟลเดอร์ที่จะสร้างในปลายทาง</p>
+      <ul className="scroll-thin max-h-[148px] divide-y divide-line overflow-y-auto rounded-xl border border-line text-[13.5px]">
+        {plan.folders.map((folder) => (
+          <li key={folder.personId} className="flex items-baseline gap-3 px-3 py-1.5" data-testid="export-plan-folder">
+            <span className="min-w-0 flex-1 truncate font-medium text-ink" title={folder.path}>
+              {folder.path}
+            </span>
+            <span className="shrink-0 text-muted">
+              {folder.plannedCount < folder.inputCount
+                ? `ส่งออกได้ ${formatCount(folder.plannedCount)} จาก ${formatCount(folder.inputCount)} รูป`
+                : `${formatCount(folder.inputCount)} รูป`}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {(shared > 0 || plan.emptyPeople > 0) && (
+        <p className="mt-1.5 text-[13px] text-muted">
+          {[
+            shared > 0 ? `รูปที่มีหลายคนที่เลือกจะมีสำเนาในโฟลเดอร์ของทุกคน (เพิ่ม ${formatCount(shared)} สำเนา)` : null,
+            plan.emptyPeople > 0 ? `${formatCount(plan.emptyPeople)} คนที่เลือกไม่มีรูป${inEvent ? 'ในกิจกรรมนี้' : ''} จึงไม่สร้างโฟลเดอร์ให้` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -362,7 +413,7 @@ export function ExportReportView({ report }: { report: ExportReport }) {
           <span className="font-semibold">
             {resized ? 'ส่งออกครบ' : 'คัดลอกครบ'} {formatCount(report.copied)} ไฟล์
           </span>{' '}
-          จาก {formatCount(report.inputCount)} รูปที่เลือก
+          {report.folderCount > 0 ? `ลง ${formatCount(report.folderCount)} โฟลเดอร์บุคคล` : `จาก ${formatCount(report.inputCount)} รูปที่เลือก`}
         </InlineNotice>
       ) : (
         <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
@@ -405,9 +456,10 @@ export function ExportReportView({ report }: { report: ExportReport }) {
         <div>
           <p className="mb-1.5 text-sm font-semibold text-ink">รายการที่ไม่ได้คัดลอก ({formatCount(problems.length)})</p>
           <ul className="scroll-thin max-h-56 divide-y divide-line overflow-y-auto rounded-xl border border-line">
-            {problems.map((item) => (
-              <li key={item.photoId} className="flex items-baseline gap-3 px-3 py-2 text-[13.5px]">
-                <span className="min-w-0 flex-1 truncate font-medium text-ink">{item.filename}</span>
+            {/* รูปเดียวกันอยู่ได้หลายโฟลเดอร์ (ส่งออกแยกตามบุคคล) จึงใช้ลำดับเป็น key ไม่ใช่ id ของรูป */}
+            {problems.map((item, index) => (
+              <li key={index} className="flex items-baseline gap-3 px-3 py-2 text-[13.5px]">
+                <span className="min-w-0 flex-1 truncate font-medium text-ink">{item.folder ? `${item.folder}/${item.filename}` : item.filename}</span>
                 <span className="shrink-0 text-muted">{item.error ?? ITEM_STATUS[item.status]}</span>
               </li>
             ))}

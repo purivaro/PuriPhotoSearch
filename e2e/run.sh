@@ -45,7 +45,7 @@ echo "› สร้างโฟลเดอร์รูปทดสอบ"
 # make_fixtures สร้างโฟลเดอร์แม่ชื่อ 2569 ไว้ใต้ปลายทางที่ระบุ
 PHOTOS="$WORK/photos/2569"
 cargo run -q -p puri-core --example make_fixtures -- "$(native "$WORK/photos")" >/dev/null
-mkdir -p "$WORK/export" "$WORK/diagnostics"
+mkdir -p "$WORK/export" "$WORK/export-people" "$WORK/diagnostics"
 # สถานะของต้นฉบับก่อนเริ่ม: รายชื่อไฟล์ + SHA-256 + เวลาแก้ไข
 snapshot() { (cd "$PHOTOS" && find . -type f -print0 | sort -z | xargs -0 "${STAT[@]}" && find . -type f -print0 | sort -z | xargs -0 "${SHA[@]}"); }
 snapshot >"$WORK/before.txt"
@@ -76,10 +76,12 @@ cat >"$WORK/preset.xmp" <<'XMP'
 XMP
 
 # native picker ขับด้วยสคริปต์ไม่ได้: debug build ตอบคำขอ pick_* ตามลำดับนี้แทน
-# (1) โฟลเดอร์ที่จะเพิ่ม  (2) ปลายทางส่งออก  (3) ปลายทางส่งออกรอบสอง (ที่เดิม เพื่อทดสอบชื่อชน)  (4) ไฟล์ preset .xmp
-# (5) โฟลเดอร์เก็บรายงานวินิจฉัย (S22)
+# (1) โฟลเดอร์ที่จะเพิ่ม  (2) ปลายทางส่งออก  (3) ปลายทางส่งออกแยกตามบุคคล จากหน้าบุคคล  (4) ที่เดิม จากแท็บบุคคลที่พบของกิจกรรม
+# (5) ปลายทางส่งออกรอบสอง (ที่เดียวกับข้อ 2 เพื่อทดสอบชื่อชน)  (6) ไฟล์ preset .xmp  (7) โฟลเดอร์เก็บรายงานวินิจฉัย (S22)
 export PURI_E2E_PICK="$(native "$PHOTOS")
 $(native "$WORK/export")
+$(native "$WORK/export-people")
+$(native "$WORK/export-people")
 $(native "$WORK/export")
 $(native "$WORK/preset.xmp")
 $(native "$WORK/diagnostics")"
@@ -150,20 +152,36 @@ echo "  · ต้นฉบับทุกไฟล์เหมือนเดิ
 exported=$(find "$WORK/export" -type f ! -name '.*' | wc -l | tr -d ' ')
 [ "$exported" -ge 1 ] || fail "ไม่มีไฟล์ถูกส่งออก"
 renamed=0
-for f in "$WORK"/export/*; do
-  name=$(basename "$f")
+# สำเนาต้องตรงทุก byte กับต้นฉบับไฟล์ใดไฟล์หนึ่งที่ชื่อเดียวกัน
+same_as_original() {
+  name=$(basename "$1")
   # ชื่อที่ถูกเติมเลขท้ายเพราะชน เช่น "IMG_0248 (2).jpg" มาจากต้นฉบับชื่อ "IMG_0248.jpg"
   original=$(printf '%s' "$name" | sed -E 's/ \([0-9]+\)(\.[^.]+)$/\1/')
   [ "$original" = "$name" ] || renamed=$((renamed + 1))
-  # สำเนาต้องตรงทุก byte กับต้นฉบับไฟล์ใดไฟล์หนึ่งที่ชื่อนี้ (เก็บผลไว้ก่อน grep: pipefail + grep -q ทำให้ท่อแตกได้)
+  # เก็บผลไว้ก่อน grep: pipefail + grep -q ทำให้ท่อแตกได้
   sums=$(find "$PHOTOS" -type f -name "$original" -exec "${SHA[@]}" {} +)
   [ -n "$sums" ] || fail "ไฟล์ส่งออก $name ไม่มีต้นฉบับชื่อ $original"
-  sum=$("${SHA[@]}" "$f" | cut -d' ' -f1)
+  sum=$("${SHA[@]}" "$1" | cut -d' ' -f1)
   case "$sums" in *"$sum"*) ;; *) fail "ไฟล์ส่งออก $name ไม่ตรงกับต้นฉบับ" ;; esac
-done
+}
+for f in "$WORK"/export/*; do same_as_original "$f"; done
 [ "$renamed" -ge 1 ] || fail "ไม่มีไฟล์ที่ถูกเติมเลขท้าย ทั้งที่ส่งออกชื่อซ้ำไปที่เดิม"
 [ -z "$(find "$WORK/export" -name '.puri-export-*')" ] || fail "เหลือไฟล์ชั่วคราวในปลายทาง"
 echo "  · ส่งออก $exported ไฟล์ ตรงกับต้นฉบับทุก byte ($renamed ไฟล์ถูกเติมเลขท้ายแทนการเขียนทับ) ไม่เหลือไฟล์ชั่วคราว"
+
+# ส่งออกแยกตามบุคคล: ที่ปลายทางมีแต่โฟลเดอร์ (คุณกานต์ · คุณเมย์ · โฟลเดอร์ชื่อกิจกรรมที่มีโฟลเดอร์บุคคลอยู่ข้างใน) ไม่มีไฟล์หลุดอยู่นอกโฟลเดอร์
+[ -z "$(find "$WORK/export-people" -maxdepth 1 -type f)" ] || fail "ส่งออกแยกตามบุคคล: มีไฟล์อยู่นอกโฟลเดอร์บุคคล (หรือเหลือไฟล์ชั่วคราว)"
+top_dirs=$(find "$WORK/export-people" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+[ "$top_dirs" = 3 ] || fail "ส่งออกแยกตามบุคคล: คาดว่ามี 3 โฟลเดอร์ที่ปลายทาง (สองคน + กิจกรรม) แต่มี $top_dirs"
+nested_dirs=$(find "$WORK/export-people" -mindepth 2 -maxdepth 2 -type d | wc -l | tr -d ' ')
+[ "$nested_dirs" = 1 ] || fail "ส่งออกแยกตามบุคคล: โฟลเดอร์กิจกรรมควรมีโฟลเดอร์บุคคลหนึ่งโฟลเดอร์ แต่มี $nested_dirs"
+people_files=0
+while IFS= read -r f; do
+  same_as_original "$f"
+  people_files=$((people_files + 1))
+done < <(find "$WORK/export-people" -type f)
+[ "$people_files" -ge 3 ] || fail "ส่งออกแยกตามบุคคล: มีสำเนาแค่ $people_files ไฟล์"
+echo "  · ส่งออกแยกตามบุคคล: $top_dirs โฟลเดอร์ที่ปลายทาง + $nested_dirs โฟลเดอร์บุคคลใต้โฟลเดอร์กิจกรรม รวม $people_files สำเนา ตรงกับต้นฉบับทุก byte"
 
 # รายงานวินิจฉัย (S22): ไฟล์เดียว ตรงกับที่แสดง และไม่มีชื่อคน ชื่อไฟล์ หรือที่อยู่โฟลเดอร์ของรูป
 diag=$(find "$WORK/diagnostics" -type f -name 'PuriPhotoSearch-diagnostics-*.txt')
