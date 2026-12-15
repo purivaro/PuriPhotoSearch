@@ -1427,7 +1427,9 @@
       };
       const unnamedBefore = (await rpc('get_library_summary', {})).unnamedFaceCount;
       expect(await invoke('e2e_hide_file', { path: target.folderPath, hidden: true }), `ซ่อนโฟลเดอร์ของ “${target.title}” เพื่อจำลองโฟลเดอร์ที่ถูกลบ`);
-      const removedToast = await waitFor(afterFocus(() => toastWith(`นำ “${target.title}” ออกจากคลังแล้ว`)), 'แถบแจ้งว่าแอปนำกิจกรรมออกเอง', 30000);
+      // แถบแจ้งของการนำออกด้วยมือ (ขั้นก่อนหน้า) ขึ้นต้นเหมือนกัน: ของแอปบอกเหตุว่าโฟลเดอร์ถูกลบ
+      const autoRemoved = () => all('[data-sonner-toast]').find((t) => text(t).includes(`นำ “${target.title}” ออกจากคลังแล้ว`) && text(t).includes('โฟลเดอร์ถูกลบหรือย้ายไปแล้ว'));
+      const removedToast = await waitFor(afterFocus(autoRemoved), 'แถบแจ้งว่าแอปนำกิจกรรมออกเอง', 30000);
       expect(text(removedToast).includes('กิจกรรมที่นำออก') && text(removedToast).includes('ไม่มีไฟล์ใดถูกแตะ'), `แถบแจ้งบอกทางนำกลับ: ${text(removedToast)}`);
       expect(!(await rpc('list_events', {})).some((e) => e.id === target.id), 'กิจกรรมไม่อยู่ในคลังแล้ว');
       const archived = (await rpc('list_events', { archived: true })).find((e) => e.id === target.id);

@@ -14,6 +14,7 @@ fn arr(v: &Value) -> &Vec<Value> {
 struct Fixture {
     lib: Lib,
     /// โฟลเดอร์แม่ของทั้งสองงาน
+    #[cfg_attr(not(unix), allow(dead_code))]
     root: PathBuf,
     /// งาน ก: A ×3 (a1 ตั้งชื่อเป็นคุณกานต์แล้ว), B ×1 · ติดป้าย "อบรม"
     first: String,
