@@ -34,7 +34,7 @@ function sortEvents(events: EventSummary[], sort: EventSort): EventSummary[] {
 
 /** S12 — กิจกรรมและโฟลเดอร์: เห็นงานตามโฟลเดอร์ที่คุ้นเคย */
 export function EventsPage() {
-  useDocumentTitle('กิจกรรม / โฟลเดอร์');
+  useDocumentTitle('กิจกรรม');
   const [params, setParams] = useSearchParams();
   const [text, setText] = useState('');
   const [sort, setSort] = useState<EventSort>('event_date');
@@ -137,7 +137,7 @@ export function EventsPage() {
 
   return (
     <Page>
-      <PageHeader title="กิจกรรม / โฟลเดอร์" subtitle="หนึ่งโฟลเดอร์งานเป็นหนึ่งกิจกรรม รูปต้นฉบับอยู่ในโฟลเดอร์เดิม" />
+      <PageHeader title="กิจกรรม" subtitle="หนึ่งโฟลเดอร์งานเป็นหนึ่งกิจกรรม รูปต้นฉบับอยู่ในโฟลเดอร์เดิม" />
 
       {newIds.length > 0 && (
         <InlineNotice

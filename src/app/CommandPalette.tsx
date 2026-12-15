@@ -178,7 +178,7 @@ export function CommandPalette() {
                 { to: '/home', label: 'หน้าหลัก', icon: House },
                 { to: '/search', label: 'ค้นหารูป', icon: ImageIcon },
                 { to: '/people', label: 'บุคคล', icon: Users },
-                { to: '/events', label: 'กิจกรรม / โฟลเดอร์', icon: Calendar },
+                { to: '/events', label: 'กิจกรรม', icon: Calendar },
                 { to: '/activity', label: 'งานและประวัติ', icon: Activity },
                 { to: '/settings', label: 'ตั้งค่า', icon: Settings },
                 { to: '/help', label: 'วิธีใช้และแป้นพิมพ์ลัด', icon: CircleHelp },
