@@ -11,10 +11,12 @@ import { Select, TextInput } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import { formatCount, formatThaiDate } from '@/lib/format';
 import type { EventSummary, Id } from '@/lib/ipc/types';
-import { useEvents, useRemovedEvents } from '@/lib/queries';
+import { useEventTags, useEvents, useRemovedEvents } from '@/lib/queries';
 import { EventSelectionBar } from './BulkRemove';
 import { EVENT_GRID, EventCard, EventCover } from './EventCard';
+import { TagFilterRow } from './EventTags';
 import { hasMissingPhotos, restoreEvent } from './RemoveFromLibrary';
+import { filterByTags } from './tagLogic';
 
 type EventSort = 'event_date' | 'added' | 'title';
 
@@ -72,14 +74,32 @@ export function EventsPage() {
     else out.delete('nodate');
     setParams(out, { replace: true });
   };
+  // กรองตามป้าย (อยู่ใน URL เช่นกัน): เลือกหลายป้าย = กิจกรรมที่ติดป้ายใดป้ายหนึ่ง · ป้ายที่ถูกลบไปแล้ว (ลิงก์เก่า) ไม่นับเป็นตัวกรอง
+  const knownTags = useEventTags().data;
+  const tagParam = params.get('tags') ?? '';
+  const tagIds = useMemo(() => {
+    const ids = tagParam.split(',').filter(Boolean);
+    return knownTags ? ids.filter((id) => knownTags.some((tag) => tag.id === id)) : ids;
+  }, [tagParam, knownTags]);
+  const untaggedOn = params.get('notag') === '1';
+  const tagActive = tagIds.length > 0 || untaggedOn;
+  const setTagFilter = (next: { tags?: Id[]; notag?: boolean }) => {
+    const merged = { tags: tagIds, notag: untaggedOn, ...next };
+    const out = new URLSearchParams(params);
+    if (merged.tags.length > 0) out.set('tags', merged.tags.join(','));
+    else out.delete('tags');
+    if (merged.notag) out.set('notag', '1');
+    else out.delete('notag');
+    setParams(out, { replace: true });
+  };
   const { visible, undated } = useMemo(() => {
-    const scoped = onlyNew ? sorted.filter((event) => newIds.includes(event.id)) : sorted;
+    const scoped = filterByTags(onlyNew ? sorted.filter((event) => newIds.includes(event.id)) : sorted, tagIds, untaggedOn);
     if (!dateActive) return { visible: scoped, undated: 0 };
     return {
       visible: scoped.filter((event) => (event.eventDate ? inRange(event.eventDate, from, to) : showUndated)),
       undated: scoped.filter((event) => !event.eventDate).length,
     };
-  }, [sorted, onlyNew, newIds, dateActive, from, to, showUndated]);
+  }, [sorted, onlyNew, newIds, tagIds, untaggedOn, dateActive, from, to, showUndated]);
 
   // เลือกหลายกิจกรรมเพื่อนำออกพร้อมกัน (DECISIONS ข้อ 62) — นับเฉพาะกิจกรรมที่แสดงอยู่: ค้นหรือเปลี่ยนมุมมองแล้วการ์ดที่มองไม่เห็นไม่ถูกแตะ
   const [picked, setPicked] = useState<ReadonlySet<Id>>(new Set());
@@ -101,6 +121,10 @@ export function EventsPage() {
       return kept.length === current.size ? current : new Set(kept);
     });
   }, [visible]);
+
+  // คำบอกตัวกรองที่ทำให้รายการว่าง (หน้าว่าง) และสิ่งที่ล้างได้
+  const filterWords = [tagActive && (tagIds.length > 0 ? 'ที่ติดป้ายที่เลือก' : 'ที่ยังไม่มีป้าย'), dateActive && 'ในช่วงวันที่นี้'].filter((word) => word !== false);
+  const clearWords = [term && 'คำค้น', tagActive && 'ป้ายที่เลือก', dateActive && 'ช่วงวันที่'].filter((word) => Boolean(word));
 
   const clearNew = () => {
     const next = new URLSearchParams(params);
@@ -198,6 +222,7 @@ export function EventsPage() {
           onChange={setDates}
         />
       )}
+      {!libraryEmpty && <TagFilterRow selected={tagIds} untagged={untaggedOn} onChange={setTagFilter} />}
       {missing.length > 0 && selected.length === 0 && (
         <InlineNotice
           tone="warn"
@@ -254,10 +279,16 @@ export function EventsPage() {
       ) : visible.length === 0 ? (
         <EmptyState
           icon={<SearchX aria-hidden />}
-          title={term ? `ไม่พบกิจกรรมที่ชื่อตรงกับ “${term}”${dateActive ? ' ในช่วงวันที่นี้' : ''}` : dateActive ? 'ไม่มีกิจกรรมในช่วงวันที่นี้' : 'ไม่มีกิจกรรมในมุมมองนี้'}
+          title={
+            term
+              ? `ไม่พบกิจกรรมที่ชื่อตรงกับ “${term}”${filterWords.length > 0 ? ` ${filterWords.join(' ')}` : ''}`
+              : filterWords.length > 0
+                ? `ไม่มีกิจกรรม${filterWords.join(' ')}`
+                : 'ไม่มีกิจกรรมในมุมมองนี้'
+          }
           description={
-            term || dateActive
-              ? `คลังยังมีกิจกรรมอื่นอยู่ ลองล้าง${[term && 'คำค้น', dateActive && 'ช่วงวันที่'].filter(Boolean).join('หรือ')}เพื่อดูทั้งหมด${
+            clearWords.length > 0
+              ? `คลังยังมีกิจกรรมอื่นอยู่ ลองล้าง${clearWords.length > 1 ? `${clearWords.slice(0, -1).join(' ')} หรือ` : ''}${clearWords[clearWords.length - 1]}เพื่อดูทั้งหมด${
                   dateActive && undated > 0 && !showUndated ? ` · มี ${formatCount(undated)} กิจกรรมที่ยังไม่ระบุวันที่ซ่อนอยู่` : ''
                 }`
               : undefined
@@ -267,6 +298,11 @@ export function EventsPage() {
               {term && (
                 <Button onClick={() => setText('')} data-testid="events-clear-search">
                   ล้างคำค้น
+                </Button>
+              )}
+              {tagActive && (
+                <Button onClick={() => setTagFilter({ tags: [], notag: false })} data-testid="events-empty-clear-tags">
+                  ล้างป้าย
                 </Button>
               )}
               {dateActive && (

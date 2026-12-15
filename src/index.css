@@ -239,3 +239,28 @@ img {
 .bar-brand {
   background: linear-gradient(var(--brand-soft), var(--brand-soft)), var(--surface);
 }
+
+/* ── ป้ายกิจกรรม (DECISIONS ข้อ 67) ───────────────────────────────────────────
+   สิบสีให้เลือก: พื้นอ่อน + ตัวอักษรเข้มของสีเดียวกัน (contrast ≥ 4.5:1 ทั้งสองธีม) · --tag-dot = สีเต็มของจุดเลือกสี */
+.tag-red { --tag-bg: #fee4e2; --tag-fg: #b42318; --tag-dot: #f04438; }
+.tag-orange { --tag-bg: #ffead5; --tag-fg: #b93815; --tag-dot: #ef6820; }
+.tag-amber { --tag-bg: #fef0c7; --tag-fg: #93370d; --tag-dot: #f79009; }
+.tag-green { --tag-bg: #d1fadf; --tag-fg: #067647; --tag-dot: #12b76a; }
+.tag-teal { --tag-bg: #ccfbef; --tag-fg: #107569; --tag-dot: #15b79e; }
+.tag-blue { --tag-bg: #d1e9ff; --tag-fg: #175cd3; --tag-dot: #2e90fa; }
+.tag-indigo { --tag-bg: #e0eaff; --tag-fg: #3538cd; --tag-dot: #6172f3; }
+.tag-purple { --tag-bg: #ebe9fe; --tag-fg: #5925dc; --tag-dot: #7a5af8; }
+.tag-pink { --tag-bg: #fce7f6; --tag-fg: #c11574; --tag-dot: #ee46bc; }
+.tag-gray { --tag-bg: #eaecf0; --tag-fg: #344054; --tag-dot: #667085; }
+[data-theme="dark"] .tag-red { --tag-bg: rgba(240, 68, 56, 0.2); --tag-fg: #fda29b; }
+[data-theme="dark"] .tag-orange { --tag-bg: rgba(239, 104, 32, 0.2); --tag-fg: #feb273; }
+[data-theme="dark"] .tag-amber { --tag-bg: rgba(247, 144, 9, 0.2); --tag-fg: #fec84b; }
+[data-theme="dark"] .tag-green { --tag-bg: rgba(18, 183, 106, 0.2); --tag-fg: #6ce9a6; }
+[data-theme="dark"] .tag-teal { --tag-bg: rgba(21, 183, 158, 0.2); --tag-fg: #5fe9d0; }
+[data-theme="dark"] .tag-blue { --tag-bg: rgba(46, 144, 250, 0.2); --tag-fg: #84caff; }
+[data-theme="dark"] .tag-indigo { --tag-bg: rgba(97, 114, 243, 0.24); --tag-fg: #a4bcfd; }
+[data-theme="dark"] .tag-purple { --tag-bg: rgba(122, 90, 248, 0.24); --tag-fg: #bdb4fe; }
+[data-theme="dark"] .tag-pink { --tag-bg: rgba(238, 70, 188, 0.2); --tag-fg: #faa7e0; }
+[data-theme="dark"] .tag-gray { --tag-bg: rgba(152, 162, 179, 0.2); --tag-fg: #d0d5dd; }
+.tag-pill { background: var(--tag-bg); color: var(--tag-fg); }
+.tag-dot { background: var(--tag-dot); }

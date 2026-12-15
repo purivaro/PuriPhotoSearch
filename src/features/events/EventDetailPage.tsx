@@ -29,6 +29,7 @@ import { useFolderChooser } from '@/app/FolderChooser';
 import { CoverPickerDialog } from './CoverPicker';
 import { EventCover } from './EventCard';
 import { EventPersonSelect, useEventPeopleSearch } from './EventPersonSelect';
+import { EventTagsButton, TagPill } from './EventTags';
 import { RelinkDialog } from './RelinkDialog';
 import { EventMoreMenu, RemoveFromLibrary } from './RemoveFromLibrary';
 
@@ -174,6 +175,12 @@ export function EventDetailPage() {
             <span className="min-w-0 truncate text-sm text-muted" title={data.folderPath}>
               {middleEllipsis(data.folderPath, 64)}
             </span>
+          </div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5" data-testid="event-detail-tags">
+            {data.tags.map((tag) => (
+              <TagPill key={tag.id} tag={tag} className="max-w-[240px]" />
+            ))}
+            <EventTagsButton events={[data]}>{data.tags.length > 0 ? 'ป้าย' : 'ติดป้าย'}</EventTagsButton>
           </div>
           {faceReady && data.photoCount > 0 && data.faceAnalyzedCount === 0 && !job ? (
             // แต่งก่อน สแกนทีหลัง (หลวงพี่เลือก 21 พ.ย. 2569): ยังไม่ได้สแกนทั้งงาน — สแกนจากภาพที่แต่งในคลัง ไม่สร้างไฟล์ใหม่
