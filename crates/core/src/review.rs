@@ -239,6 +239,9 @@ pub struct ReviewData {
     event_id: Option<String>,
     unnamed: usize,
     suggested: Vec<(String, Vec<Suggested>)>,
+    /// ผลจับคู่ของใบหน้าในกิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้ (DECISIONS ข้อ 68): ไม่อยู่ในคิวตรวจสอบ
+    /// แต่ยังนับเป็นรูปที่ AI จัดให้บุคคล (`ensure_matches`) — ถอดไดรฟ์แล้วจำนวนรูปของบุคคลไม่เปลี่ยน
+    hidden_matches: Vec<(String, Vec<Suggested>)>,
     /// ใบหน้าที่ไม่ตรงกับใคร ชุดที่จะนำมาจัดกลุ่ม (ตัวตรวจมั่นใจที่สุดก่อน ไม่เกิน `MAX_REVIEW_FACES`)
     unknown: Vec<(String, Arc<[f32]>)>,
     /// ใบหน้าที่เข้าเกณฑ์แต่ยังไม่ถูกนำมาจัดกลุ่มรอบนี้ (เกินเพดาน)
@@ -305,6 +308,7 @@ fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<Revie
          JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
          JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
          WHERE f.status = 'active' AND (?1 IS NULL OR ep.event_id = ?1)
+           AND e.id NOT IN (SELECT event_id FROM temp.unavailable_events)
            AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)",
         [event_id],
         |r| r.get(0),
@@ -315,6 +319,7 @@ fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<Revie
         event_id: event_id.map(str::to_string),
         unnamed: unnamed_total as usize,
         suggested: vec![],
+        hidden_matches: vec![],
         unknown: vec![],
         unexamined: 0,
         grouped: OnceLock::new(),
@@ -340,31 +345,47 @@ fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<Revie
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
 
+    // ใบหน้าของกิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้: จับคู่ตามปกติ แต่ไม่เข้าคิวให้ผู้ใช้ตรวจ
+    let hidden: HashSet<String> = conn
+        .prepare(
+            "SELECT f.id FROM temp.unavailable_events u JOIN event_photos ep ON ep.event_id = u.event_id
+             JOIN photos p ON p.id = ep.photo_id JOIN faces f ON f.photo_revision_id = p.current_revision_id",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let mut by_person: HashMap<usize, Vec<(&Unnamed, f32)>> = HashMap::new();
+    let mut by_person_hidden: HashMap<usize, Vec<(&Unnamed, f32)>> = HashMap::new();
     let mut unknown: Vec<&Unnamed> = vec![];
     for (face, m) in faces.iter().zip(&matches) {
+        let shown = !hidden.contains(&face.face_id);
         match m {
-            Some((i, score)) => by_person.entry(*i).or_default().push((face, *score)),
-            None => unknown.push(face),
+            Some((i, score)) if shown => by_person.entry(*i).or_default().push((face, *score)),
+            Some((i, score)) => by_person_hidden.entry(*i).or_default().push((face, *score)),
+            None if shown => unknown.push(face),
+            None => {}
         }
     }
-    let mut suggested: Vec<(String, Vec<(&Unnamed, f32)>)> =
-        by_person.into_iter().map(|(i, list)| (refs.persons[i].0.clone(), list)).collect();
-    for (_, list) in &mut suggested {
-        list.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.face_id.cmp(&b.0.face_id)));
-    }
-    suggested.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
-    data.suggested = suggested
-        .into_iter()
-        .map(|(person, list)| {
-            let list = list.into_iter().map(|(f, score)| Suggested {
-                face_id: f.face_id.clone(),
-                revision_id: f.revision_id.clone(),
-                level: level(score),
-            });
-            (person, list.collect())
-        })
-        .collect();
+    let groups = |by_person: HashMap<usize, Vec<(&Unnamed, f32)>>| -> Vec<(String, Vec<Suggested>)> {
+        let mut suggested: Vec<(String, Vec<(&Unnamed, f32)>)> =
+            by_person.into_iter().map(|(i, list)| (refs.persons[i].0.clone(), list)).collect();
+        for (_, list) in &mut suggested {
+            list.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.face_id.cmp(&b.0.face_id)));
+        }
+        suggested.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+        suggested
+            .into_iter()
+            .map(|(person, list)| {
+                let list = list.into_iter().map(|(f, score)| Suggested {
+                    face_id: f.face_id.clone(),
+                    revision_id: f.revision_id.clone(),
+                    level: level(score),
+                });
+                (person, list.collect())
+            })
+            .collect()
+    };
+    data.suggested = groups(by_person);
+    data.hidden_matches = groups(by_person_hidden);
 
     data.unexamined = unknown.len().saturating_sub(MAX_REVIEW_FACES);
     data.unknown = unknown.into_iter().take(MAX_REVIEW_FACES).map(|f| (f.face_id.clone(), f.vector.clone())).collect();
@@ -412,7 +433,7 @@ pub fn ensure_matches(app: &App) -> Result<()> {
     {
         let mut insert =
             tx.prepare("INSERT OR IGNORE INTO temp.ai_matches(face_id, person_id, revision_id) VALUES (?1, ?2, ?3)")?;
-        for (person, faces) in &data.suggested {
+        for (person, faces) in data.suggested.iter().chain(&data.hidden_matches) {
             for face in faces {
                 insert.execute(params![face.face_id, person, face.revision_id])?;
             }
@@ -451,6 +472,8 @@ pub struct ReviewOverview {
     /// ใบหน้าที่ยังไม่ได้นำมาจัดกลุ่มรอบนี้ (จะเข้ามาเมื่อชุดแรกถูกตั้งชื่อหรือปัดออกไปแล้ว)
     pub unexamined_face_count: usize,
     pub photos_pending_analysis: i64,
+    /// กิจกรรมในคลัง (ในขอบเขตที่ขอ) ที่โฟลเดอร์เปิดไม่ได้ตอนนี้ — ใบหน้าของกิจกรรมเหล่านี้ไม่อยู่ในคิว (DECISIONS ข้อ 68)
+    pub hidden_event_count: i64,
 }
 
 pub fn overview(app: &App, event_id: Option<&str>) -> Result<ReviewOverview> {
@@ -461,6 +484,12 @@ pub fn overview(app: &App, event_id: Option<&str>) -> Result<ReviewOverview> {
          JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
          WHERE p.catalog_state = 'active' AND r.face_status = 'not_analyzed' AND r.thumbnail_status <> 'failed'
            AND (?1 IS NULL OR ep.event_id = ?1)",
+        [event_id],
+        |r| r.get(0),
+    )?;
+    let hidden_event_count = conn.query_row(
+        "SELECT COUNT(*) FROM temp.unavailable_events u JOIN events e ON e.id = u.event_id AND e.catalog_state = 'active'
+         WHERE ?1 IS NULL OR u.event_id = ?1",
         [event_id],
         |r| r.get(0),
     )?;
@@ -493,6 +522,7 @@ pub fn overview(app: &App, event_id: Option<&str>) -> Result<ReviewOverview> {
         single_face_count: data.grouped().singles,
         unexamined_face_count: data.unexamined,
         photos_pending_analysis,
+        hidden_event_count,
     })
 }
 

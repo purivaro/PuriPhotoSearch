@@ -188,6 +188,7 @@ fn library_at_schema_v12_upgrades_and_can_use_tags() {
         conn.execute_batch(
             "DROP TABLE event_tag_links; DROP TABLE event_tags;
              ALTER TABLE events DROP COLUMN archived_reason; ALTER TABLE events DROP COLUMN archived_at;
+             ALTER TABLE events DROP COLUMN keep_missing;
              PRAGMA user_version = 12;",
         )
         .unwrap();
@@ -199,7 +200,9 @@ fn library_at_schema_v12_upgrades_and_can_use_tags() {
     assert!(arr(&lib.call("list_events", json!({}))).iter().all(|e| arr(&e["tags"]).is_empty()));
     // กิจกรรมที่นำออกก่อน v13: ไม่มีเหตุผลกำกับ = ผู้ใช้นำออกเอง
     assert_eq!(
-        lib.count("SELECT COUNT(*) FROM events WHERE archived_reason IS NOT NULL OR archived_at IS NOT NULL"),
+        lib.count(
+            "SELECT COUNT(*) FROM events WHERE archived_reason IS NOT NULL OR archived_at IS NOT NULL OR keep_missing <> 0"
+        ),
         0
     );
 

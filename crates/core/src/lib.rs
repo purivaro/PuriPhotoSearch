@@ -8,6 +8,7 @@ pub mod ai;
 pub mod api;
 pub mod assets;
 pub mod assistant;
+pub mod availability;
 pub mod backup;
 pub mod body;
 pub mod brush;

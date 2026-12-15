@@ -495,9 +495,11 @@ pub fn commit(app: &App, args: CommitArgs) -> Result<CommitResult> {
                     if archived {
                         // นำกิจกรรมเดิมกลับเข้าคลัง: รูป ใบหน้า และชื่อบุคคลที่เคยตั้งกลับมาด้วย
                         tx.execute(
-                            "UPDATE events SET catalog_state = 'active', record_version = record_version + 1 WHERE id = ?1",
+                            "UPDATE events SET catalog_state = 'active', archived_reason = NULL, archived_at = NULL,
+                               keep_missing = 0, record_version = record_version + 1 WHERE id = ?1",
                             [&id],
                         )?;
+                        tx.execute("DELETE FROM temp.unavailable_events WHERE event_id = ?1", [&id])?;
                         db::bump_decision(&tx)?;
                     }
                     // เพิ่มโฟลเดอร์เดิมอีกครั้งพร้อมเลือกรวม RAW = กิจกรรมเดิมรวม RAW ตั้งแต่นี้ (ไม่มีทางกลับ — ไม่ลบรูปที่นำเข้าแล้ว)

@@ -195,6 +195,16 @@ export interface EventArchiveResult {
   photoCount: number;
 }
 
+/** ผลของการตรวจโฟลเดอร์ของทุกกิจกรรม (`sync_source_availability`) */
+export interface SourceSync {
+  /** กิจกรรมที่รอบนี้นำออกจากคลังเพราะโฟลเดอร์ถูกลบ */
+  removed: { eventId: Id; title: string }[];
+  /** กิจกรรมที่เคยถูกนำออกเพราะโฟลเดอร์ถูกลบ และรอบนี้นำกลับเพราะโฟลเดอร์กลับมา */
+  restored: { eventId: Id; title: string }[];
+  /** กิจกรรมในคลังที่โฟลเดอร์เปิดไม่ได้ตอนนี้ */
+  unavailableCount: number;
+}
+
 export interface RemoveMissingResult {
   /** รูปที่ไม่พบไฟล์ ถูกนำออกจากคลัง */
   removed: number;
@@ -262,10 +272,15 @@ export interface EventSummary {
   coverFileMissing: boolean;
   /** โฟลเดอร์ต้นทางเข้าถึงได้ ณ เวลาที่ถาม */
   sourceAvailable: boolean;
+  /** โฟลเดอร์เปิดไม่ได้และยืนยันไม่ได้ว่าถูกลบ: ไดรฟ์ไม่ได้ต่อ หรือตรวจไม่ได้ · `false` ทั้งที่โฟลเดอร์ไม่พร้อม = โฟลเดอร์ไม่อยู่ที่เดิมแล้ว */
+  sourceOffline: boolean;
   /** รูปที่การตรวจครั้งล่าสุดไม่พบไฟล์ (ยังอยู่ในคลัง — นำออกได้ด้วย `remove_missing_photos`) */
   unavailablePhotoCount: number;
   /** กิจกรรมถูกนำออกจากคลัง (มีเฉพาะในรายการ `list_events` ที่ขอ archived) */
   archived: boolean;
+  /** `folder_deleted` = แอปนำออกเองเพราะโฟลเดอร์ถูกลบ (โฟลเดอร์กลับมา แอปนำกลับเอง) · null = ผู้ใช้นำออกเอง หรืออยู่ในคลัง */
+  archivedReason: 'folder_deleted' | null;
+  archivedAt: string | null;
   /** ป้ายของกิจกรรม เรียงตามชื่อ */
   tags: EventTag[];
   folderPath: string;
@@ -1177,6 +1192,8 @@ export interface ReviewOverview {
   unexaminedFaceCount: number;
   /** รูปในขอบเขตที่ยังไม่ได้วิเคราะห์ใบหน้า — คิวนี้อาจมีเพิ่มภายหลัง */
   photosPendingAnalysis: number;
+  /** กิจกรรมในขอบเขตที่โฟลเดอร์เปิดไม่ได้ตอนนี้ — ใบหน้าของกิจกรรมเหล่านี้ไม่อยู่ในคิว */
+  hiddenEventCount: number;
 }
 
 export interface ReviewGroupFaces {
@@ -1529,6 +1546,8 @@ export interface Commands {
   list_events: [{ text?: string; archived?: boolean }, EventSummary[]];
   /** นำกิจกรรมออกจากคลัง / นำกลับ: ไม่ลบไฟล์ ไม่ลบชื่อบุคคล รูปของกิจกรรมหายจาก/กลับเข้าผลค้นหาและหน้าบุคคล */
   set_event_archived: [{ eventId: Id; archived: boolean }, EventArchiveResult];
+  /** ตรวจโฟลเดอร์ของทุกกิจกรรม: ที่ถูกลบ → นำออกจากคลังเอง · ที่กลับมา → นำกลับเอง · เขียนเฉพาะเมื่อมีอะไรเปลี่ยน */
+  sync_source_availability: [Record<string, never>, SourceSync];
   /** นำรูปที่ไม่พบไฟล์ออกจากคลัง: ตรวจดิสก์ตอนสั่ง รูปที่ยังมีไฟล์ไม่ถูกนำออก · SOURCE_UNAVAILABLE เมื่อไม่พบโฟลเดอร์ของกิจกรรม */
   remove_missing_photos: [{ eventId: Id }, RemoveMissingResult];
   get_event: [{ eventId: Id }, EventDetail];
