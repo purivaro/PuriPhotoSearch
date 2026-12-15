@@ -311,7 +311,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
       <div className="space-y-4 py-1">
         <p className="text-sm text-muted" data-testid="export-intro">
           {people
-            ? `แอปจะสร้างโฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล แล้วใส่ทุกรูปของคนนั้น${people.eventId ? 'ในกิจกรรมนี้ (อยู่ในโฟลเดอร์ชื่อกิจกรรม)' : ''} — ${formatCount(people.personIds.length)} คน รวม ${formatCount(count)} รูป เลือกขนาดและโฟลเดอร์ปลายทาง แล้วตรวจแผนก่อนเริ่ม`
+            ? `แอปจะสร้างโฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล แล้วใส่ทุกรูปของคนนั้น${people.eventId ? 'ในกิจกรรมนี้ (อยู่ในโฟลเดอร์ชื่อกิจกรรม)' : ''} — ${formatCount(people.personIds.length)} คน รวม ${formatCount(count)} สำเนา${people.personIds.length > 1 ? ' (รูปที่มีหลายคนที่เลือกมีสำเนาในโฟลเดอร์ของทุกคน)' : ''} เลือกขนาดและโฟลเดอร์ปลายทาง แล้วตรวจแผนก่อนเริ่ม`
             : `เลือกขนาดและโฟลเดอร์ที่จะวางสำเนาของ ${formatCount(count)} รูปที่เลือก แอปจะแสดงแผนให้ตรวจก่อนเริ่ม`}
         </p>
         <ResizePicker value={choice} onChange={setChoice} error={resizeError} {...pickerOptions} />

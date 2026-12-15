@@ -5,11 +5,11 @@ import { formatCount } from '@/lib/format';
 interface PeopleExportBarProps {
   /** จำนวนคนที่เลือกและยังแสดงอยู่ในรายการ */
   count: number;
-  /** รูปรวมของคนที่เลือก (นับตามคน — รูปที่มีหลายคนถูกนับในทุกคน เพราะมีสำเนาในโฟลเดอร์ของทุกคน) */
+  /** จำนวนสำเนาที่จะได้ = ผลรวมจำนวนรูปของแต่ละคน (รูปที่มีหลายคนที่เลือกมีสำเนาในโฟลเดอร์ของทุกคน จึงไม่ใช่จำนวนรูปไม่ซ้ำ) */
   photoCount: number;
   /** จำนวนคนที่แสดงอยู่ตามตัวกรอง */
   visibleCount: number;
-  /** ต่อท้ายจำนวนรูป เช่น "ในงานนี้" */
+  /** ขอบเขตของรูป เช่น "ในงานนี้" (ว่าง = ทุกรูปของคนนั้น) */
   scope?: string;
   onSelectVisible: () => void;
   onClear: () => void;
@@ -26,8 +26,8 @@ export function PeopleExportBar({ count, photoCount, visibleCount, scope = '', o
           <p className="text-[15px] font-bold text-ink" aria-live="polite" data-testid="people-selection-count">
             เลือก {formatCount(count)} คน
           </p>
-          <p className="text-[13px] text-muted">
-            รวม {formatCount(photoCount)} รูป{scope} · ส่งออกได้โฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล
+          <p className="text-[13px] text-muted" title="รูปที่มีหลายคนที่เลือก มีสำเนาในโฟลเดอร์ของทุกคน" data-testid="people-selection-note">
+            ส่งออกรูปของแต่ละคน{scope} ได้โฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล · รวม {formatCount(photoCount)} สำเนา
           </p>
         </div>
         {count < visibleCount && (
