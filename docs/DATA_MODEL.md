@@ -25,7 +25,7 @@ debug build ที่ตั้ง `PURI_DATA_DIR` จะใช้โฟลเด
 | คลัง | `meta` | `library_id`, `name`, `created_at`, `data_revision` |
 | แหล่งรูป | `sources` | โฟลเดอร์ที่ผู้ใช้เลือก (หนึ่งแถวต่อ path), โหมดนำเข้า, ความตั้งใจติดตาม/วิเคราะห์ |
 | | `event_source_bindings` | กิจกรรม ↔ ขอบเขตโฟลเดอร์; `recursive = 0` คือ "รูปที่วางตรงโฟลเดอร์แม่" · `include_raw` (v9) = นำไฟล์ RAW เข้าด้วย ([DECISIONS.md](DECISIONS.md) ข้อ 25) |
-| กิจกรรม | `events` | ชื่อ, วันกิจกรรม (ISO ค.ศ.) + ที่มา, ปก, หมายเหตุ, `record_version` · `archived_reason` / `archived_at` (v13 — เตรียมไว้ ยังไม่มีโค้ดใช้ · [DECISIONS.md](DECISIONS.md) ข้อ 67) |
+| กิจกรรม | `events` | ชื่อ, วันกิจกรรม (ISO ค.ศ.) + ที่มา, ปก, หมายเหตุ, `record_version` · `archived_reason` (`folder_deleted` = แอปนำออกเองเพราะโฟลเดอร์ถูกลบ) / `archived_at` / `keep_missing` (ผู้ใช้นำกลับเองทั้งที่โฟลเดอร์ไม่อยู่ — แอปไม่นำออกซ้ำ) (v13 · [DECISIONS.md](DECISIONS.md) ข้อ 68) · กิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้อยู่ใน `temp.unavailable_events` (ไม่เก็บลงไฟล์คลัง) |
 | | `event_tags`, `event_tag_links` (v13) | ป้ายกิจกรรมที่ผู้ใช้ตั้ง: ชื่อ (ไม่ซ้ำด้วย `name_key`) + ชื่อสีจากชุดสีของแอป · กิจกรรม ↔ ป้าย หลายต่อหลาย ลบฝั่งใดแถวเชื่อมหายตาม — ข้อ 67 |
 | รูป | `photos` | file instance หนึ่งตำแหน่ง; ชี้ `current_revision_id` |
 | | `photo_locations` | ตำแหน่งที่ใช้งานอยู่ (หนึ่งต่อรูป), ชื่อไฟล์ + คีย์ค้นหา, `available` |

@@ -98,10 +98,15 @@ export function EventCover({
 }
 
 /** ป้ายที่มุมล่างซ้ายของภาพปก (มุมบนเป็นของช่องเลือกและเมนู): โฟลเดอร์ต้นทางเข้าถึงไม่ได้ตอนนี้ (ถูกลบ ย้าย หรือไดรฟ์ถอดอยู่) */
-export function SourceMissingBadge() {
+/** `offline` = ไดรฟ์ไม่ได้ต่อ (หรือตรวจไม่ได้) — ไม่อย่างนั้นคือโฟลเดอร์ไม่อยู่ที่เดิมแล้ว (DECISIONS ข้อ 68) */
+export function SourceMissingBadge({ offline = false }: { offline?: boolean }) {
   return (
-    <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[12px] font-semibold text-white" data-testid="event-source-missing">
-      <CloudOff className="size-3.5" aria-hidden /> โฟลเดอร์ไม่พร้อม
+    <span
+      className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[12px] font-semibold text-white"
+      data-testid="event-source-missing"
+      data-offline={offline || undefined}
+    >
+      <CloudOff className="size-3.5" aria-hidden /> {offline ? 'ไดรฟ์ไม่ได้ต่อ' : 'ไม่พบโฟลเดอร์'}
     </span>
   );
 }
@@ -149,7 +154,7 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
             emptyLabel={event.photoCount === 0 ? 'ยังไม่มีรูป' : 'กำลังเตรียมภาพปก'}
             className="transition-transform duration-300 group-hover:scale-[1.02]"
           />
-          {!event.sourceAvailable ? <SourceMissingBadge /> : hasMissingPhotos(event) && <PhotosMissingBadge />}
+          {!event.sourceAvailable ? <SourceMissingBadge offline={event.sourceOffline} /> : hasMissingPhotos(event) && <PhotosMissingBadge />}
         </div>
         <div className="px-4 pt-3 pb-3.5">
           <div className="flex items-start justify-between gap-2">

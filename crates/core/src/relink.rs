@@ -231,6 +231,9 @@ pub fn commit(app: &App, event_id: &str, new_folder: &str, include_siblings: boo
             }
             relinked += p.moves.len();
             unresolved += p.summary.photos - p.moves.len();
+            // โฟลเดอร์เปิดได้แล้ว: เลิกสถานะ "เก็บไว้ทั้งที่โฟลเดอร์ไม่อยู่" และกลับเข้าคิวตรวจสอบใบหน้า (DECISIONS ข้อ 68)
+            tx.execute("UPDATE events SET keep_missing = 0 WHERE id = ?1", [&p.summary.event_id])?;
+            tx.execute("DELETE FROM temp.unavailable_events WHERE event_id = ?1", [&p.summary.event_id])?;
         }
         // โฟลเดอร์แม่ของแหล่งรูป: ย้ายตามเมื่อกิจกรรมทุกงานของแหล่งนี้อยู่ใต้ตำแหน่งใหม่แล้ว
         let source_id = &all[0].source_id;
@@ -264,8 +267,10 @@ pub fn commit(app: &App, event_id: &str, new_folder: &str, include_siblings: boo
         )?;
         let data_revision = db::bump_revision(&tx)?;
         tx.commit()?;
+        // คิวตรวจสอบที่คิดไว้ตอนโฟลเดอร์ยังเปิดไม่ได้ ไม่มีใบหน้าของกิจกรรมเหล่านี้
+        *app.review_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
         RelinkResult { events: all.len(), photos_relinked: relinked, photos_unresolved: unresolved, data_revision }
     };
-    app.notify(&["events", "photos"]);
+    app.notify(&["events", "photos", "people"]);
     Ok(result)
 }

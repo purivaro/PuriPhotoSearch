@@ -81,7 +81,7 @@ export function EventSelectionBar({
   /** กิจกรรมที่เลือกและยังแสดงอยู่ในรายการ */
   selected: EventSummary[];
   visibleCount: number;
-  /** กิจกรรมที่แสดงอยู่และโฟลเดอร์ไม่พร้อม */
+  /** กิจกรรมที่แสดงอยู่และไม่พบโฟลเดอร์ (ไม่นับที่ไดรฟ์ไม่ได้ต่อ — ไม่ใช่ของที่ควรนำออก) */
   missingCount: number;
   onSelectVisible: () => void;
   onSelectMissing: () => void;
@@ -157,7 +157,7 @@ export function EventSelectionBar({
             เลือก {formatCount(selected.length)} กิจกรรม
           </p>
           <p className="text-[13px] text-muted">
-            รวม {formatCount(photoCount)} รูป{missingSelected > 0 ? ` · โฟลเดอร์ไม่พร้อม ${formatCount(missingSelected)} กิจกรรม` : ''}
+            รวม {formatCount(photoCount)} รูป{missingSelected > 0 ? ` · เปิดโฟลเดอร์ไม่ได้ ${formatCount(missingSelected)} กิจกรรม` : ''}
           </p>
         </div>
         {selected.length < visibleCount && (
@@ -167,7 +167,7 @@ export function EventSelectionBar({
         )}
         {missingCount > missingSelected && (
           <Button size="sm" variant="ghost" icon={<CloudOff className="size-4" aria-hidden />} onClick={onSelectMissing} data-testid="event-select-missing">
-            เลือกที่โฟลเดอร์ไม่พร้อม ({formatCount(missingCount)})
+            เลือกที่ไม่พบโฟลเดอร์ ({formatCount(missingCount)})
           </Button>
         )}
         <Button size="sm" icon={<X className="size-4" aria-hidden />} onClick={onClear} data-testid="event-selection-clear">
@@ -207,7 +207,7 @@ export function EventSelectionBar({
                 <li key={event.id} className="flex items-baseline justify-between gap-3">
                   <span className="min-w-0 truncate">{event.title}</span>
                   <span className="shrink-0 text-muted">
-                    {formatCount(event.photoCount)} รูป{event.sourceAvailable ? '' : ' · โฟลเดอร์ไม่พร้อม'}
+                    {formatCount(event.photoCount)} รูป{event.sourceAvailable ? '' : event.sourceOffline ? ' · ไดรฟ์ไม่ได้ต่อ' : ' · ไม่พบโฟลเดอร์'}
                   </span>
                 </li>
               ))}
@@ -230,7 +230,7 @@ export function EventSelectionBar({
             <li>ถ้าไฟล์กลับมาที่เดิม กด “ตรวจรูปใหม่” ในกิจกรรมนั้น รูปจะกลับเข้าคลังพร้อมชื่อบุคคลเดิม</li>
             {missingSelected > 0 && (
               <li data-testid="event-bulk-remove-missing-skipped">
-                <b>ข้าม {formatCount(missingSelected)} กิจกรรมที่โฟลเดอร์ไม่พร้อม</b> — แยกไม่ออกว่ารูปถูกลบหรือไดรฟ์ไม่ได้ต่ออยู่
+                <b>ข้าม {formatCount(missingSelected)} กิจกรรมที่เปิดโฟลเดอร์ไม่ได้</b> — แยกไม่ออกว่ารูปถูกลบหรือไดรฟ์ไม่ได้ต่ออยู่
               </li>
             )}
           </ul>

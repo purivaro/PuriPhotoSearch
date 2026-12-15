@@ -93,6 +93,13 @@ export function ReviewPage() {
             {overview.data.unnamedFaceCount > 0 ? `มี ${formatCount(overview.data.unnamedFaceCount)} ใบหน้าที่ยังไม่มีชื่อในขอบเขตนี้` : 'ไม่มีใบหน้าที่รอตั้งชื่อในขอบเขตนี้'}
           </p>
         )}
+        {overview.data && overview.data.hiddenEventCount > 0 && (
+          <p className="basis-full text-[13.5px] text-muted" data-testid="review-hidden-events">
+            {eventId
+              ? 'โฟลเดอร์ของกิจกรรมนี้เปิดไม่ได้ตอนนี้ (ไดรฟ์ไม่ได้ต่อ หรือไม่พบโฟลเดอร์) ใบหน้าของกิจกรรมนี้จึงไม่อยู่ในคิว — เปิดได้เมื่อไรจะกลับมาเอง'
+              : `ไม่รวมใบหน้าของ ${formatCount(overview.data.hiddenEventCount)} กิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้ (ไดรฟ์ไม่ได้ต่อ หรือไม่พบโฟลเดอร์) — เปิดได้เมื่อไรจะกลับมาในคิวเอง`}
+          </p>
+        )}
       </div>
 
       {face && face.state !== 'ready' && <FaceModelNotice className="mb-5 max-w-[860px]" />}

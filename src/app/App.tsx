@@ -24,6 +24,7 @@ import { UpdateDialog } from '@/features/update/UpdateDialog';
 import { useUpdateRuntime } from '@/features/update/updates';
 import { onFolderDropped } from '@/lib/ipc/client';
 import { isMac } from '@/lib/platform';
+import { useSourceSync } from '@/features/events/useSourceSync';
 import { useJobWatcher, useSummary } from '@/lib/queries';
 import { resolveTheme, useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
@@ -65,6 +66,7 @@ function Boot() {
 /** ส่วนที่ต้องอยู่ใน router: เฝ้างาน, แป้นลัดทั้งแอป, รับโฟลเดอร์ที่ลากมาวาง, ตรวจรุ่นใหม่ของแอป */
 function AppRuntime() {
   useJobWatcher();
+  useSourceSync();
   useUpdateRuntime();
   const startImport = useStartImport();
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);

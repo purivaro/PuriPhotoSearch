@@ -19,7 +19,10 @@ CREATE TABLE event_tag_links (
 ) WITHOUT ROWID;
 CREATE INDEX ix_event_tag_links_tag ON event_tag_links(tag_id);
 
--- 2) กิจกรรมที่ถูกนำออกจากคลัง: ใครนำออก และเมื่อไร — สำหรับงาน "นำกิจกรรมที่โฟลเดอร์ถูกลบออกเอง" (ยังไม่มีโค้ดใช้ในรุ่นที่เพิ่มคอลัมน์นี้)
---    archived_reason: NULL = ผู้ใช้นำออกเอง (รวมที่นำออกก่อน v13) · 'folder_deleted' = แอปนำออกเองเพราะโฟลเดอร์ถูกลบ (โฟลเดอร์กลับมา แอปนำกลับให้เอง)
+-- 2) กิจกรรมที่โฟลเดอร์ถูกลบ: แอปนำออกจากคลังให้เอง และนำกลับเองเมื่อโฟลเดอร์กลับมา (DECISIONS ข้อ 68)
+--    archived_reason: NULL = ผู้ใช้นำออกเอง (รวมที่นำออกก่อน v13) · 'folder_deleted' = แอปนำออกเองเพราะโฟลเดอร์ถูกลบ
+--    archived_at: เวลาที่นำออก (NULL = นำออกก่อน v13 หรืออยู่ในคลัง)
+--    keep_missing: 1 = ผู้ใช้นำกิจกรรมกลับเข้าคลังเองทั้งที่โฟลเดอร์ยังไม่อยู่ → แอปไม่นำออกเองซ้ำ (กลับเป็น 0 เมื่อโฟลเดอร์กลับมา)
 ALTER TABLE events ADD COLUMN archived_reason TEXT CHECK (archived_reason IN ('folder_deleted'));
 ALTER TABLE events ADD COLUMN archived_at TEXT;
+ALTER TABLE events ADD COLUMN keep_missing INTEGER NOT NULL DEFAULT 0 CHECK (keep_missing IN (0, 1));

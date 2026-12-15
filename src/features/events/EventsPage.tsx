@@ -9,7 +9,7 @@ import { inRange, monthRange, todayIso, yearRange, type DateRange } from '@/comp
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
 import { Select, TextInput } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
-import { formatCount, formatThaiDate } from '@/lib/format';
+import { formatCount, formatInstant, formatThaiDate } from '@/lib/format';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { useEventTags, useEvents, useRemovedEvents } from '@/lib/queries';
 import { EventSelectionBar } from './BulkRemove';
@@ -104,7 +104,9 @@ export function EventsPage() {
   // เลือกหลายกิจกรรมเพื่อนำออกพร้อมกัน (DECISIONS ข้อ 62) — นับเฉพาะกิจกรรมที่แสดงอยู่: ค้นหรือเปลี่ยนมุมมองแล้วการ์ดที่มองไม่เห็นไม่ถูกแตะ
   const [picked, setPicked] = useState<ReadonlySet<Id>>(new Set());
   const selected = visible.filter((event) => picked.has(event.id));
-  const missing = visible.filter((event) => !event.sourceAvailable);
+  // โฟลเดอร์เปิดไม่ได้: ไดรฟ์ไม่ได้ต่อ (ไม่ต้องทำอะไร) แยกจากโฟลเดอร์ที่ไม่อยู่ที่เดิมแล้ว (กิจกรรมที่ผู้ใช้นำกลับมาเก็บไว้เอง — DECISIONS ข้อ 68)
+  const offline = visible.filter((event) => !event.sourceAvailable && event.sourceOffline);
+  const missing = visible.filter((event) => !event.sourceAvailable && !event.sourceOffline);
   const filesMissing = visible.filter(hasMissingPhotos);
   const toggle = (id: Id) =>
     setPicked((current) => {
@@ -136,7 +138,10 @@ export function EventsPage() {
   if (showRemoved) {
     return (
       <Page>
-        <PageHeader title="กิจกรรมที่นำออก" subtitle="กิจกรรมที่นำออกจากคลัง ไฟล์ในเครื่องไม่ถูกลบ และชื่อบุคคลบนรูปถูกเก็บไว้" />
+        <PageHeader
+          title="กิจกรรมที่นำออก"
+          subtitle="นำออกเอง หรือแอปนำออกให้เมื่อโฟลเดอร์ถูกลบ · ไม่มีไฟล์ใดถูกลบ ชื่อบุคคลยังอยู่"
+        />
         <div className="mb-4">
           <Button icon={<ArrowLeft className="size-4" aria-hidden />} onClick={() => setShowRemoved(false)} data-testid="events-removed-back">
             กลับไปกิจกรรมในคลัง
@@ -223,6 +228,14 @@ export function EventsPage() {
         />
       )}
       {!libraryEmpty && <TagFilterRow selected={tagIds} untagged={untaggedOn} onChange={setTagFilter} />}
+      {offline.length > 0 && selected.length === 0 && (
+        <InlineNotice tone="warn" icon={<CloudOff aria-hidden />} className="mb-4">
+          <span data-testid="events-offline-notice">
+            <span className="font-semibold">{formatCount(offline.length)} กิจกรรมอยู่ในไดรฟ์ที่ไม่ได้ต่ออยู่</span> — ไม่ต้องทำอะไร ต่อไดรฟ์แล้วใช้ได้ตามเดิม ·
+            ระหว่างนี้ยังดูภาพย่อและค้นหาได้ ส่วนใบหน้าของกิจกรรมเหล่านี้ไม่ขึ้นในหน้าตรวจสอบใบหน้า
+          </span>
+        </InlineNotice>
+      )}
       {missing.length > 0 && selected.length === 0 && (
         <InlineNotice
           tone="warn"
@@ -235,8 +248,8 @@ export function EventsPage() {
           }
         >
           <span data-testid="events-missing-notice">
-            <span className="font-semibold">โฟลเดอร์ของ {formatCount(missing.length)} กิจกรรมไม่พร้อม</span> — ถ้าลบโฟลเดอร์ไปแล้ว เลือกแล้วนำออกจากคลังพร้อมกันได้ · ถ้าอยู่ในไดรฟ์ที่ถอดไว้
-            ไม่ต้องทำอะไร ต่อกลับแล้วใช้ได้ตามเดิม
+            <span className="font-semibold">ไม่พบโฟลเดอร์ของ {formatCount(missing.length)} กิจกรรม</span> — โฟลเดอร์ถูกลบหรือย้ายไปแล้ว · เลือกแล้วนำออกจากคลังพร้อมกันได้
+            หรือเปิดกิจกรรมเพื่อระบุตำแหน่งใหม่ของโฟลเดอร์
           </span>
         </InlineNotice>
       )}
@@ -415,8 +428,10 @@ function RemovedEventRow({ event }: { event: EventSummary }) {
   const qc = useQueryClient();
   const restore = useMutation({ mutationFn: () => restoreEvent(qc, event.id, event.title) });
   const date = formatThaiDate(event.eventDate);
+  const auto = event.archivedReason === 'folder_deleted';
+  const removedOn = formatInstant(event.archivedAt);
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-line bg-surface p-3 shadow-card" data-testid="removed-event" data-event-id={event.id}>
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-line bg-surface p-3 shadow-card" data-testid="removed-event" data-auto={auto || undefined} data-event-id={event.id}>
       <div className="aspect-[3/2] w-[120px] shrink-0 overflow-hidden rounded-lg bg-sunken">
         <EventCover photoId={event.coverPhotoId} version={event.coverVersion} focus={event.coverFocus} boxAspect={3 / 2} className="opacity-80" />
       </div>
@@ -431,8 +446,14 @@ function RemovedEventRow({ event }: { event: EventSummary }) {
             <ImageIcon className="size-4" aria-hidden />
             {formatCount(event.photoCount)} รูป
           </span>
-          <span>{event.sourceAvailable ? 'โฟลเดอร์ยังอยู่ในเครื่อง' : 'ไม่พบโฟลเดอร์ในเครื่อง'}</span>
+          <span>{event.sourceAvailable ? 'โฟลเดอร์ยังอยู่ในเครื่อง' : event.sourceOffline ? 'ไดรฟ์ไม่ได้ต่ออยู่' : 'ไม่พบโฟลเดอร์ในเครื่อง'}</span>
         </p>
+        {auto && (
+          <p className="mt-1 text-[13px] text-muted" data-testid="removed-event-reason">
+            แอปนำออกให้{removedOn ? `เมื่อ ${removedOn}` : ''} เพราะโฟลเดอร์ถูกลบหรือย้ายไปแล้ว · โฟลเดอร์กลับมาที่เดิมเมื่อไร กลับเข้าคลังเอง ·
+            ย้ายโฟลเดอร์ไปที่อื่น: นำกลับเข้าคลัง แล้วเปิดกิจกรรมเพื่อระบุตำแหน่งใหม่
+          </p>
+        )}
         {event.folderPath && (
           <p className="mt-0.5 truncate text-[12.5px] text-faint" title={event.folderPath}>
             {event.folderPath}

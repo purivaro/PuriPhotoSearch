@@ -534,7 +534,7 @@ function PersonEvents({ person }: { person: PersonDetail }) {
             >
               <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
                 <EventCover photoId={event.coverPhotoId} version={event.coverVersion} focus={event.coverFocus} />
-                {summary && !summary.sourceAvailable ? <SourceMissingBadge /> : filesMissing && <PhotosMissingBadge />}
+                {summary && !summary.sourceAvailable ? <SourceMissingBadge offline={summary.sourceOffline} /> : filesMissing && <PhotosMissingBadge />}
               </div>
               <div className="px-4 py-3">
                 <h3 className="truncate text-[16px] font-bold text-ink">{event.title}</h3>

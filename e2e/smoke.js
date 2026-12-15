@@ -1412,6 +1412,50 @@
     expect(text(saved).includes('PuriPhotoSearch-diagnostics-'), `ตำแหน่งไฟล์ที่บันทึก: ${text(saved)}`);
     await stage('help', { events: eventTitles.length });
 
+    // ── โฟลเดอร์ของกิจกรรมถูกลบ (DECISIONS ข้อ 68): กลับมาที่หน้าต่าง → แอปนำกิจกรรมออกจากคลังเองและแจ้ง → "ดูรายการ" → รายการบอกเหตุผล
+    //    → โฟลเดอร์กลับมาที่เดิม → กลับเข้าคลังเองพร้อมรูปและป้ายเดิม · โฟลเดอร์ถูกคืนชื่อเดิมก่อนจบ (ตัวรันตรวจว่าโฟลเดอร์ต้นฉบับไม่ถูกแตะ)
+    {
+      const events = await rpc('list_events', {});
+      const leaf = (e) => e.sourceAvailable && e.photoCount > 0 && !events.some((o) => o.id !== e.id && o.folderPath.startsWith(e.folderPath));
+      const target = events.find((e) => leaf(e) && e.tags.length > 0) ?? events.find(leaf);
+      const tagNames = (e) => e.tags.map((t) => t.name).join();
+      const toastWith = (part) => all('[data-sonner-toast]').find((t) => text(t).includes(part));
+      // การตรวจเกิดเมื่อกลับมาที่หน้าต่าง (ไม่ถี่กว่า 5 วินาที): ส่งสัญญาณซ้ำจนรอบตรวจถัดไปทำงาน
+      const afterFocus = (find) => () => {
+        window.dispatchEvent(new Event('focus'));
+        return find();
+      };
+      const unnamedBefore = (await rpc('get_library_summary', {})).unnamedFaceCount;
+      expect(await invoke('e2e_hide_file', { path: target.folderPath, hidden: true }), `ซ่อนโฟลเดอร์ของ “${target.title}” เพื่อจำลองโฟลเดอร์ที่ถูกลบ`);
+      // แถบแจ้งของการนำออกด้วยมือ (ขั้นก่อนหน้า) ขึ้นต้นเหมือนกัน: ของแอปบอกเหตุว่าโฟลเดอร์ถูกลบ
+      const autoRemoved = () => all('[data-sonner-toast]').find((t) => text(t).includes(`นำ “${target.title}” ออกจากคลังแล้ว`) && text(t).includes('โฟลเดอร์ถูกลบหรือย้ายไปแล้ว'));
+      const removedToast = await waitFor(afterFocus(autoRemoved), 'แถบแจ้งว่าแอปนำกิจกรรมออกเอง', 30000);
+      expect(text(removedToast).includes('กิจกรรมที่นำออก') && text(removedToast).includes('ไม่มีไฟล์ใดถูกแตะ'), `แถบแจ้งบอกทางนำกลับ: ${text(removedToast)}`);
+      expect(!(await rpc('list_events', {})).some((e) => e.id === target.id), 'กิจกรรมไม่อยู่ในคลังแล้ว');
+      const archived = (await rpc('list_events', { archived: true })).find((e) => e.id === target.id);
+      expect(archived?.archivedReason === 'folder_deleted' && archived.archivedAt && !archived.sourceAvailable && !archived.sourceOffline, `เหตุที่นำออก: ${JSON.stringify(archived)}`);
+      await click(all('button', removedToast).find((b) => text(b) === 'ดูรายการ'), 'ดูรายการ');
+      const row = await waitFor(() => tids('removed-event').find((r) => r.dataset.eventId === target.id), 'แถวของกิจกรรมในรายการที่นำออก');
+      expect(text(tid('removed-event-reason', row) ?? row).includes('แอปนำออกให้'), `แถวบอกว่าแอปนำออกให้: ${text(row)}`);
+      await stage('source-deleted', { title: target.title });
+
+      expect(await invoke('e2e_hide_file', { path: target.folderPath, hidden: false }), 'คืนโฟลเดอร์ที่ซ่อนไว้');
+      await waitFor(afterFocus(() => toastWith(`พบโฟลเดอร์ของ “${target.title}” อีกครั้ง`)), 'แถบแจ้งว่านำกิจกรรมกลับเข้าคลัง', 30000);
+      const back = (await rpc('list_events', {})).find((e) => e.id === target.id);
+      expect(
+        back?.sourceAvailable && back.photoCount === target.photoCount && tagNames(back) === tagNames(target) && back.archivedReason === null,
+        `กิจกรรมกลับเข้าคลังพร้อมรูปและป้ายเดิม: ${JSON.stringify(back)}`,
+      );
+      expect((await rpc('get_library_summary', {})).unnamedFaceCount === unnamedBefore, 'จำนวนใบหน้าที่ยังไม่มีชื่อกลับมาเท่าเดิม');
+      await waitFor(() => !tids('removed-event').some((r) => r.dataset.eventId === target.id), 'แถวหายจากรายการที่นำออก');
+      location.hash = '#/events';
+      await waitFor(() => tids('event-card').some((c) => c.dataset.eventId === target.id), 'การ์ดของกิจกรรมกลับมาในหน้ากิจกรรม');
+      await stage('source-restored', { tags: tagNames(back) });
+      // ขั้นถัดไปต้องเปิดหน้ากิจกรรมใหม่ (รายการโหลดใหม่ตอนเปิดหน้า): ออกจากหน้านี้ก่อน
+      location.hash = '#/help';
+      await waitFor(() => location.hash === '#/help' && tids('event-card').length === 0, 'ออกจากหน้ากิจกรรม');
+    }
+
     // ── ไฟล์รูปถูกลบโดยโฟลเดอร์ยังอยู่ (DECISIONS ข้อ 62): การ์ดมีป้าย "มีรูปที่ไฟล์หาย" + แถบเตือน → เลือก → "นำรูปที่หายออก…" → การ์ดได้ปกใหม่ทันที
     // อยู่ท้ายสุดของเทสต์ เพราะทำให้คลังมีรูปน้อยลงหนึ่งรูป · ไฟล์ถูกคืนที่เดิมตอนจบ (ตัวรันตรวจว่าโฟลเดอร์ต้นฉบับไม่ถูกแตะ)
     {

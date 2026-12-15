@@ -1,5 +1,6 @@
 //! กิจกรรม รูป และการค้นหา (Blueprint หมวด 11)
 
+use crate::availability::FolderState;
 use crate::error::{AppError, Result};
 use crate::faces::{self, FaceBox};
 use crate::jobs::{self, JobSnapshot, ACTIVE_STATES};
@@ -79,7 +80,7 @@ pub fn library_summary(conn: &Connection) -> Result<LibrarySummary> {
             "SELECT COUNT(*) FROM faces f
              JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
              JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
-             WHERE f.status = 'active'
+             WHERE f.status = 'active' AND e.id NOT IN (SELECT event_id FROM temp.unavailable_events)
                AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)",
             [],
             |r| r.get(0),
@@ -109,10 +110,16 @@ pub struct EventSummary {
     /// โฟลเดอร์ยังเปิดได้ แต่ไฟล์ของรูปปกไม่อยู่ที่เดิมแล้ว (ตรวจสด) — สัญญาณว่ารูปในโฟลเดอร์ถูกลบหรือย้ายบางส่วน
     pub cover_file_missing: bool,
     pub source_available: bool,
+    /// โฟลเดอร์เปิดไม่ได้ และยืนยันไม่ได้ว่าถูกลบ: ไดรฟ์ไม่ได้ต่อ หรือตรวจไม่ได้ (ตรวจสด — DECISIONS ข้อ 68)
+    /// `false` ทั้งที่โฟลเดอร์ไม่พร้อม = ไดรฟ์ต่ออยู่และโฟลเดอร์ไม่อยู่ที่เดิมแล้ว
+    pub source_offline: bool,
     /// รูปที่การตรวจครั้งล่าสุดไม่พบไฟล์ (ยังอยู่ในคลัง — นำออกได้ด้วย `remove_missing_photos`)
     pub unavailable_photo_count: i64,
     /// กิจกรรมถูกนำออกจากคลัง (อยู่เฉพาะในรายการ "กิจกรรมที่นำออก")
     pub archived: bool,
+    /// เหตุที่ถูกนำออก: `folder_deleted` = แอปนำออกเองเพราะโฟลเดอร์ถูกลบ · None = ผู้ใช้นำออกเอง หรืออยู่ในคลัง
+    pub archived_reason: Option<String>,
+    pub archived_at: Option<String>,
     /// ป้ายของกิจกรรม เรียงตามชื่อ (DECISIONS ข้อ 67)
     pub tags: Vec<crate::tags::EventTag>,
     pub folder_path: String,
@@ -185,7 +192,8 @@ fn event_select(archived: bool) -> String {
               JOIN photo_locations l ON l.photo_id = p.id
               WHERE ep.event_id = e.id AND p.catalog_state = 'active' AND l.available = 0),
            e.catalog_state = 'archived',
-           (SELECT l.os_path FROM photo_locations l WHERE l.photo_id = {cover})
+           (SELECT l.os_path FROM photo_locations l WHERE l.photo_id = {cover}),
+           e.archived_reason, e.archived_at
          FROM events e WHERE e.catalog_state = '{state}'",
         total = count(""),
         ready = count(" AND r.thumbnail_status = 'ready'"),
@@ -197,7 +205,8 @@ fn event_select(archived: bool) -> String {
 fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)> {
     let folder_path: String = r.get(8)?;
     // ตรวจสด: ไดรฟ์หลุดแล้วต่อกลับ สถานะต้องตามจริงโดยไม่ต้องสแกนใหม่
-    let source_available = !folder_path.is_empty() && Path::new(&folder_path).is_dir();
+    let source = crate::availability::classify(Path::new(&folder_path));
+    let source_available = source == FolderState::Available;
     let cover_path: Option<String> = r.get(16)?;
     Ok((
         EventSummary {
@@ -215,8 +224,11 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
             // โฟลเดอร์ไม่อยู่ = ไฟล์ทุกรูปไม่อยู่ ไม่นับเป็นกรณีนี้ · ถามระบบไฟล์ไม่สำเร็จ (ไม่มีสิทธิ์) ≠ ไม่มีไฟล์
             cover_file_missing: source_available && cover_path.is_some_and(|p| file_gone(&p)),
             source_available,
+            source_offline: source == FolderState::Offline,
             unavailable_photo_count: r.get(14)?,
             archived: r.get(15)?,
+            archived_reason: r.get(17)?,
+            archived_at: r.get(18)?,
             tags: vec![],
             folder_path,
             active_job_id: r.get(9)?,
@@ -375,13 +387,18 @@ pub fn set_event_archived(app: &App, event_id: &str, archived: bool) -> Result<E
             .optional()?
             .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
         if was != archived {
+            // ผู้ใช้สั่งเอง: ไม่มีเหตุของแอป (กิจกรรมที่แอปนำออกเพราะโฟลเดอร์ถูกลบ แล้วผู้ใช้นำกลับ ก็ไม่เหลือเหตุนั้น)
             tx.execute(
-                "UPDATE events SET catalog_state = ?2, record_version = record_version + 1 WHERE id = ?1",
-                params![event_id, if archived { "archived" } else { "active" }],
+                "UPDATE events SET catalog_state = ?2, archived_reason = NULL, archived_at = ?3,
+                   record_version = record_version + 1 WHERE id = ?1",
+                params![event_id, if archived { "archived" } else { "active" }, archived.then(util::now)],
             )?;
             if archived {
                 // งานเบื้องหลังของกิจกรรมที่ออกจากคลังไม่ต้องทำต่อ (ส่วนที่ทำเสร็จแล้วยังอยู่)
                 jobs::cancel_for_event(&tx, event_id)?;
+            } else {
+                // นำกลับทั้งที่โฟลเดอร์ยังไม่อยู่ = เก็บไว้ในคลัง แอปไม่นำออกเองซ้ำ (DECISIONS ข้อ 68)
+                crate::availability::mark_restored(&tx, event_id)?;
             }
             // จำนวนรูปของบุคคล คิวตรวจสอบ และผลจับคู่ที่ออกไปแล้วเปลี่ยนตาม
             db::bump_decision(&tx)?;

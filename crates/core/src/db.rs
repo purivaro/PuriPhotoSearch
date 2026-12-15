@@ -43,6 +43,11 @@ fn configure(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS temp.ix_ai_matches_revision ON ai_matches(revision_id, person_id);
          CREATE INDEX IF NOT EXISTS temp.ix_ai_matches_person ON ai_matches(person_id, revision_id);",
     )?;
+    // กิจกรรมในคลังที่โฟลเดอร์เปิดไม่ได้ตอนนี้ (ไดรฟ์ไม่ได้ต่อ หรือผู้ใช้เก็บไว้ทั้งที่โฟลเดอร์ไม่อยู่ — availability::sync เติม):
+    // เป็นสภาพของเครื่อง ณ ตอนนี้ ไม่ใช่ข้อมูลของคลัง จึงไม่เก็บลงไฟล์คลัง · คิวตรวจสอบใบหน้าไม่แสดงใบหน้าของกิจกรรมเหล่านี้
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS unavailable_events (event_id TEXT PRIMARY KEY) WITHOUT ROWID;",
+    )?;
     // ผลของ "ค้นด้วยใบหน้า" ไม่กี่ครั้งล่าสุด (face_search::run เติมและทิ้งชุดเก่า): token ของการค้น + รูป → ใบหน้าที่คล้ายตัวอย่างที่สุด
     // อยู่แค่ระหว่างเปิดแอป
     conn.execute_batch(

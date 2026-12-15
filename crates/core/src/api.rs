@@ -6,8 +6,8 @@
 
 use crate::error::{AppError, Result};
 use crate::{
-    ai, assets, assistant, backup, catalog, db, diagnostics, edit, export, faces, history, import, jobs, legacy, media,
-    people, platform, preset, relink, review, setup, shrink, split, tags, watermark, App,
+    ai, assets, assistant, availability, backup, catalog, db, diagnostics, edit, export, faces, history, import, jobs,
+    legacy, media, people, platform, preset, relink, review, setup, shrink, split, tags, watermark, App,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,6 +44,8 @@ enum Command {
         event_id: String,
         archived: bool,
     },
+    /// ตรวจโฟลเดอร์ของทุกกิจกรรม: ที่ถูกลบ → นำออกจากคลังเอง · ที่กลับมา → นำกลับเอง (DECISIONS ข้อ 68)
+    SyncSourceAvailability {},
     #[serde(rename_all = "camelCase")]
     RemoveMissingPhotos {
         event_id: String,
@@ -508,6 +510,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "commit_import",
     "list_events",
     "set_event_archived",
+    "sync_source_availability",
     "remove_missing_photos",
     "get_event",
     "update_event",
@@ -681,6 +684,7 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
 
         ListEvents { text, archived } => ok(catalog::list_events(&app.db(), text.as_deref(), archived)?),
         SetEventArchived { event_id, archived } => ok(catalog::set_event_archived(app, &event_id, archived)?),
+        SyncSourceAvailability {} => ok(availability::sync(app)?),
         RemoveMissingPhotos { event_id } => ok(catalog::remove_missing_photos(app, &event_id)?),
         GetEvent { event_id } => {
             review::ensure_matches(app)?;
