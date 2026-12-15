@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
-import { ChevronDown, CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, SlidersHorizontal, Sparkles, TriangleAlert, UserRoundSearch } from 'lucide-react';
+import { CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, SlidersHorizontal, Sparkles, TriangleAlert, UserRoundSearch } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
@@ -25,6 +25,7 @@ import { FILE_MANAGER } from '@/lib/platform';
 import { useFolderChooser } from '@/app/FolderChooser';
 import { CoverPickerDialog } from './CoverPicker';
 import { EventCover } from './EventCard';
+import { EventPersonSelect } from './EventPersonSelect';
 import { RelinkDialog } from './RelinkDialog';
 import { EventMoreMenu, RemoveFromLibrary } from './RemoveFromLibrary';
 
@@ -374,16 +375,17 @@ function PhotosTab({
     [event.id, personId, faceFilter, sort, editFilter, flagFilter],
   );
   const filtered = Boolean(personId) || faceFilter !== 'any' || editFilter !== 'any' || flagFilter !== 'any';
-  // งานที่มีคนมาก: แสดงเท่าที่พอดีราวสองบรรทัดก่อน ที่เหลือกดดูเพิ่ม — คนที่กำลังกรองอยู่ต้องเห็นเสมอ
-  const [allPeople, setAllPeople] = useState(false);
-  const shownPeople = allPeople ? event.people : event.people.filter((item, index) => index < PERSON_CHIP_LIMIT || item.person.id === personId);
+  // ป้ายคนเป็นทางลัดของคนแรก ๆ (ปักหมุด/รูปมากขึ้นก่อน) ไม่เกินราวหนึ่งบรรทัด — ทุกคนในงานหาได้จากช่องค้นหาบุคคล
+  const shownPeople = event.people.slice(0, PERSON_CHIP_LIMIT);
+  const morePeople = event.people.length - shownPeople.length;
 
   return (
     <div>
       <div className="mb-3.5 space-y-2.5">
-        {/* แถวป้ายคน: เรียงเต็มความกว้าง ไม่พอก็ขึ้นบรรทัดใหม่ — ตัวกรองอยู่แถวของตัวเองข้างล่าง ไม่แทรกกลางรายชื่อ */}
+        {/* แถวบุคคล: ทุกคน · ช่องค้นหาบุคคลของงานนี้ · ป้ายทางลัด — ตัวกรองอยู่แถวของตัวเองข้างล่าง ไม่แทรกกลางรายชื่อ */}
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="กรองตามบุคคลในงานนี้" data-testid="event-person-chips">
           <PersonChip active={!personId} onClick={() => onPersonChange(null)} label="ทุกคน" testId="event-person-all" />
+          {event.people.length > 0 && <EventPersonSelect people={event.people} personId={personId} onChange={onPersonChange} />}
           {shownPeople.map((item) => (
             <PersonChip
               key={item.person.id}
@@ -397,17 +399,10 @@ function PhotosTab({
             />
           ))}
           {personId && !selectedPerson && <PersonChip active onClick={() => onPersonChange(null)} label="บุคคลที่เลือกไว้ (กดเพื่อล้าง)" testId="event-person-chip" />}
-          {event.people.length > PERSON_CHIP_LIMIT && (
-            <button
-              type="button"
-              aria-expanded={allPeople}
-              onClick={() => setAllPeople((open) => !open)}
-              className="inline-flex h-10 items-center gap-1 rounded-control px-2.5 text-sm font-semibold text-action hover:bg-brand-soft"
-              data-testid="event-person-more"
-            >
-              {allPeople ? 'ย่อรายชื่อ' : `อีก ${formatCount(event.people.length - shownPeople.length)} คน`}
-              <ChevronDown className={cn('size-4 transition-transform', allPeople && 'rotate-180')} aria-hidden />
-            </button>
+          {morePeople > 0 && (
+            <span className="px-1 text-[13px] whitespace-nowrap text-muted" title="คนที่เหลืออยู่ในช่องค้นหาบุคคล" data-testid="event-person-more">
+              +{formatCount(morePeople)} คน
+            </span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2" data-testid="event-photo-filters">
@@ -491,8 +486,8 @@ function PhotosTab({
   );
 }
 
-/** จำนวนป้ายคนที่แสดงก่อนกด "อีก N คน" */
-const PERSON_CHIP_LIMIT = 16;
+/** จำนวนป้ายคนทางลัด (ราวหนึ่งบรรทัด) — คนที่เหลืออยู่ในช่องค้นหาบุคคล */
+const PERSON_CHIP_LIMIT = 6;
 
 function PersonChip({
   active,
