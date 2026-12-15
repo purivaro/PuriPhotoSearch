@@ -87,7 +87,8 @@ function typedYear(text: string): number | null {
  * รับ: 15/11/2569 · 15-11-2569 · 15.11.2569 · 15 11 2569 · 15/11/69 · 15/11/2026 · 2026-11-15 · 2569-11-15 · 15112569
  */
 export function parseTyped(input: string): string | null {
-  const text = input.trim();
+  // เลขไทย (๑๕/๑๑/๒๕๖๙) อ่านเหมือนเลขอารบิก
+  const text = input.trim().replace(/[๐-๙]/g, (digit) => String(digit.charCodeAt(0) - 0x0e50));
   const build = (year: string, month: string, day: string) => {
     const y = typedYear(year);
     return y === null ? null : toIso(y, Number(month), Number(day));

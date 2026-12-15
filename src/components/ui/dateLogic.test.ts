@@ -7,6 +7,7 @@ describe('parseTyped', () => {
       expect(parseTyped(text), text).toBe('2026-11-15');
     }
     expect(parseTyped('1/2/2569')).toBe('2026-02-01');
+    expect(parseTyped('๑๕/๑๑/๒๕๖๙')).toBe('2026-11-15');
   });
 
   it('reads a Christian year when the year is below 2400, and ISO order either way', () => {

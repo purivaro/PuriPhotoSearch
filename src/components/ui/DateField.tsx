@@ -91,11 +91,16 @@ export function DateField({ value, onChange, min, max, id, placeholder = 'วว
     setTyped(text !== undefined);
     setOpen(true);
   };
+  /** โฟกัสอยู่ในแผงหรือไม่ — ปกติไม่อยู่ (แผงไม่รับโฟกัสจากเมาส์) แต่โปรแกรมอ่านจอย้ายโฟกัสไปที่ปุ่มก่อนกดให้ */
+  const inPanel = (node: EventTarget | null) => node instanceof Node && Boolean(document.getElementById(panelId)?.contains(node));
   const closePanel = () => {
     openNow.current = false;
     setOpen(false);
     setError(null);
-    if (document.activeElement === inputRef.current) stayClosed.current = true;
+    const active = document.activeElement;
+    if (active === inputRef.current || inPanel(active)) stayClosed.current = true;
+    // ปุ่มที่ถือโฟกัสกำลังจะหายไปพร้อมแผง: คืนโฟกัสให้ช่อง (ไม่เปิดแผงซ้ำ)
+    if (inPanel(active)) inputRef.current?.focus();
   };
   const commit = (next: string) => {
     if (next !== value) onChange(next);
@@ -275,9 +280,9 @@ export function DateField({ value, onChange, min, max, id, placeholder = 'วว
               event.preventDefault();
               inputRef.current?.select();
             }}
-            onBlur={() => {
-              // หน้าต่างเสียโฟกัส (สลับแอป): ช่องยังเป็น activeElement — ไม่ถือว่าออกจากช่อง
-              if (document.activeElement === inputRef.current) return;
+            onBlur={(event) => {
+              // หน้าต่างเสียโฟกัส (สลับแอป): ช่องยังเป็น activeElement — ไม่ถือว่าออกจากช่อง · โฟกัสย้ายเข้าแผงของตัวเอง ก็ยังไม่ได้ออก
+              if (document.activeElement === inputRef.current || inPanel(event.relatedTarget)) return;
               stayClosed.current = false;
               leave();
             }}
@@ -329,10 +334,11 @@ export function DateField({ value, onChange, min, max, id, placeholder = 'วว
         </div>
 
         {mode === 'days' ? (
-          <div role="grid" aria-label={`${TH_MONTHS[view.m - 1]} ${view.y + 543}`}>
-            <div role="row" className="mb-1 grid grid-cols-7 text-center text-[12px] font-semibold text-muted">
+          // ปุ่มธรรมดาในกลุ่ม ไม่ใช้ role grid: WebKit ซ่อน gridcell ที่ไม่อยู่ใน row จากโปรแกรมอ่านจอ — ชื่อวันในสัปดาห์อยู่ในป้ายของแต่ละปุ่มแล้ว
+          <div role="group" aria-label={`${TH_MONTHS[view.m - 1]} ${view.y + 543}`}>
+            <div aria-hidden className="mb-1 grid grid-cols-7 text-center text-[12px] font-semibold text-muted">
               {TH_WEEKDAYS_ABBR.map((name, i) => (
-                <span key={name} role="columnheader" className={cn('py-1', (i === 0 || i === 6) && 'text-action')}>
+                <span key={name} className={cn('py-1', (i === 0 || i === 6) && 'text-action')}>
                   {name}
                 </span>
               ))}
@@ -347,8 +353,7 @@ export function DateField({ value, onChange, min, max, id, placeholder = 'วว
                     key={cell.iso}
                     type="button"
                     tabIndex={-1}
-                    role="gridcell"
-                    aria-selected={isSelected}
+                    aria-pressed={isSelected}
                     aria-current={isToday ? 'date' : undefined}
                     aria-label={formatWithWeekday(cell.iso)}
                     disabled={!selectable(cell.iso)}
