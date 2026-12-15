@@ -6,6 +6,7 @@ import { Aperture, Calendar, Check, CircleAlert, Folder, FolderPlus, FolderSearc
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { useStartImport, type ImportLocationState } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
+import { DateField } from '@/components/ui/DateField';
 import { EmptyState, ErrorState, InlineNotice, Spinner, StatusBadge } from '@/components/ui/Feedback';
 import { Checkbox, Switch, TextInput } from '@/components/ui/Form';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Overlay';
@@ -569,7 +570,7 @@ function DraftRow({
           <PopoverContent className="w-[260px] p-3.5">
             <label className="block text-sm font-semibold text-ink">
               วันที่กิจกรรม
-              <TextInput type="date" className="mt-1.5" value={edit.eventDate ?? ''} onChange={(event) => onChange({ eventDate: event.target.value || null })} />
+              <DateField className="mt-1.5 w-full" value={edit.eventDate ?? ''} onChange={(eventDate) => onChange({ eventDate: eventDate || null })} testId="import-draft-date-input" />
             </label>
             <p className="mt-2 text-[12.5px] text-muted">แก้เฉพาะข้อมูลในแอป ไม่เปลี่ยนชื่อโฟลเดอร์หรือวันถ่ายในไฟล์รูป</p>
             <div className="mt-2.5 flex justify-between gap-2">

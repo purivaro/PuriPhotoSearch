@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { Calendar, Folder, ScanSearch, Search, SearchX, UserPlus, UsersRound, X } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
+import { DateField } from '@/components/ui/DateField';
 import { EmptyState, ErrorState, Spinner } from '@/components/ui/Feedback';
 import { Select, Tabs, TextInput } from '@/components/ui/Form';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Overlay';
@@ -285,11 +286,11 @@ export function DateFilter({ filters, onChange }: { filters: DateFields; onChang
         />
         <label className="block text-sm font-semibold text-ink">
           ตั้งแต่
-          <TextInput type="date" className="mt-1" value={filters.from} max={filters.to || undefined} onChange={(e) => onChange({ from: e.target.value })} />
+          <DateField className="mt-1 w-full" value={filters.from} max={filters.to || undefined} onChange={(from) => onChange({ from })} testId="search-date-from" />
         </label>
         <label className="block text-sm font-semibold text-ink">
           ถึง
-          <TextInput type="date" className="mt-1" value={filters.to} min={filters.from || undefined} onChange={(e) => onChange({ to: e.target.value })} />
+          <DateField className="mt-1 w-full" value={filters.to} min={filters.from || undefined} onChange={(to) => onChange({ to })} testId="search-date-to" />
         </label>
         <label className={cn('flex items-center gap-2 text-sm', dateActive ? 'cursor-pointer text-ink' : 'text-faint')}>
           <input type="checkbox" className="size-4 accent-[var(--action)]" disabled={!dateActive} checked={filters.includeUnknownDate} onChange={(e) => onChange({ includeUnknownDate: e.target.checked })} />

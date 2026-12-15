@@ -1,11 +1,14 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { ArchiveRestore, ArrowLeft, Calendar, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, ImageOff, Search, SearchX, Sparkles } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Calendar, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, ImageOff, Search, SearchX, Sparkles, X } from 'lucide-react';
 import { AddFolderButton, Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
+import { DateField } from '@/components/ui/DateField';
+import { inRange, monthRange, todayIso, yearRange, type DateRange } from '@/components/ui/dateLogic';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
 import { Select, TextInput } from '@/components/ui/Form';
+import { cn } from '@/lib/cn';
 import { formatCount, formatThaiDate } from '@/lib/format';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { useEvents, useRemovedEvents } from '@/lib/queries';
@@ -31,7 +34,7 @@ function sortEvents(events: EventSummary[], sort: EventSort): EventSummary[] {
 
 /** S12 — กิจกรรมและโฟลเดอร์: เห็นงานตามโฟลเดอร์ที่คุ้นเคย */
 export function EventsPage() {
-  useDocumentTitle('กิจกรรม / โฟลเดอร์');
+  useDocumentTitle('กิจกรรม');
   const [params, setParams] = useSearchParams();
   const [text, setText] = useState('');
   const [sort, setSort] = useState<EventSort>('event_date');
@@ -53,7 +56,30 @@ export function EventsPage() {
   const newIds = useMemo(() => (params.get('new') ?? '').split(',').filter(Boolean), [params]);
   const onlyNew = newIds.length > 0 && params.get('all') !== '1';
   const sorted = useMemo(() => sortEvents(events.data ?? [], sort), [events.data, sort]);
-  const visible = onlyNew ? sorted.filter((event) => newIds.includes(event.id)) : sorted;
+  // กรองตามช่วงวันกิจกรรม (อยู่ใน URL — ย้อนกลับมาหน้านี้แล้วยังอยู่): กิจกรรมที่ยังไม่ระบุวันที่ไม่อยู่ในช่วงใดเลย จึงซ่อนไว้จนกว่าจะสั่งให้แสดง
+  const from = params.get('from') ?? '';
+  const to = params.get('to') ?? '';
+  const dateActive = Boolean(from || to);
+  const showUndated = params.get('nodate') === '1';
+  const setDates = (next: { from?: string; to?: string; nodate?: boolean }) => {
+    const merged = { from, to, nodate: showUndated, ...next };
+    const out = new URLSearchParams(params);
+    for (const key of ['from', 'to'] as const) {
+      if (merged[key]) out.set(key, merged[key]);
+      else out.delete(key);
+    }
+    if (merged.nodate && (merged.from || merged.to)) out.set('nodate', '1');
+    else out.delete('nodate');
+    setParams(out, { replace: true });
+  };
+  const { visible, undated } = useMemo(() => {
+    const scoped = onlyNew ? sorted.filter((event) => newIds.includes(event.id)) : sorted;
+    if (!dateActive) return { visible: scoped, undated: 0 };
+    return {
+      visible: scoped.filter((event) => (event.eventDate ? inRange(event.eventDate, from, to) : showUndated)),
+      undated: scoped.filter((event) => !event.eventDate).length,
+    };
+  }, [sorted, onlyNew, newIds, dateActive, from, to, showUndated]);
 
   // เลือกหลายกิจกรรมเพื่อนำออกพร้อมกัน (DECISIONS ข้อ 62) — นับเฉพาะกิจกรรมที่แสดงอยู่: ค้นหรือเปลี่ยนมุมมองแล้วการ์ดที่มองไม่เห็นไม่ถูกแตะ
   const [picked, setPicked] = useState<ReadonlySet<Id>>(new Set());
@@ -111,7 +137,7 @@ export function EventsPage() {
 
   return (
     <Page>
-      <PageHeader title="กิจกรรม / โฟลเดอร์" subtitle="หนึ่งโฟลเดอร์งานเป็นหนึ่งกิจกรรม รูปต้นฉบับอยู่ในโฟลเดอร์เดิม" />
+      <PageHeader title="กิจกรรม" subtitle="หนึ่งโฟลเดอร์งานเป็นหนึ่งกิจกรรม รูปต้นฉบับอยู่ในโฟลเดอร์เดิม" />
 
       {newIds.length > 0 && (
         <InlineNotice
@@ -162,6 +188,15 @@ export function EventsPage() {
           </label>
           {events.data && <p className="ml-auto text-sm text-muted">{formatCount(visible.length)} กิจกรรม</p>}
         </div>
+      )}
+      {!libraryEmpty && (
+        <DateRangeFilter
+          from={from}
+          to={to}
+          undated={undated}
+          showUndated={showUndated}
+          onChange={setDates}
+        />
       )}
       {missing.length > 0 && selected.length === 0 && (
         <InlineNotice
@@ -219,13 +254,24 @@ export function EventsPage() {
       ) : visible.length === 0 ? (
         <EmptyState
           icon={<SearchX aria-hidden />}
-          title={term ? `ไม่พบกิจกรรมที่ชื่อตรงกับ “${term}”` : 'ไม่มีกิจกรรมในมุมมองนี้'}
-          description={term ? 'คลังยังมีกิจกรรมอื่นอยู่ ลองล้างคำค้นเพื่อดูทั้งหมด' : undefined}
+          title={term ? `ไม่พบกิจกรรมที่ชื่อตรงกับ “${term}”${dateActive ? ' ในช่วงวันที่นี้' : ''}` : dateActive ? 'ไม่มีกิจกรรมในช่วงวันที่นี้' : 'ไม่มีกิจกรรมในมุมมองนี้'}
+          description={
+            term || dateActive
+              ? `คลังยังมีกิจกรรมอื่นอยู่ ลองล้าง${[term && 'คำค้น', dateActive && 'ช่วงวันที่'].filter(Boolean).join('หรือ')}เพื่อดูทั้งหมด${
+                  dateActive && undated > 0 && !showUndated ? ` · มี ${formatCount(undated)} กิจกรรมที่ยังไม่ระบุวันที่ซ่อนอยู่` : ''
+                }`
+              : undefined
+          }
           action={
             <>
               {term && (
                 <Button onClick={() => setText('')} data-testid="events-clear-search">
                   ล้างคำค้น
+                </Button>
+              )}
+              {dateActive && (
+                <Button onClick={() => setDates({ from: '', to: '' })} data-testid="events-empty-clear-dates">
+                  ล้างช่วงวันที่
                 </Button>
               )}
               {onlyNew && <Button onClick={clearNew}>แสดงกิจกรรมทั้งหมด</Button>}
@@ -256,6 +302,75 @@ export function EventsPage() {
         </>
       )}
     </Page>
+  );
+}
+
+/** กรองรายการกิจกรรมตามช่วงวันกิจกรรม: พิมพ์หรือเลือกจากปฏิทิน หรือกดช่วงสำเร็จรูป */
+function DateRangeFilter({
+  from,
+  to,
+  undated,
+  showUndated,
+  onChange,
+}: {
+  from: string;
+  to: string;
+  /** กิจกรรมที่ยังไม่ระบุวันที่ (ในมุมมองนี้) — บอกจำนวนเมื่อกำลังกรอง */
+  undated: number;
+  showUndated: boolean;
+  onChange: (next: { from?: string; to?: string; nodate?: boolean }) => void;
+}) {
+  const active = Boolean(from || to);
+  const today = todayIso();
+  const presets: { key: string; label: string; range: DateRange }[] = [
+    { key: 'month', label: 'เดือนนี้', range: monthRange(today) },
+    { key: 'last-month', label: 'เดือนที่แล้ว', range: monthRange(today, -1) },
+    { key: 'year', label: `ปี ${Number(today.slice(0, 4)) + 543}`, range: yearRange(today) },
+    { key: 'last-year', label: `ปี ${Number(today.slice(0, 4)) + 542}`, range: yearRange(today, -1) },
+  ];
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-2" data-testid="events-date-filter">
+      <span className="text-sm text-muted">วันกิจกรรม</span>
+      <DateField aria-label="วันกิจกรรมตั้งแต่" placeholder="ตั้งแต่วันที่" value={from} max={to || undefined} onChange={(value) => onChange({ from: value })} testId="events-date-from" />
+      <span className="text-muted" aria-hidden>
+        –
+      </span>
+      <DateField aria-label="วันกิจกรรมถึง" placeholder="ถึงวันที่" value={to} min={from || undefined} onChange={(value) => onChange({ to: value })} testId="events-date-to" />
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="ช่วงสำเร็จรูป">
+        {presets.map((preset) => {
+          const on = from === preset.range.from && to === preset.range.to;
+          return (
+            <button
+              key={preset.key}
+              type="button"
+              aria-pressed={on}
+              data-testid="events-date-preset"
+              data-preset={preset.key}
+              onClick={() => onChange(on ? { from: '', to: '' } : preset.range)}
+              className={cn(
+                'h-8 rounded-full border px-3 text-[13px] font-semibold transition-colors',
+                on ? 'border-brand-line bg-brand-soft text-action' : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink',
+              )}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
+      {active && (
+        <Button size="sm" variant="ghost" icon={<X className="size-4" aria-hidden />} onClick={() => onChange({ from: '', to: '' })} data-testid="events-date-clear">
+          ล้างช่วงวันที่
+        </Button>
+      )}
+      {active && undated > 0 && (
+        <p className="basis-full text-[13px] text-muted" data-testid="events-undated-note">
+          {showUndated ? `รวม ${formatCount(undated)} กิจกรรมที่ยังไม่ระบุวันที่ไว้ด้วย` : `ซ่อน ${formatCount(undated)} กิจกรรมที่ยังไม่ระบุวันที่`} ·{' '}
+          <button type="button" className="font-semibold text-action hover:underline" onClick={() => onChange({ nodate: !showUndated })} data-testid="events-undated-toggle">
+            {showUndated ? 'ซ่อน' : 'แสดงด้วย'}
+          </button>
+        </p>
+      )}
+    </div>
   );
 }
 

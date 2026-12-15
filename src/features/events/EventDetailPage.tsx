@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Check, CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, Search, SlidersHorizontal, Sparkles, TriangleAlert, Upload, UserRoundSearch } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
+import { DateField } from '@/components/ui/DateField';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
 import { Field, Select, Tabs, TextArea, TextInput } from '@/components/ui/Form';
 import { HelpLink } from '@/components/ui/HelpLink';
@@ -729,13 +730,13 @@ function InfoTab({ event }: { event: EventDetail }) {
         optional
         hint={
           eventDate
-            ? `แสดงเป็น ${formatThaiDate(eventDate) ?? eventDate}${event.dateSource === 'folder_name' && eventDate === event.eventDate ? ' · เสนอจากชื่อโฟลเดอร์' : ''} — ไม่เปลี่ยนวันถ่ายในไฟล์รูป`
+            ? `${event.dateSource === 'folder_name' && eventDate === event.eventDate ? 'เสนอจากชื่อโฟลเดอร์ · ' : ''}ไม่เปลี่ยนวันถ่ายในไฟล์รูป`
             : 'ยังไม่ระบุวันที่'
         }
       >
         {(props) => (
           <div className="flex items-center gap-2">
-            <TextInput {...props} type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className="max-w-[220px]" />
+            <DateField {...props} value={eventDate} onChange={setEventDate} testId="event-date-input" />
             {eventDate && (
               <Button variant="ghost" size="sm" onClick={() => setEventDate('')}>
                 ล้างวันที่

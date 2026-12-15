@@ -25,7 +25,7 @@ const NAV: NavItem[] = [
   { to: '/home', label: 'หน้าหลัก', icon: House, testId: 'nav-home' },
   { to: '/search', label: 'ค้นหารูป', icon: Search, testId: 'nav-search' },
   { to: '/people', label: 'บุคคล', icon: Users, testId: 'nav-people' },
-  { to: '/events', label: 'กิจกรรม / โฟลเดอร์', icon: Folder, also: ['/import'], testId: 'nav-events' },
+  { to: '/events', label: 'กิจกรรม', icon: Folder, also: ['/import'], testId: 'nav-events' },
   { to: '/review', label: 'ตรวจสอบใบหน้า', icon: ScanFace, testId: 'nav-review' },
   { to: '/settings', label: 'ตั้งค่า', icon: Settings, testId: 'nav-settings' },
 ];
