@@ -146,6 +146,8 @@ while :; do
 done
 
 mkdir -p "$ROOT/target"
+# ไม่ทิ้งไฟล์ของรอบก่อนไว้ให้เข้าใจผิดว่าเป็นของรอบนี้ (รอบที่ค้างตั้งแต่ยังไม่มีรายงาน)
+rm -f "$ROOT/target/e2e-report.json" "$ROOT/target/e2e-app.log"
 cp "$REPORT" "$ROOT/target/e2e-report.json" 2>/dev/null || true
 cp "$WORK/app.log" "$ROOT/target/e2e-app.log" 2>/dev/null || true
 if [ "$last" != done ]; then
