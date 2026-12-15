@@ -6,7 +6,12 @@
   window.__e2eStarted = true;
 
   const invoke = window.__TAURI_INTERNALS__.invoke;
-  const rpc = (cmd, args = {}) => invoke(cmd, { args });
+  // คำสั่งที่ไม่ตอบเลย (เช่น ฝั่ง Rust ล้มกลางคำสั่ง) ต้องทำให้เทสต์ล้มพร้อมชื่อคำสั่ง ไม่ใช่ค้างเงียบ
+  const rpc = (cmd, args = {}) =>
+    Promise.race([
+      invoke(cmd, { args }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`คำสั่ง ${cmd} ไม่ตอบใน 120 วินาที`)), 120000)),
+    ]);
   const PAUSE = 900; // พอให้ตัวรันถ่ายภาพหน้าต่างของแต่ละขั้น
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const log = [];

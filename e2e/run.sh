@@ -115,12 +115,23 @@ if best.id != 0 { print(best.id) }' 2>/dev/null
 last=""
 shot=0
 window=""
-for _ in $(seq 1 2400); do
+why=""
+# จำกัดด้วยเวลาจริงที่ไม่มีขั้นใหม่ ไม่ใช่จำนวนรอบ: บน Git Bash หนึ่งรอบช้ากว่า 0.25 วินาทีหลายเท่า (นับรอบแล้วเคยรอเกิน 40 นาทีโดยไม่บอกอะไร)
+# การรอที่นานที่สุดในสคริปต์เทสต์คือ 120 วินาที: เงียบเกิน STALL วินาที = ค้างแน่
+STALL=${E2E_STALL:-300}
+deadline=$((SECONDS + STALL))
+while :; do
   sleep 0.25
-  [ -f "$REPORT" ] || continue
-  stage=$(sed -n 's/^ "stage": "\(.*\)",\{0,1\}$/\1/p' "$REPORT" | head -1)
-  [ "$stage" = "$last" ] && continue
+  stage=""
+  [ -f "$REPORT" ] && stage=$(sed -n 's/^ "stage": "\(.*\)",\{0,1\}$/\1/p' "$REPORT" | head -1)
+  if [ -z "$stage" ] || [ "$stage" = "$last" ]; then
+    # ไม่มีขั้นใหม่: แอปปิดไปแล้ว (ล้ม/ถูกปิด) หรือหมดเวลา = เลิกรอ แล้วบอกเหตุ
+    if [ -n "${APP_PID:-}" ] && ! kill -0 "$APP_PID" 2>/dev/null; then why="แอปปิดตัวไปก่อนเทสต์จบ"; break; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then why="ไม่มีขั้นใหม่นาน $STALL วินาที"; break; fi
+    continue
+  fi
   last=$stage
+  deadline=$((SECONDS + STALL))
   echo "  · $stage"
   if [ "${SHOTS:-0}" = 1 ] && [ "$stage" != done ] && [ "$stage" != FAILED ]; then
     mkdir -p "$ROOT/screenshots/e2e"
@@ -136,10 +147,16 @@ done
 
 mkdir -p "$ROOT/target"
 cp "$REPORT" "$ROOT/target/e2e-report.json" 2>/dev/null || true
+cp "$WORK/app.log" "$ROOT/target/e2e-app.log" 2>/dev/null || true
 if [ "$last" != done ]; then
-  echo "✗ e2e ไม่ผ่าน (ขั้นสุดท้าย: ${last:-ยังไม่เริ่ม}) — ดู target/e2e-report.json"
-  tail -5 "$WORK/app.log" 2>/dev/null || true
-  [ -f "$REPORT" ] && sed -n '/"error"/,/^ *[}\]]/p' "$REPORT" | head -30
+  echo "✗ e2e ไม่ผ่าน (ขั้นสุดท้าย: ${last:-ยังไม่เริ่ม}${why:+ · $why}) — ดู target/e2e-report.json และ target/e2e-app.log"
+  echo "── ท้าย log ของแอป"
+  tail -40 "$WORK/app.log" 2>/dev/null || true
+  if [ -f "$REPORT" ]; then
+    sed -n '/"error"/,/^ *[}\]]/p' "$REPORT" | head -30
+    # ค้างโดยไม่มี error: ท้ายรายงานบอกว่าขั้นที่ผ่านล่าสุดคืออะไร
+    [ "$last" = FAILED ] || { echo "── ท้ายรายงาน"; tail -25 "$REPORT"; }
+  fi
   exit 1
 fi
 
