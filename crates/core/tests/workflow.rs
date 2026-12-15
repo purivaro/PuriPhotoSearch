@@ -955,6 +955,58 @@ fn a_deleted_cover_is_flagged_and_replaced_when_missing_photos_are_removed() {
     );
 }
 
+/// ภาพปกที่หน้าคนไม่ขาด: รายการกิจกรรมบอกส่วนของรูปปกที่การ์ดต้องไม่ตัดออก (กรอบรวมของใบหน้า เผื่อศีรษะ) บนภาพที่แสดงจริง ·
+/// แต่งรูป (ตัดภาพ) แล้วกรอบย้ายตามภาพที่แต่ง · รูปไม่มีใบหน้า หรือใบหน้าถูกตัดออกจากภาพไปแล้ว = ไม่มี (การ์ดจัดกึ่งกลางตามเดิม)
+#[test]
+fn the_event_cover_reports_where_its_faces_are() {
+    let lib = Lib::new();
+    let (a, _b) = people_fixture(&lib);
+    let event = lib.call("list_events", json!({}))[0]["id"].clone();
+    let listed = || lib.call("list_events", json!({}))[0]["coverFocus"].clone();
+    let set_cover = |name: &str| {
+        lib.call("set_event_cover", json!({ "eventId": event, "photoId": lib.photo_id(name) }))["coverFocus"].clone()
+    };
+    let assert_focus = |got: &Value, want: [f64; 5]| {
+        let got: Vec<f64> = ["x", "y", "w", "h", "aspect"].iter().map(|k| got[*k].as_f64().unwrap()).collect();
+        assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6), "{got:?} != {want:?}");
+    };
+
+    // รูปไม่มีใบหน้า: ไม่มีส่วนที่ต้องรักษา
+    assert!(set_cover("nobody.jpg").is_null());
+    assert!(listed().is_null());
+
+    // หนึ่งใบหน้า (0.1, 0.1) กว้าง 0.2 สูง 0.3 บนภาพ 64×48: เผื่อข้าง 30% ของกว้าง · เหนือศีรษะ 60% และใต้คาง 30% ของสูง (ล้นขอบบนจึงเริ่มที่ 0)
+    assert_focus(&set_cover("only_b.jpg"), [0.04, 0.0, 0.32, 0.49, 64.0 / 48.0]);
+    assert_focus(&listed(), [0.04, 0.0, 0.32, 0.49, 64.0 / 48.0]);
+    // สองใบหน้า: กรอบรวมของทั้งคู่
+    assert_focus(&set_cover("both.jpg"), [0.0, 0.0, 0.86, 0.49, 64.0 / 48.0]);
+
+    // ตัดภาพเหลือครึ่งซ้าย: การ์ดแสดงภาพที่แต่ง กรอบจึงคิดบนภาพนั้น (ใบหน้ากว้างขึ้นเท่าตัว ภาพแคบลงครึ่งหนึ่ง)
+    let only_b = lib.photo_id("only_b.jpg");
+    let crop = |x: f64| {
+        let settings = json!({ "crop": { "x": x, "y": 0.0, "w": 0.5, "h": 1.0 } });
+        lib.call("save_photo_edit", json!({ "photoId": only_b, "settings": settings }));
+    };
+    set_cover("only_b.jpg");
+    // รุ่นของภาพปก (ใส่ใน URL ของภาพย่อ) เปลี่ยนทุกครั้งที่แต่งรูปนั้น: การ์ดได้ภาพใหม่พร้อมตำแหน่งใหม่ ไม่ใช้ภาพเดิมที่ค้างใน cache
+    let version = || lib.call("list_events", json!({}))[0]["coverVersion"].as_str().unwrap().to_string();
+    let unedited = version();
+    crop(0.0);
+    assert_focus(&listed(), [0.08, 0.0, 0.64, 0.49, 32.0 / 48.0]);
+    let cropped = version();
+    assert_ne!(cropped, unedited);
+    // ตัดเหลือครึ่งขวา: ใบหน้าไม่อยู่ในภาพแล้ว
+    crop(0.5);
+    assert!(listed().is_null());
+    assert_ne!(version(), cropped);
+    assert!(lib.call("get_event", json!({ "eventId": event }))["coverFocus"].is_null());
+
+    // การ์ดกิจกรรมในหน้าบุคคล (ปกเป็นรูปของคนนั้น) บอกแบบเดียวกัน
+    let card = lib.call("get_person", json!({ "personId": a }))["events"][0].clone();
+    assert!(card["coverFocus"]["aspect"].as_f64().is_some_and(|v| (v - 64.0 / 48.0).abs() < 1e-6), "{card}");
+    assert!(card["coverVersion"].is_string(), "{card}");
+}
+
 /// "อ่านไม่ได้" ไม่ใช่ "ไม่มีไฟล์": โฟลเดอร์ย่อยที่แอปไม่มีสิทธิ์เข้า ตรวจไฟล์ข้างในไม่ได้ — รูปในนั้นต้องไม่ถูกนำออก (DECISIONS ข้อ 62)
 #[cfg(unix)]
 #[test]

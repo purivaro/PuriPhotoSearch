@@ -163,6 +163,31 @@
     await waitFor(() => all('[data-testid="photo-card"] img').filter((i) => i.naturalWidth > 0).length >= 5, 'ภาพย่อโหลดจริง', 60000);
     await stage('event-detail');
 
+    // แถวป้ายคนอยู่เหนือแถวตัวกรองเต็มความกว้าง (ตัวกรองไม่แทรกกลางรายชื่อคน)
+    {
+      const chips = tid('event-person-chips').getBoundingClientRect();
+      const filters = tid('event-photo-filters').getBoundingClientRect();
+      expect(chips.bottom <= filters.top && Math.abs(chips.left - filters.left) < 1 && Math.abs(chips.width - filters.width) < 1, `ป้ายคนกับตัวกรองอยู่คนละแถว: ${JSON.stringify([chips, filters])}`);
+    }
+
+    // เลือกภาพปกจากรูปในงาน: ปุ่มบนภาพปก → เลือกรูปอื่น → ภาพปกของกิจกรรมเปลี่ยนในคลังและบนหน้า
+    {
+      const before = (await rpc('get_event', { eventId: ai.id })).coverPhotoId;
+      await click(await see('event-cover-change', 'ปุ่มเปลี่ยนปก'), 'เปลี่ยนปก');
+      await waitFor(() => tids('cover-picker-photo').length === 6, 'รูปหกใบในตัวเลือกภาพปก');
+      expect(tid('cover-picker-save').disabled, 'ยังไม่เลือกรูป: ปุ่มใช้เป็นภาพปกกดไม่ได้');
+      const pick = tids('cover-picker-photo').find((b) => !b.disabled && b.dataset.photoId !== before);
+      await click(pick, 'รูปที่จะใช้เป็นภาพปก');
+      await waitFor(() => pick.getAttribute('aria-checked') === 'true' && !tid('cover-picker-save').disabled, 'เลือกรูปแล้วปุ่มกดได้');
+      await stage('cover-picker');
+      await click(tid('cover-picker-save'), 'ใช้เป็นภาพปก');
+      await waitFor(() => !tid('cover-picker'), 'ตัวเลือกภาพปกปิด');
+      const after = (await rpc('get_event', { eventId: ai.id })).coverPhotoId;
+      expect(after === pick.dataset.photoId && after !== before, `ภาพปกเปลี่ยนเป็นรูปที่เลือก: ${before} → ${after}`);
+      // URL ของภาพปกมีรุ่นของภาพย่อ: แต่งรูปปกแล้วได้ภาพใหม่ ไม่ใช้ภาพเดิมที่ค้างใน cache ของหน้าต่างแอป
+      await waitFor(() => tid('event-cover')?.src.includes(`${after}?v=`), 'ภาพปกบนหน้ากิจกรรมเป็นรูปใหม่ พร้อมรุ่นของภาพ');
+    }
+
     // ── S15: ตัวดูภาพ + ระบุใบหน้าเอง
     await click(tid('photo-card-open', photoCard('IMG_0248.jpg')), 'เปิดรูป IMG_0248.jpg');
     await see('photo-viewer');
@@ -537,6 +562,33 @@
     const done = await see('export-report', 'รายงานส่งออก', 30000);
     await stage('export-report', { report: text(done).slice(0, 160) });
     await click(tid('export-done'), 'ปิดรายงาน');
+
+    // ── S13: ช่องค้นหาบุคคลของกิจกรรม — มีเฉพาะคนในงานนี้ พิมพ์ค้น + Enter แล้วกรองรูปตามคนนั้น
+    {
+      const inEvent = (await rpc('get_event', { eventId: ai.id })).people;
+      expect(inEvent.length > 0, 'งานอบรม AI มีคนที่ตั้งชื่อแล้ว');
+      const target = inEvent[inEvent.length - 1].person;
+      location.hash = `#/events/${ai.id}`;
+      await click(await see('event-person-select', 'ช่องค้นหาบุคคลของงาน'), 'เปิดช่องค้นหาบุคคล');
+      const search = await see('event-person-search', 'ช่องพิมพ์ค้นหา');
+      await waitFor(() => tids('event-person-option').length === inEvent.length, 'รายชื่อมีเฉพาะคนในงานนี้');
+      expect(tid('event-person-option-all'), 'มีแถว “ทุกคน” เมื่อยังไม่พิมพ์');
+      await type(search, 'ไม่มีคนชื่อนี้');
+      await waitFor(() => tid('event-person-none') && text(tid('event-person-none')).includes('ไม่พบ'), 'ค้นไม่เจอ: บอกว่าไม่พบ');
+      await type(search, target.displayName.replace('คุณ', 'คุณ '));
+      await waitFor(
+        () => tids('event-person-option').length === 1 && tids('event-person-option')[0].dataset.personId === target.id && tids('event-person-option')[0].getAttribute('data-selected') === 'true',
+        'พิมพ์ชื่อ (มีช่องว่างแทรก) แล้วเหลือคนนั้นและถูกไฮไลต์',
+      );
+      await stage('event-person-select', { people: inEvent.length });
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await waitFor(() => location.hash.includes(`person=${target.id}`) && !tid('event-person-search'), 'Enter เลือกคนนั้นและปิดแผง');
+      await sleep(300);
+      expect(!tid('event-person-search'), 'เลือกด้วย Enter แล้วแผงไม่เปิดซ้ำ');
+      expect(text(tid('event-person-select')).includes(target.displayName), 'ปุ่มแสดงคนที่เลือก');
+      await click(tid('event-person-all'), 'ทุกคน');
+      await waitFor(() => !location.hash.includes('person='), 'ล้างตัวกรองบุคคล');
+    }
 
     // ── ค้นด้วยชื่อไฟล์ข้ามกิจกรรม → เลือกผลค้นหาทั้งหมด → ส่งออกซ้ำที่เดิม (ชื่อชนต้องไม่ถูกเขียนทับ)
     // ค้นผ่าน ⌘K: พิมพ์แล้ว Enter = "ค้นรูปด้วยคำว่า …" (เคยไม่มีรายการถูกเลือก กด Enter แล้วไม่เกิดอะไร)

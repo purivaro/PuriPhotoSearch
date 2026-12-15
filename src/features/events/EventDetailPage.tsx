@@ -18,11 +18,14 @@ import { PhotoResults } from '@/features/photos/PhotoResults';
 import { parseEditFilter, parseFlagFilter } from '@/features/search/searchParams';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, formatThaiDate, isErrorCode, middleEllipsis, newRequestId } from '@/lib/format';
-import { assetUrl, call } from '@/lib/ipc/client';
+import { call } from '@/lib/ipc/client';
 import type { EditFilter, EventDetail, FlagFilter, SearchParams } from '@/lib/ipc/types';
 import { isJobActive, PHOTO_PAGE_SIZE, qk, useActiveJobs, useCapabilities, useEvent, type PhotoQuery } from '@/lib/queries';
 import { FILE_MANAGER } from '@/lib/platform';
 import { useFolderChooser } from '@/app/FolderChooser';
+import { CoverPickerDialog } from './CoverPicker';
+import { EventCover } from './EventCard';
+import { EventPersonSelect } from './EventPersonSelect';
 import { RelinkDialog } from './RelinkDialog';
 import { EventMoreMenu, RemoveFromLibrary } from './RemoveFromLibrary';
 
@@ -51,6 +54,7 @@ export function EventDetailPage() {
   };
   // แต่งตามคน (DECISIONS ข้อ 32): เลือกคนในงาน → เปิดรูปแรกของเขาที่ยังไม่แต่งในหน้าแต่งภาพ (ค่า = คนที่จะแต่ง)
   const [autoEdit, setAutoEdit] = useState<string | null>(null);
+  const [pickingCover, setPickingCover] = useState(false);
 
   const reveal = useMutation({
     mutationFn: () => call('reveal_event_folder', { eventId }),
@@ -132,15 +136,20 @@ export function EventDetailPage() {
       <PageHeader breadcrumb={[{ label: 'กิจกรรม', to: '/events' }, { label: data.title }]} />
 
       <div className="mb-4 flex flex-wrap items-start gap-5">
-        <div className="aspect-[16/10] w-[250px] shrink-0 overflow-hidden rounded-card bg-sunken">
-          {data.coverPhotoId ? (
-            <img src={assetUrl('thumb', data.coverPhotoId)} alt="" className="size-full object-cover" />
-          ) : (
-            <div className="flex size-full items-center justify-center text-faint">
-              <ImageIcon className="size-9" aria-hidden />
-            </div>
+        <div className="relative aspect-[16/10] w-[250px] shrink-0 overflow-hidden rounded-card bg-sunken">
+          <EventCover photoId={data.coverPhotoId} version={data.coverVersion} focus={data.coverFocus} boxAspect={16 / 10} />
+          {data.photoCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setPickingCover(true)}
+              className="absolute right-2 bottom-2 inline-flex h-7 items-center gap-1.5 rounded-md bg-black/65 px-2 text-[12.5px] font-semibold text-white backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+              data-testid="event-cover-change"
+            >
+              <ImageIcon className="size-3.5" aria-hidden /> เปลี่ยนปก
+            </button>
           )}
         </div>
+        <CoverPickerDialog event={data} open={pickingCover} onOpenChange={setPickingCover} />
         <div className="min-w-[260px] flex-1">
           <h1 className="text-[30px] leading-tight font-extrabold tracking-tight text-ink" data-testid="event-title">
             {data.title}
@@ -366,13 +375,18 @@ function PhotosTab({
     [event.id, personId, faceFilter, sort, editFilter, flagFilter],
   );
   const filtered = Boolean(personId) || faceFilter !== 'any' || editFilter !== 'any' || flagFilter !== 'any';
+  // ป้ายคนเป็นทางลัดของคนแรก ๆ (ปักหมุด/รูปมากขึ้นก่อน) ไม่เกินราวหนึ่งบรรทัด — ทุกคนในงานหาได้จากช่องค้นหาบุคคล
+  const shownPeople = event.people.slice(0, PERSON_CHIP_LIMIT);
+  const morePeople = event.people.length - shownPeople.length;
 
   return (
     <div>
-      <div className="mb-3.5 flex flex-wrap items-center gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2" role="group" aria-label="กรองตามบุคคลในงานนี้">
+      <div className="mb-3.5 space-y-2.5">
+        {/* แถวบุคคล: ทุกคน · ช่องค้นหาบุคคลของงานนี้ · ป้ายทางลัด — ตัวกรองอยู่แถวของตัวเองข้างล่าง ไม่แทรกกลางรายชื่อ */}
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="กรองตามบุคคลในงานนี้" data-testid="event-person-chips">
           <PersonChip active={!personId} onClick={() => onPersonChange(null)} label="ทุกคน" testId="event-person-all" />
-          {event.people.slice(0, 12).map((item) => (
+          {event.people.length > 0 && <EventPersonSelect people={event.people} personId={personId} onChange={onPersonChange} />}
+          {shownPeople.map((item) => (
             <PersonChip
               key={item.person.id}
               active={personId === item.person.id}
@@ -385,25 +399,35 @@ function PhotosTab({
             />
           ))}
           {personId && !selectedPerson && <PersonChip active onClick={() => onPersonChange(null)} label="บุคคลที่เลือกไว้ (กดเพื่อล้าง)" testId="event-person-chip" />}
+          {morePeople > 0 && (
+            <span className="px-1 text-[13px] whitespace-nowrap text-muted" title="คนที่เหลืออยู่ในช่องค้นหาบุคคล" data-testid="event-person-more">
+              +{formatCount(morePeople)} คน
+            </span>
+          )}
         </div>
-        <Select value={faceFilter} onChange={(e) => setFaceFilter(e.target.value as SearchParams['faceFilter'])} aria-label="กรองตามสถานะใบหน้า">
-          <option value="any">ทุกสถานะใบหน้า</option>
-          <option value="has_faces">มีใบหน้าที่ระบุไว้</option>
-          <option value="no_person">ยังไม่มีชื่อบุคคล</option>
-        </Select>
-        <EditFilterSelect value={editFilter} onChange={(ed) => onFiltersChange({ ed })} />
-        <FlagFilterSelect value={flagFilter} onChange={(fl) => onFiltersChange({ fl })} />
-        <Button icon={<Sparkles className="size-4" aria-hidden />} onClick={() => setCullOpen(true)} data-testid="event-cull-open">
-          AI ช่วยคัด
-        </Button>
-        <CullDialog eventId={event.id} open={cullOpen} onOpenChange={setCullOpen} onShowPicked={() => onFiltersChange({ fl: 'picked' })} />
-        <Select value={sort} onChange={(e) => setSort(e.target.value as SearchParams['sort'])} aria-label="เรียงรูปตาม">
-          <option value="taken_asc">วันถ่าย เก่า → ใหม่</option>
-          <option value="taken_desc">วันถ่าย ใหม่ → เก่า</option>
-          <option value="filename">ชื่อไฟล์</option>
-          <option value="added_desc">เพิ่มล่าสุด</option>
-        </Select>
-        <ThumbSizeSlider />
+        <div className="flex flex-wrap items-center gap-2" data-testid="event-photo-filters">
+          <Select value={faceFilter} onChange={(e) => setFaceFilter(e.target.value as SearchParams['faceFilter'])} aria-label="กรองตามสถานะใบหน้า">
+            <option value="any">ทุกสถานะใบหน้า</option>
+            <option value="has_faces">มีใบหน้าที่ระบุไว้</option>
+            <option value="no_person">ยังไม่มีชื่อบุคคล</option>
+          </Select>
+          <EditFilterSelect value={editFilter} onChange={(ed) => onFiltersChange({ ed })} />
+          <FlagFilterSelect value={flagFilter} onChange={(fl) => onFiltersChange({ fl })} />
+          <Button icon={<Sparkles className="size-4" aria-hidden />} onClick={() => setCullOpen(true)} data-testid="event-cull-open">
+            AI ช่วยคัด
+          </Button>
+          <CullDialog eventId={event.id} open={cullOpen} onOpenChange={setCullOpen} onShowPicked={() => onFiltersChange({ fl: 'picked' })} />
+          {/* การเรียงและขนาดภาพเป็นเรื่องการแสดงผล ไม่ใช่ตัวกรอง: ชิดขวาของแถว */}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Select value={sort} onChange={(e) => setSort(e.target.value as SearchParams['sort'])} aria-label="เรียงรูปตาม">
+              <option value="taken_asc">วันถ่าย เก่า → ใหม่</option>
+              <option value="taken_desc">วันถ่าย ใหม่ → เก่า</option>
+              <option value="filename">ชื่อไฟล์</option>
+              <option value="added_desc">เพิ่มล่าสุด</option>
+            </Select>
+            <ThumbSizeSlider />
+          </div>
+        </div>
       </div>
       <PhotoResults
         sizeControl={false}
@@ -461,6 +485,9 @@ function PhotosTab({
     </div>
   );
 }
+
+/** จำนวนป้ายคนทางลัด (ราวหนึ่งบรรทัด) — คนที่เหลืออยู่ในช่องค้นหาบุคคล */
+const PERSON_CHIP_LIMIT = 6;
 
 function PersonChip({
   active,

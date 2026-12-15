@@ -5,8 +5,9 @@ import { Spinner, StatusBadge } from '@/components/ui/Feedback';
 import { cn } from '@/lib/cn';
 import { formatCount, formatThaiDate } from '@/lib/format';
 import { assetUrl } from '@/lib/ipc/client';
-import type { EventSummary, Id } from '@/lib/ipc/types';
+import type { CoverFocus, EventSummary, Id } from '@/lib/ipc/types';
 import { useCapabilities } from '@/lib/queries';
+import { CARD_COVER_ASPECT, coverPosition } from './coverFocus';
 import { EventCardMenu, hasMissingPhotos } from './RemoveFromLibrary';
 
 /** สถานะ "ข้อมูลรูปพร้อม" ของกิจกรรม — แยกจากความพร้อมของโฟลเดอร์ต้นทาง */
@@ -52,11 +53,38 @@ export function EventStatus({ event }: { event: EventSummary }) {
 /**
  * ภาพปกของกิจกรรมบนการ์ด · ภาพย่อโหลดไม่ได้ (cache ถูกล้างและโฟลเดอร์ต้นทางไม่อยู่ให้สร้างใหม่) → ภาพแทนพร้อมคำบอก
  * ไม่ปล่อยให้เป็นไอคอนรูปแตกของเบราว์เซอร์
+ *
+ * ภาพถูกตัดให้เต็มช่อง: `focus` (ใบหน้าที่สแกนพบในรูป) ใช้เลื่อนภาพให้หน้าคนอยู่ในกรอบ — `boxAspect` = กว้าง÷สูง ของช่องที่วาง
  */
-export function EventCover({ photoId, emptyLabel, className }: { photoId: Id | null; emptyLabel?: string; className?: string }) {
+export function EventCover({
+  photoId,
+  version,
+  focus,
+  boxAspect = CARD_COVER_ASPECT,
+  emptyLabel,
+  className,
+}: {
+  photoId: Id | null;
+  /** รุ่นของภาพย่อ (`coverVersion`): แต่งรูปปกแล้วได้ภาพใหม่ ไม่ใช้ภาพเดิมใน cache */
+  version?: string | null;
+  focus?: CoverFocus | null;
+  boxAspect?: number;
+  emptyLabel?: string;
+  className?: string;
+}) {
   const [failed, setFailed] = useState<Id | null>(null);
   if (photoId && failed !== photoId) {
-    return <img src={assetUrl('thumb', photoId)} alt="" loading="lazy" onError={() => setFailed(photoId)} className={cn('size-full object-cover', className)} />;
+    return (
+      <img
+        src={assetUrl('thumb', photoId, version ?? undefined)}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(photoId)}
+        className={cn('size-full object-cover', className)}
+        style={{ objectPosition: coverPosition(focus, boxAspect) }}
+        data-testid="event-cover"
+      />
+    );
   }
   const Icon = photoId ? ImageOff : ImageIcon;
   const label = photoId ? 'ไม่พบภาพปก' : emptyLabel;
@@ -115,6 +143,8 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
         <div className="relative aspect-[16/9.5] overflow-hidden bg-sunken">
           <EventCover
             photoId={event.coverPhotoId}
+            version={event.coverVersion}
+            focus={event.coverFocus}
             emptyLabel={event.photoCount === 0 ? 'ยังไม่มีรูป' : 'กำลังเตรียมภาพปก'}
             className="transition-transform duration-300 group-hover:scale-[1.02]"
           />

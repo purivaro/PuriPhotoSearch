@@ -7,11 +7,10 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
 import { Select, TextInput } from '@/components/ui/Form';
 import { formatCount, formatThaiDate } from '@/lib/format';
-import { assetUrl } from '@/lib/ipc/client';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { useEvents, useRemovedEvents } from '@/lib/queries';
 import { EventSelectionBar } from './BulkRemove';
-import { EVENT_GRID, EventCard } from './EventCard';
+import { EVENT_GRID, EventCard, EventCover } from './EventCard';
 import { hasMissingPhotos, restoreEvent } from './RemoveFromLibrary';
 
 type EventSort = 'event_date' | 'added' | 'title';
@@ -268,13 +267,7 @@ function RemovedEventRow({ event }: { event: EventSummary }) {
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-line bg-surface p-3 shadow-card" data-testid="removed-event" data-event-id={event.id}>
       <div className="aspect-[3/2] w-[120px] shrink-0 overflow-hidden rounded-lg bg-sunken">
-        {event.coverPhotoId ? (
-          <img src={assetUrl('thumb', event.coverPhotoId)} alt="" loading="lazy" className="size-full object-cover opacity-80" />
-        ) : (
-          <div className="flex size-full items-center justify-center text-faint">
-            <ImageIcon className="size-6" aria-hidden />
-          </div>
-        )}
+        <EventCover photoId={event.coverPhotoId} version={event.coverVersion} focus={event.coverFocus} boxAspect={3 / 2} className="opacity-80" />
       </div>
       <div className="min-w-[220px] flex-1">
         <p className="truncate text-[16px] font-bold text-ink">{event.title}</p>

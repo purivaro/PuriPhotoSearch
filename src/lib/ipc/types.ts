@@ -205,6 +205,18 @@ export interface RemoveMissingResult {
   remaining: number;
 }
 
+/**
+ * ส่วนของภาพปกที่การ์ดต้องไม่ตัดออก: กรอบรวมของใบหน้าในรูป (เผื่อศีรษะแล้ว) เป็นสัดส่วน [0,1] ของภาพย่อที่แสดง
+ * `aspect` = กว้าง÷สูง ของภาพนั้น
+ */
+export interface CoverFocus {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  aspect: number;
+}
+
 export interface EventSummary {
   id: Id;
   title: string;
@@ -219,6 +231,10 @@ export interface EventSummary {
   faceAnalyzedCount: number;
   /** ปกที่ตั้งไว้ หรือรูปแรกที่ยังมีไฟล์เมื่อปกเดิมถูกนำออกจากคลัง */
   coverPhotoId: Id | null;
+  /** รุ่นของภาพย่อของรูปปก (เปลี่ยนเมื่อแต่งรูปนั้นใหม่) — ใส่ใน URL ของภาพ */
+  coverVersion: string | null;
+  /** ใบหน้าในภาพปกอยู่ตรงไหน (null = ไม่มีใบหน้า จัดกึ่งกลาง) */
+  coverFocus: CoverFocus | null;
   /** โฟลเดอร์ยังเปิดได้ แต่ไฟล์ของรูปปกไม่อยู่ที่เดิมแล้ว (ตรวจ ณ เวลาที่ถาม) */
   coverFileMissing: boolean;
   /** โฟลเดอร์ต้นทางเข้าถึงได้ ณ เวลาที่ถาม */
@@ -1016,6 +1032,8 @@ export interface PersonEventCount {
   eventDate: string | null;
   photoCount: number;
   coverPhotoId: Id | null;
+  coverVersion: string | null;
+  coverFocus: CoverFocus | null;
   /** ไฟล์ของรูปปกบนการ์ดนี้ไม่อยู่ที่เดิมแล้ว — โฟลเดอร์หายทั้งโฟลเดอร์ก็เป็นจริงด้วย (ดู `sourceAvailable` ของกิจกรรมประกอบ) */
   coverFileMissing: boolean;
 }
