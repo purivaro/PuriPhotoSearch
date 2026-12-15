@@ -160,6 +160,55 @@
     await waitFor(() => all('[data-testid="event-card"] img').some((i) => i.naturalWidth > 0), 'ภาพปกโหลดผ่าน puri://');
     await stage('events', { events: events.map((e) => [e.title, e.photoCount]) });
 
+    // ── กรองรายการกิจกรรมตามช่วงวันกิจกรรม ด้วยช่องวันที่ของแอป (พิมพ์แบบ พ.ศ. แล้ว Enter · เลือกจากปฏิทิน · ช่วงสำเร็จรูป)
+    {
+      const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+      const day = (iso) => all('[data-testid="date-day"]').find((d) => d.dataset.date === iso);
+      const undated = events.filter((e) => !e.eventDate).length;
+      const since = events.filter((e) => e.eventDate && e.eventDate >= '2026-11-18').length;
+      const onDay = events.filter((e) => e.eventDate === '2026-11-18').length;
+      expect(onDay >= 1 && since <= events.length, `กิจกรรมวันที่ 18 พ.ย. 2569: ${onDay}`);
+      const from = tid('events-date-from');
+      const to = tid('events-date-to');
+      await type(from, '18/11/2569');
+      await see('date-panel', 'พิมพ์ในช่องวันที่แล้วปฏิทินเปิด');
+      expect(text(tid('date-title')).startsWith('พฤศจิกายน 2569'), `ปฏิทินตามไปเดือนที่พิมพ์: ${text(tid('date-title'))}`);
+      expect(day('2026-11-18')?.dataset.cursor === 'true', 'ปฏิทินชี้วันที่ที่พิมพ์');
+      key(from, 'Enter');
+      await waitFor(() => !tid('date-panel') && from.dataset.value === '2026-11-18', 'Enter ใช้วันที่ที่พิมพ์ แล้วปฏิทินปิด');
+      expect(from.value === 'พุธ 18 พ.ย. 2569', `ช่องแสดงวันที่แบบอ่านง่าย: ${from.value}`);
+      await waitFor(() => location.hash.includes('from=2026-11-18') && tids('event-card').length === since, `ตั้งแต่ 18 พ.ย. 2569 เหลือ ${since} กิจกรรม`);
+      if (undated > 0) {
+        expect(text(tid('events-undated-note')).startsWith(`ซ่อน ${undated} กิจกรรมที่ยังไม่ระบุวันที่`), `บอกจำนวนที่ซ่อน: ${text(tid('events-undated-note'))}`);
+        await click(tid('events-undated-toggle'), 'แสดงกิจกรรมที่ยังไม่ระบุวันที่ด้วย');
+        await waitFor(() => tids('event-card').length === since + undated && location.hash.includes('nodate=1'), 'รวมกิจกรรมที่ยังไม่ระบุวันที่');
+        await click(tid('events-undated-toggle'), 'ซ่อนกิจกรรมที่ยังไม่ระบุวันที่');
+        await waitFor(() => tids('event-card').length === since, 'ซ่อนอีกครั้ง');
+      }
+      // ช่อง "ถึง": เลือกได้ไม่ก่อนวัน "ตั้งแต่" · เลือกวันในปฏิทินแล้วปิดเอง
+      await type(to, '18/11/2569');
+      await see('date-panel', 'ปฏิทินของช่อง “ถึง”');
+      expect(day('2026-11-17')?.disabled && !day('2026-11-18')?.disabled, 'วันก่อน “ตั้งแต่” เลือกไม่ได้');
+      await click(day('2026-11-18'), 'เลือกวันที่ 18 ในปฏิทิน');
+      await waitFor(() => !tid('date-panel') && to.dataset.value === '2026-11-18', 'เลือกวันแล้วปฏิทินปิดเอง');
+      await waitFor(() => location.hash.includes('to=2026-11-18') && tids('event-card').length === onDay, `วันที่ 18 พ.ย. 2569 วันเดียว เหลือ ${onDay} กิจกรรม`);
+      await stage('events-date-filter', { from: from.value, to: to.value, cards: onDay, undated });
+      // พิมพ์วันที่นอกช่วง: บอกเหตุผลที่ช่อง ค่าไม่เปลี่ยน · Esc ปิดโดยค่าเดิมอยู่
+      await type(to, '1/11/2569');
+      key(to, 'Enter');
+      await waitFor(() => text(tid('date-error') ?? document.createElement('i')).startsWith('เลือกได้ตั้งแต่ 18/11/2569'), 'บอกช่วงที่เลือกได้');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await waitFor(() => !tid('date-panel'), 'Esc ปิดปฏิทิน');
+      expect(to.dataset.value === '2026-11-18' && location.hash.includes('to=2026-11-18'), 'Esc แล้วค่าเดิมยังอยู่');
+      // ช่วงสำเร็จรูป แล้วล้าง
+      const year = new Date().getFullYear();
+      const preset = tids('events-date-preset').find((b) => b.dataset.preset === 'year');
+      await click(preset, 'ช่วงสำเร็จรูป: ปีนี้');
+      await waitFor(() => from.dataset.value === `${year}-01-01` && to.dataset.value === `${year}-12-31` && preset.getAttribute('aria-pressed') === 'true', 'ปีนี้ = 1 ม.ค. ถึง 31 ธ.ค.');
+      await click(tid('events-date-clear'), 'ล้างช่วงวันที่');
+      await waitFor(() => !location.hash.includes('from=') && !location.hash.includes('to=') && tids('event-card').length === events.length && !tid('events-date-clear'), 'ล้างแล้วกลับมาครบทุกกิจกรรม');
+    }
+
     // ── S13: แสดงรูปของกิจกรรม
     await click(tids('event-card').find((c) => c.dataset.eventId === ai.id), 'เปิดงานอบรม AI');
     await waitFor(() => location.hash.startsWith(`#/events/${ai.id}`), 'หน้ารายละเอียดกิจกรรม');
