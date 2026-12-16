@@ -52,6 +52,15 @@ describe('coverPosition', () => {
     expect(Math.abs(top + visible / 2 - 0.45)).toBeLessThan(0.001);
   });
 
+  it('ช่องของตารางรูป (3:2): รูปแนวตั้งเลื่อนให้ศีรษะอยู่ในช่อง · รูป 3:2 พอดีช่อง ไม่เลื่อน', () => {
+    // ตัวเลขของรูปจริงรูปหนึ่งที่จัดกึ่งกลางแล้วศีรษะขาด: ส่วนที่มีใบหน้าเริ่มที่ 10% ของความสูง แต่ช่องกึ่งกลางเริ่มที่ 27.8%
+    const visible = 2 / 3 / (3 / 2);
+    const top = (Number(coverPosition(focus(0.1, 0.33, 2 / 3), 3 / 2)?.slice(4, -1)) / 100) * (1 - visible);
+    expect(top).toBeLessThanOrEqual(0.1);
+    expect(top + visible).toBeGreaterThan(0.1 + 0.33);
+    expect(coverPosition(focus(0.1, 0.33, 3 / 2), 3 / 2)).toBeUndefined();
+  });
+
   it('ใบหน้าอยู่ล่างสุดของภาพแนวตั้ง: หยุดที่ขอบล่าง', () => {
     expect(coverPosition(focus(0.8, 0.2, 2 / 3), CARD_COVER_ASPECT)).toBe('50% 100%');
   });

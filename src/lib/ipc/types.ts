@@ -561,6 +561,8 @@ export interface PhotoResult {
   flagAi?: AiFlag;
   /** มีเมื่อค้นด้วย `faceSearch` */
   faceMatch?: FaceMatch;
+  /** ส่วนของรูปที่มีใบหน้า (รายการรูปเท่านั้น) — ตารางรูปเลื่อนภาพย่อที่ถูกตัดตามส่วนนี้ ไม่ให้ศีรษะขาด */
+  focus?: CoverFocus;
 }
 
 /** สี่เหลี่ยมเป็นสัดส่วน 0–1 */

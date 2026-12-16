@@ -282,20 +282,30 @@ pub(crate) fn cover_details(conn: &Connection, photo_id: &str) -> Result<(Option
             )?
             .query_map([&revision_id], |r| Ok(faces::BBox { x: r.get(0)?, y: r.get(1)?, w: r.get(2)?, h: r.get(3)? }))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let boxes: Vec<_> = match &geometry {
-            Some(g) => boxes.into_iter().filter_map(|b| g.map_box(b)).collect(),
-            None => boxes,
-        };
-        let (shown_w, shown_h) = geometry.map_or((width, height), |g| g.output_size());
-        focus_region(&boxes).map(|b| CoverFocus {
-            x: b.x,
-            y: b.y,
-            w: b.w,
-            h: b.h,
-            aspect: f64::from(shown_w) / f64::from(shown_h),
-        })
+        shown_focus(boxes, geometry.as_ref(), width, height)
     };
     Ok((Some(edit_id.unwrap_or(revision_id)), focus))
+}
+
+/// กรอบรวมของใบหน้าบนภาพที่แสดงจริง: กรอบใบหน้าเก็บบนภาพเดิม (กว้าง×สูง) — รูปที่ตัดหรือหมุนในแอปแปลงไปยังภาพที่แต่งก่อน
+fn shown_focus(
+    boxes: Vec<faces::BBox>,
+    geometry: Option<&crate::edit::Geometry>,
+    width: u32,
+    height: u32,
+) -> Option<CoverFocus> {
+    let boxes: Vec<_> = match geometry {
+        Some(g) => boxes.into_iter().filter_map(|b| g.map_box(b)).collect(),
+        None => boxes,
+    };
+    let (shown_w, shown_h) = geometry.map_or((width, height), |g| g.output_size());
+    focus_region(&boxes).map(|b| CoverFocus {
+        x: b.x,
+        y: b.y,
+        w: b.w,
+        h: b.h,
+        aspect: f64::from(shown_w) / f64::from(shown_h),
+    })
 }
 
 /// ส่วนของสรุปกิจกรรมที่ไม่ได้มาจากแถวของ `event_select`: รายละเอียดภาพปก และป้ายของกิจกรรม
@@ -718,6 +728,10 @@ pub struct PhotoResult {
     /// ใบหน้าในรูปนี้ที่คล้ายใบหน้าตัวอย่าง (มีเมื่อค้นด้วย `faceSearch`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub face_match: Option<crate::face_search::FaceMatch>,
+    /// ส่วนของรูปที่มีใบหน้า (มีในรายการรูปจาก `query_photos` เมื่อรูปมีใบหน้า) — ตารางรูปตัดภาพย่อให้เต็มช่อง
+    /// จึงเลื่อนภาพตามส่วนนี้ ไม่ให้ศีรษะขาด แบบเดียวกับภาพปกกิจกรรม (DECISIONS ข้อ 64)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<CoverFocus>,
 }
 
 /// เหตุผลที่ AI คัดรูปนี้ (DECISIONS ข้อ 37)
@@ -842,6 +856,7 @@ fn photo_from_row(r: &rusqlite::Row) -> rusqlite::Result<PhotoResult> {
             _ => None,
         },
         face_match: None,
+        focus: None,
     })
 }
 
@@ -1095,6 +1110,44 @@ fn attach_suggested(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> 
     Ok(())
 }
 
+/// ใส่ส่วนของรูปที่มีใบหน้า ให้ตารางรูปเลื่อนภาพย่อที่ถูกตัดตามใบหน้า — คำสั่งเดียวต่อหนึ่งหน้าของรายการ
+/// (ไม่ถามทีละรูป) · รูปที่แต่งในแอปเท่านั้นที่ต้องอ่านค่าการตัด/หมุนเพิ่ม
+fn attach_focus(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let marks = vec!["?"; items.len()].join(", ");
+    let sql = format!(
+        "SELECT photo_revision_id, bbox_x, bbox_y, bbox_w, bbox_h FROM faces
+         WHERE photo_revision_id IN ({marks}) AND status = 'active'"
+    );
+    let mut by_rev: HashMap<String, Vec<faces::BBox>> = HashMap::new();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(items.iter().map(|i| i.revision_id.clone())), |r| {
+        Ok((r.get::<_, String>(0)?, faces::BBox { x: r.get(1)?, y: r.get(2)?, w: r.get(3)?, h: r.get(4)? }))
+    })?;
+    for row in rows {
+        let (revision, bbox) = row?;
+        by_rev.entry(revision).or_default().push(bbox);
+    }
+    for item in items {
+        let (Some(boxes), Ok(width), Ok(height)) =
+            (by_rev.remove(&item.revision_id), u32::try_from(item.width), u32::try_from(item.height))
+        else {
+            continue;
+        };
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let geometry = match item.edit_id {
+            Some(_) => crate::edit::geometry_for_revision(conn, &item.revision_id)?,
+            None => None,
+        };
+        item.focus = shown_focus(boxes, geometry.as_ref(), width, height);
+    }
+    Ok(())
+}
+
 pub fn query_photos(conn: &Connection, p: &SearchParams) -> Result<PhotoPage> {
     let f = build_filter(p)?;
     let progress = progress_filter_sql(p)?;
@@ -1138,6 +1191,7 @@ pub fn query_photos(conn: &Connection, p: &SearchParams) -> Result<PhotoPage> {
     let mut items: Vec<PhotoResult> =
         conn.prepare(&sql)?.query_map(params_from_iter(args), photo_from_row)?.collect::<rusqlite::Result<_>>()?;
     attach_people(conn, &mut items)?;
+    attach_focus(conn, &mut items)?;
     if p.include_suggested {
         attach_suggested(conn, &mut items)?;
     }

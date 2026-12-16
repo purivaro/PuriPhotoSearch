@@ -147,6 +147,7 @@ export function PhotoGrid({ items, label, selection, onSelectionChange, onOpen, 
               >
                 <PhotoThumb
                   photo={photo}
+                  focusAspect={3 / 2}
                   className={cn('aspect-[3/2] w-full transition-[transform,opacity] duration-200 group-hover:scale-[1.015]', photo.flag === 'reject' && 'opacity-40 group-hover:opacity-80')}
                 />
                 {!photo.available && (

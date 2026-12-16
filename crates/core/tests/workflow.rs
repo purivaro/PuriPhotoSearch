@@ -1005,6 +1005,17 @@ fn the_event_cover_reports_where_its_faces_are() {
     let card = lib.call("get_person", json!({ "personId": a }))["events"][0].clone();
     assert!(card["coverFocus"]["aspect"].as_f64().is_some_and(|v| (v - 64.0 / 48.0).abs() < 1e-6), "{card}");
     assert!(card["coverVersion"].is_string(), "{card}");
+
+    // ตารางรูป (ภาพย่อถูกตัดให้เต็มช่อง) ได้ส่วนเดียวกันของทุกรูปในหน้า: รูปไม่มีใบหน้าไม่มีค่า · รูปที่ตัดภาพคิดบนภาพที่แต่ง
+    let tile = |name: &str| {
+        let page = lib.query(json!({}));
+        page["items"].as_array().unwrap().iter().find(|i| i["filename"] == name).unwrap()["focus"].clone()
+    };
+    assert!(tile("nobody.jpg").is_null());
+    assert_focus(&tile("both.jpg"), [0.0, 0.0, 0.86, 0.49, 64.0 / 48.0]);
+    assert!(tile("only_b.jpg").is_null(), "ใบหน้าถูกตัดออกจากภาพแล้ว");
+    crop(0.0);
+    assert_focus(&tile("only_b.jpg"), [0.08, 0.0, 0.64, 0.49, 32.0 / 48.0]);
 }
 
 /// "อ่านไม่ได้" ไม่ใช่ "ไม่มีไฟล์": โฟลเดอร์ย่อยที่แอปไม่มีสิทธิ์เข้า ตรวจไฟล์ข้างในไม่ได้ — รูปในนั้นต้องไม่ถูกนำออก (DECISIONS ข้อ 62)
