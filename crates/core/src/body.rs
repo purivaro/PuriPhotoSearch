@@ -486,25 +486,34 @@ impl BodyPlan {
     /// ไม่มีใครมาตก = คนที่อยู่ใกล้จุดนี้ที่สุด ด้วยน้ำหนัก 0 (ตรงนี้เห็นฉากหลัง) — จุดต้นทางที่ไปตกบนตัวของอีกคนไม่นับ
     /// ไม่งั้นแขนของคนข้าง ๆ ถูกลากมาเป็นเศษค้างข้างตัว (เจอกับรูปจริง: พระสองรูปยืนห่างกันไม่กี่พิกเซล)
     fn source(&self, k: f64, u: f64, v: f64) -> Option<(f64, f64)> {
+        self.trace(k, u, v, false)
+    }
+
+    /// [`Self::source`] · `whole` = ทั้งแถว ไม่ตัดที่แถบข้างตัวคน (ภาพไม่ต้องใช้: ไกลกว่านั้นเห็นฉากหลังเดิมเสมอ · บริเวณของ Mask
+    /// ใช้: การขยับค่อย ๆ หมดไปตามระยะ ไม่ขาดเป็นขั้น) และจุดต้นทางของคนที่ใกล้ที่สุดไม่ข้ามกึ่งกลางช่องว่างไปหาคนข้าง ๆ
+    fn trace(&self, k: f64, u: f64, v: f64, whole: bool) -> Option<(f64, f64)> {
         let map = self.map.image();
         let (w, h) = (map.width() as f64, map.height() as f64);
         let (x, y) = (u * w, v * h - 0.5);
-        // ชั้นที่มาตกตรงนี้ (น้ำหนักมากสุด) · คนที่ใกล้ที่สุด (ระยะถึงขอบของคนนั้นในแถวนี้, จุดต้นทางของเขา)
-        let mut landed: Option<(f64, f64)> = None;
-        let mut nearest: Option<(f64, Option<f64>)> = None;
-        for ((p, &(from, full)), group) in self.map.people().iter().zip(&self.necks).zip(&self.groups) {
+        // แถวของคนหนึ่งที่จุดนี้: สองแถวที่คร่อม สัดส่วนระหว่างสองแถว ขอบซ้าย/ขวาของคนนั้น
+        let row = |p: &Person| {
             let n = p.rows();
             let ry = y - p.top as f64;
             if ry < -0.5 || ry > n as f64 - 0.5 {
-                continue;
+                return None;
             }
             let i0 = (ry.floor().max(0.0) as usize).min(n - 1);
             let i1 = (i0 + 1).min(n - 1);
-            let f = (ry - i0 as f64).clamp(0.0, 1.0);
+            Some((i0, i1, (ry - i0 as f64).clamp(0.0, 1.0), p.left[i0].min(p.left[i1]), p.right[i0].max(p.right[i1])))
+        };
+        // ชั้นที่มาตกตรงนี้ (น้ำหนักมากสุด) · คนที่ใกล้ที่สุด (ระยะถึงขอบของคนนั้นในแถวนี้, จุดต้นทางของเขา, ขอบของเขา)
+        let mut landed: Option<(f64, f64)> = None;
+        let mut nearest: Option<(f64, Option<f64>, f64, f64)> = None;
+        for ((p, &(from, full)), group) in self.map.people().iter().zip(&self.necks).zip(&self.groups) {
+            let Some((i0, i1, f, lo, hi)) = row(p) else { continue };
             // รวมแถบนอกขอบตัวคนที่ฉากที่เติมค่อย ๆ จางไปหาฉากจริง
             let reach = (FEATHER.len() - 1) as f64 + 1.0;
-            let (lo, hi) = (p.left[i0].min(p.left[i1]), p.right[i0].max(p.right[i1]));
-            if x < lo - reach || x > hi + reach {
+            if !whole && (x < lo - reach || x > hi + reach) {
                 continue;
             }
             let at = |a: &[f64]| a[i0] * (1.0 - f) + a[i1] * f;
@@ -518,11 +527,26 @@ impl BodyPlan {
                 }
             }
             let away = (lo - x).max(x - hi).max(0.0);
-            if nearest.is_none_or(|(d, _)| away < d) {
-                nearest = Some((away, su));
+            if nearest.is_none_or(|(d, ..)| away < d) {
+                nearest = Some((away, su, lo, hi));
             }
         }
-        landed.or_else(|| nearest.and_then(|(_, su)| su).map(|su| (su, 0.0)))
+        landed.or_else(|| {
+            let (_, su, lo, hi) = nearest?;
+            let mut sx = su? * w;
+            if whole {
+                // คนข้าง ๆ ทางที่จุดต้นทางออกไป: ไม่ข้ามกึ่งกลางช่องว่างระหว่างสองคน (และไม่ย้อนกลับหลังจุดนี้)
+                let spans = self.map.people().iter().filter_map(&row).map(|(.., l, r)| (l, r));
+                if sx > x {
+                    let next = spans.map(|(l, _)| l).filter(|&l| l >= hi).fold(f64::MAX, f64::min);
+                    sx = sx.min(((hi + next) / 2.0).max(x));
+                } else {
+                    let next = spans.map(|(_, r)| r).filter(|&r| r <= lo).fold(f64::MIN, f64::max);
+                    sx = sx.max(((lo + next) / 2.0).min(x));
+                }
+            }
+            Some((sx / w, 0.0))
+        })
     }
 
     /// จุดต้นทาง (พิกเซลของภาพน้ำหนัก) ในแถวหนึ่งของคนหนึ่ง: เส้นกลางลำตัว `cx` ครึ่งความกว้าง `half` · None = ไม่ขยับ
@@ -548,6 +572,23 @@ impl BodyPlan {
         }
         let o = x - cx;
         Some(cx + o.signum() * unshift(o.abs(), kk, half))
+    }
+
+    /// จุดบนภาพเดิม (u) ที่บริเวณของ Mask และเส้นแปรงใช้ที่จุด (u, v) หลังตัวผอม `amount` — บริเวณตามตัวคนไป
+    /// ([`crate::retouch::Retouch::origin`]) · เห็นชั้นตัวคน = จุดบนตัวคนเดิม (จุดเดียวกับที่ภาพใช้) ·
+    /// เห็นฉากหลัง = ขยับตามการหดของคนที่ใกล้ที่สุดแบบเดียวกับตัวคน ค่อย ๆ หมดไปตามระยะ — ส่วนของเส้นที่ระบายเลยขอบแขนออกไป
+    /// จึงเลื่อนตามขอบแขนไปด้วย ไม่ค้างเป็นรอยอยู่ที่เดิมและไม่ยืดกว้างขึ้น · ระหว่างคนที่ยืนใกล้กันไม่ข้ามกึ่งกลางช่องว่าง
+    /// (ไม่งั้นเส้นบนแขนของอีกคนโผล่มาเป็นริ้วในช่องว่าง) — กติกาที่ลองกับรูปจริงแล้วไม่ใช้ อยู่ใน DECISIONS ข้อ 69
+    pub fn origin(&self, amount: f64, u: f64, v: f64) -> f64 {
+        let k = amount.clamp(0.0, 100.0) / 100.0 * MAX_SLIM;
+        (k > 0.0).then(|| self.trace(k, u, v, true)).flatten().map_or(u, |(su, _)| su)
+    }
+
+    /// ระยะมากสุดที่เนื้อภาพขยับตามแนวนอนที่ตัวผอม `amount` (สัดส่วนของความกว้างภาพเดิม) — ไม่เกินสัดส่วนที่หดของความกว้างของคนที่กว้างที่สุด
+    pub fn reach(&self, amount: f64) -> f64 {
+        let k = amount.clamp(0.0, 100.0) / 100.0 * MAX_SLIM;
+        let widest = self.map.people().iter().map(|p| p.x1 - p.x0).fold(0.0, f64::max);
+        k * widest / self.map.image().width().max(1) as f64
     }
 
     /// สีที่จุด (u, v) บนภาพเดิมหลังตัวผอม `amount` (0–100) · `fetch` = สีของภาพเดิมที่จุดใดก็ได้ (สัดส่วน) ·
@@ -860,25 +901,45 @@ mod tests {
         assert!((70..131).any(|x| group.get_pixel(x, 250) != img.get_pixel(x, 250)), "ไม่มีกรอบใบหน้า ส่วนกลางขยับ");
     }
 
-    #[test]
-    fn people_standing_close_keep_their_own_arms() {
-        // สองคนยืนห่างกัน 4 พิกเซล (คนละส่วน): ซ้ายสีแดง x 30–96 · ขวาสีเขียว x 100–166 — หดแล้วแต่ละคนแคบลงเข้าหาตัวเอง
-        // ไม่มีเศษของอีกคนค้างข้างตัว (เคยลากขอบแขนของคนขวามาติดคนซ้าย และขอบซ้ายสุดของคนขวาไม่ขยับตามตัว)
+    /// สองคนยืนห่างกัน 4 พิกเซล (คนละส่วน) ในภาพ 200×300: ซ้ายสีแดง x 30–96 · ขวาสีเขียว x 100–166 · ฉากหลังน้ำเงิน
+    /// → (ภาพน้ำหนัก, ภาพ, แผนของตัวผอม)
+    fn pair() -> (GrayImage, RgbImage, BodyPlan) {
         let map = GrayImage::from_fn(200, 300, |x, y| {
             let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
             let head = |c: f64| (fx - c).powi(2) + (fy - 40.0).powi(2) <= 16.0f64.powi(2);
             let body = |a: f64, b: f64| (a..b).contains(&fx) && (55.0..290.0).contains(&fy);
             Luma([if head(63.0) || head(133.0) || body(30.0, 96.0) || body(100.0, 166.0) { 255 } else { 0 }])
         });
-        assert_eq!(people(&map).len(), 2, "คนละส่วน");
         let img = RgbImage::from_fn(200, 300, |x, y| match (map.get_pixel(x, y)[0] > 127, x < 98) {
             (true, true) => Rgb([220, 30, 30]),
             (true, false) => Rgb([30, 220, 30]),
             _ => Rgb([40, 40, 200]),
         });
         let plan = BodyPlan::new(SubjectMap::new(map.clone()), fill(&img, &map, &Flat).unwrap(), &[]);
+        (map, img, plan)
+    }
+
+    fn green(p: &Rgb<u8>) -> bool {
+        p[1] > 150 && p[0] < 100
+    }
+
+    /// จุดบนภาพเดิมที่บริเวณของ Mask ใช้ ไล่จากซ้ายไปขวาทั้งแถว (ภาพน้ำหนักกว้าง 200) ต้องไม่ย้อนกลับ —
+    /// ย้อนกลับ = เนื้อของเส้นที่ระบายถูกวาดซ้ำสองที่ (เห็นเป็นริ้วหรือรอยค้าง)
+    fn origins_stay_in_order(plan: &BodyPlan, amount: f64, y: u32) {
+        let at = |x: f64| plan.origin(amount, x / 200.0, (y as f64 + 0.5) / 300.0) * 200.0;
+        for i in 1..800 {
+            let (a, b) = (at(i as f64 * 0.25 - 0.25), at(i as f64 * 0.25));
+            assert!(b >= a - 1e-6, "จุดบนภาพเดิมย้อนกลับ amount={amount} y={y} x={}: {a} → {b}", i as f64 * 0.25);
+        }
+    }
+
+    #[test]
+    fn people_standing_close_keep_their_own_arms() {
+        // หดแล้วแต่ละคนแคบลงเข้าหาตัวเอง ไม่มีเศษของอีกคนค้างข้างตัว
+        // (เคยลากขอบแขนของคนขวามาติดคนซ้าย และขอบซ้ายสุดของคนขวาไม่ขยับตามตัว)
+        let (map, img, plan) = pair();
+        assert_eq!(people(&map).len(), 2, "คนละส่วน");
         let out = apply(DynamicImage::ImageRgb8(img.clone()), Some((100.0, &plan)), &[], |u, v| (u, v)).into_rgb8();
-        let green = |p: &Rgb<u8>| p[1] > 150 && p[0] < 100;
         for y in [120u32, 200, 280] {
             let reds: Vec<u32> = (0..200).filter(|&x| red(out.get_pixel(x, y))).collect();
             let greens: Vec<u32> = (0..200).filter(|&x| green(out.get_pixel(x, y))).collect();
@@ -892,6 +953,154 @@ mod tests {
             for x in rr + 1..gl.saturating_sub(1) {
                 let p = out.get_pixel(x, y);
                 assert!(p[2] > 150 && p[0] < 100 && p[1] < 160, "ฉากหลังระหว่างสองคน x={x} y={y} {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn mask_areas_and_brush_strokes_follow_the_slimmed_body() {
+        // DECISIONS ข้อ 69: หลังตัวผอม บริเวณตัวคนและเส้นที่ระบายบนตัวคนต้องอยู่บนตัวที่ขยับไปแล้ว — ไม่ค้างบนฉากหลังตรงที่ตัวหดออก
+        // และไม่โผล่ในช่องระหว่างคนที่ยืนใกล้กัน (หลวงพี่แจ้ง 16 ธ.ค. 69: ระบายบนแขนแล้วกดตัวผอม สีแดงค้างอยู่บนผนัง)
+        use crate::edit::{EditSettings, Geometry};
+        use crate::masks::{apply_showing, Area, Mask};
+        let (map, img, plan) = pair();
+        for y in [120u32, 200, 280] {
+            // รวมช่องแคบ ๆ ระหว่างสองคน: จุดของคนซ้ายไม่ข้ามไปหาคนขวา (และกลับกัน)
+            origins_stay_in_order(&plan, 100.0, y);
+            origins_stay_in_order(&plan, 40.0, y);
+        }
+        let out = apply(DynamicImage::ImageRgb8(img), Some((100.0, &plan)), &[], |u, v| (u, v)).into_rgb8();
+        let retouch = crate::retouch::Retouch { body: 100.0, plan: Attached(Some(plan)), ..Default::default() };
+        let g = Geometry::new(200, 300, &EditSettings::default());
+        let mask = |area: Area, strokes| Mask {
+            id: "m".into(),
+            area,
+            adjust: Default::default(),
+            amount: 100.0,
+            invert: false,
+            strokes,
+        };
+        // ภาพที่แสดงบริเวณเป็นสีแดงทับ → พิกเซลของแถว y ที่อยู่ในบริเวณ (ต่างจากภาพก่อนแสดง)
+        let shown = |m: &Mask, retouch: Option<&crate::retouch::Retouch>| {
+            let mut px = out.clone();
+            apply_showing(&mut px, 200, 300, 3, &g, std::slice::from_ref(m), retouch, Some("m"));
+            px
+        };
+        let row = |px: &RgbImage, y: u32| -> Vec<u32> {
+            (0..200u32).filter(|&x| px.get_pixel(x, y) != out.get_pixel(x, y)).collect()
+        };
+        let person = |x: u32, y: u32| red(out.get_pixel(x, y)) || green(out.get_pixel(x, y));
+
+        // บริเวณตัวคน: ตรงกับตัวคนในภาพที่ผอมลงแล้ว
+        let subject = shown(&mask(Area::Subject { map: Some(SubjectMap::new(map)) }, vec![]), Some(&retouch));
+        for y in [120u32, 200, 280] {
+            let tinted = row(&subject, y);
+            for x in 0..200u32 {
+                if person(x, y) {
+                    assert!(tinted.contains(&x), "ตัวคนอยู่ในบริเวณ x={x} y={y}");
+                } else if (x.saturating_sub(2)..=(x + 2).min(199)).all(|n| !person(n, y)) {
+                    assert!(!tinted.contains(&x), "ฉากหลังไม่อยู่ในบริเวณ x={x} y={y} (ช่องระหว่างคนและตรงที่ตัวหดออก)");
+                }
+            }
+        }
+
+        // เส้นแปรงที่ระบายบนขอบซ้ายของคนขวา (x 100–110 ของภาพเดิม ชิดช่องระหว่างคน)
+        let stroke = crate::brush::Stroke {
+            erase: false,
+            radius: 5.0 / 300.0,
+            feather: 0.0,
+            flow: 100.0,
+            points: vec![[0.525, 0.35], [0.525, 0.95]],
+        };
+        let brush = mask(Area::Brush {}, vec![stroke]);
+        let painted = shown(&brush, Some(&retouch));
+        // ส่วนที่แดงชัด (น้ำหนักราวครึ่งขึ้นไป — ขอบของเส้นจางครึ่งพิกเซล)
+        let strong = |px: &RgbImage, y: u32| -> Vec<u32> {
+            (0..200u32).filter(|&x| px.get_pixel(x, y)[0] >= out.get_pixel(x, y)[0].saturating_add(50)).collect()
+        };
+        for y in [120u32, 200, 280] {
+            let tinted = strong(&painted, y);
+            assert!(tinted.len() >= 6 && tinted.windows(2).all(|p| p[1] == p[0] + 1), "เส้นเป็นแถบเดียว y={y} {tinted:?}");
+            assert!(tinted.iter().all(|&x| out.get_pixel(x, y)[1] > 100), "ทั้งแถบอยู่บนตัวคนขวา y={y} {tinted:?}");
+            let edge = (0..200u32).find(|&x| green(out.get_pixel(x, y))).unwrap();
+            assert!(edge > 100 && tinted[0].abs_diff(edge) <= 1, "แถบเริ่มที่ขอบของตัวที่ผอมลง y={y} {tinted:?} ขอบ {edge}");
+        }
+        // ไม่ส่งรีทัช (แบบเดิม): แถบค้างอยู่ที่เดิม เลยออกไปบนฉากหลังตรงที่ตัวหดออก
+        let stale = strong(&shown(&brush, None), 200);
+        assert!(stale.iter().any(|&x| !person(x, 200)), "เทสต์นี้จับของเดิมได้ {stale:?}");
+    }
+
+    #[test]
+    fn a_stroke_painted_across_the_edge_moves_with_the_edge() {
+        // เส้นขอบนุ่มที่ระบายคร่อมขอบนอกของตัวคน (ครึ่งหนึ่งเลยออกไปบนฉากหลัง) กับภาพน้ำหนักที่ขอบค่อย ๆ จาง (มีค่าต่ำกว่า SOFT)
+        // แบบของจริง: หลังตัวผอม สีแดงยังเป็นแถบเดียวติดขอบตัว ไม่มีรูตามขอบ และส่วนบนฉากหลังไม่กว้างขึ้น
+        // (สองกติกาแรกที่ลองไม่ผ่านกับรูปจริง: แถบที่ตัวหดออกรับค่าเดียวจากขอบเดิมจนสีแดงล้นออกผนัง · จุดขอบจางตกหล่นเป็นจุดขาว)
+        use crate::edit::{EditSettings, Geometry};
+        use crate::masks::{apply_showing, Area, Mask};
+        let map = GrayImage::from_fn(200, 300, |x, y| {
+            let fy = y as f64 + 0.5;
+            let edge = |d: i64| match d {
+                d if d >= 0 => 255,
+                -1 => 100,
+                -2 => 40,
+                -3 => 6,
+                _ => 0,
+            };
+            let inside = (x as i64 - 60).min(139 - x as i64);
+            Luma([if (55.0..290.0).contains(&fy) { edge(inside) } else { 0 }])
+        });
+        let img = RgbImage::from_fn(200, 300, |x, y| {
+            if map.get_pixel(x, y)[0] > 127 {
+                Rgb([30, 220, 30])
+            } else {
+                Rgb([40, 40, 200])
+            }
+        });
+        let plan = BodyPlan::new(SubjectMap::new(map.clone()), fill(&img, &map, &Flat).unwrap(), &[]);
+        let g = Geometry::new(200, 300, &EditSettings::default());
+        let stroke = crate::brush::Stroke {
+            erase: false,
+            radius: 8.0 / 300.0,
+            feather: 50.0,
+            flow: 100.0,
+            points: vec![[0.30, 0.3], [0.30, 0.9]],
+        };
+        let mask = Mask {
+            id: "m".into(),
+            area: Area::Brush {},
+            adjust: Default::default(),
+            amount: 100.0,
+            invert: false,
+            strokes: vec![stroke],
+        };
+        // (จำนวนพิกเซลสีแดงบนฉากหลัง, สีแดงเป็นแถบเดียว, แถบติดขอบตัว) ของแถว y ที่ตัวผอม amount
+        let measure = |amount: f64, y: u32| {
+            let out =
+                apply(DynamicImage::ImageRgb8(img.clone()), Some((amount, &plan)), &[], |u, v| (u, v)).into_rgb8();
+            let retouch =
+                crate::retouch::Retouch { body: amount, plan: Attached(Some(plan.clone())), ..Default::default() };
+            let mut px = out.clone();
+            apply_showing(&mut px, 200, 300, 3, &g, std::slice::from_ref(&mask), Some(&retouch), Some("m"));
+            let tinted: Vec<u32> =
+                (0..100u32).filter(|&x| px.get_pixel(x, y)[0] >= out.get_pixel(x, y)[0].saturating_add(12)).collect();
+            let edge = (0..100u32).find(|&x| green(out.get_pixel(x, y))).unwrap();
+            let outside = tinted.iter().filter(|&&x| x < edge).count();
+            (
+                outside,
+                tinted.windows(2).all(|p| p[1] == p[0] + 1),
+                tinted.contains(&edge) && tinted.contains(&(edge - 1)),
+                edge,
+            )
+        };
+        for y in [150u32, 220] {
+            let (before, ..) = measure(0.0, y);
+            assert!(before >= 5, "เส้นเลยขอบออกไปบนฉากหลัง y={y} {before}");
+            for amount in [25.0, 60.0, 100.0] {
+                origins_stay_in_order(&plan, amount, y);
+                let (outside, one, joined, edge) = measure(amount, y);
+                assert!(edge > 60, "ตัวผอมลง amount={amount} y={y} ขอบ {edge}");
+                assert!(one && joined, "สีแดงเป็นแถบเดียวติดขอบตัว amount={amount} y={y}");
+                assert!(outside <= before + 2, "สีแดงบนฉากหลังไม่กว้างขึ้น amount={amount} y={y}: {outside} จากเดิม {before}");
             }
         }
     }

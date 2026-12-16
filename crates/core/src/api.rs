@@ -503,6 +503,8 @@ enum Command {
         from_raw: bool,
         removals: Vec<crate::remove::Removal>,
     },
+    /// จุดของเส้นแปรงที่ระบายบนภาพที่เห็น → จุดบนภาพเดิมของเนื้อภาพตรงนั้น (รีทัชขยับเนื้อภาพ — DECISIONS ข้อ 69)
+    BrushPoints(crate::preview::PointsRequest),
 }
 
 /// ชื่อคำสั่งทั้งหมด — ต้องตรงกับ `Commands` ใน `src/lib/ipc/types.ts` (มีเทสต์ตรวจ)
@@ -629,6 +631,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "install_subject_model",
     "prepare_subject",
     "prepare_removals",
+    "brush_points",
 ];
 
 #[derive(Serialize)]
@@ -895,6 +898,7 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         PrepareRemovals { photo_id, from_raw, removals } => {
             ok(crate::subject::prepare_removals(app, &photo_id, from_raw, &removals)?)
         }
+        BrushPoints(r) => ok(serde_json::json!({ "points": crate::preview::brush_points(app, &r)? })),
     }
 }
 

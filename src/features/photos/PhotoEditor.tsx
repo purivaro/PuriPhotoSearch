@@ -411,6 +411,8 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     const { strokes: _old, ...rest } = m;
     return strokes.length ? { ...rest, strokes } : rest;
   };
+  // เส้นที่ระบายเข้าคิวทีละเส้น (เส้นที่ต้องถาม Rust ก่อนไม่ถูกเส้นถัดไปแซง)
+  const strokeQueue = useRef<Promise<void>>(Promise.resolve());
   const addStroke = (stroke: BrushStroke) => {
     const target = brushing && (settings.masks ?? []).find((m) => m.id === brushing.maskId);
     if (!target) return;
@@ -418,7 +420,21 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
       toast.info('ระบายใน Mask นี้ครบจำนวนที่เก็บได้แล้ว', { description: 'ย้อนเส้นที่ไม่ต้องการออก หรือเพิ่ม Mask แปรงอีกอัน' });
       return;
     }
-    setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === target.id ? withStrokes(m, [...(m.strokes ?? []), stroke]) : m)) }));
+    const add = (made: BrushStroke) =>
+      setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === target.id ? withStrokes(m, [...(m.strokes ?? []), made]) : m)) }));
+    // รีทัชที่ขยับเนื้อภาพ (หน้าเรียว หน้าผอม ตัวผอม): เส้นเก็บเป็นจุดบนภาพเดิมของเนื้อภาพที่ระบาย — อยู่ใต้แปรงพอดีและตามตัวคนไป (DECISIONS ข้อ 69)
+    const r = settings.retouch;
+    const moved = !!r && (r.slim > 0 || r.thin > 0 || (r.body ?? 0) > 0);
+    strokeQueue.current = strokeQueue.current.then(async () => {
+      if (!moved) return add(stroke);
+      try {
+        const { points } = await call('brush_points', { photoId: details.id, source: sourceKind, settings, points: stroke.points });
+        add({ ...stroke, points });
+      } catch {
+        // ถามไม่ได้ = เก็บเส้นตามที่ระบาย (ดีกว่าเส้นหาย)
+        add(stroke);
+      }
+    });
   };
   const undoStroke = (maskId: string) =>
     setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === maskId && m.strokes?.length ? withStrokes(m, m.strokes.slice(0, -1)) : m)) }));
@@ -1021,6 +1037,8 @@ function EditCanvas({
   // ขอภาพจาก Rust ทุกครั้งที่ค่าเปลี่ยน — ค้างได้ครั้งละหนึ่งคำขอ ค่าล่าสุดแทนค่าที่ยังไม่ได้ส่ง (ลากแถบเร็ว ๆ ภาพไม่ตามหลังเป็นคิว)
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [problem, setProblem] = useState<string | null>(null);
+  // ภาพที่เห็นยังไม่ใช่ของค่าล่าสุด: คำขอล่าสุดล้มเหลว (ภาพก่อนหน้าค้างอยู่) หรือวาดนานผิดปกติ — บอกผู้ใช้ ไม่ปล่อยให้ดูเหมือนแอปไม่ทำตาม
+  const [behind, setBehind] = useState<'failed' | 'slow' | null>(null);
   const busy = useRef(false);
   const pending = useRef<PreviewRequest | null>(null);
   const alive = useRef(true);
@@ -1034,8 +1052,10 @@ function EditCanvas({
   const send = useCallback(
     async (req: PreviewRequest) => {
       busy.current = true;
+      const slow = window.setTimeout(() => alive.current && setBehind((b) => b ?? 'slow'), 2500);
       try {
         const pixels = new Uint8ClampedArray(await renderPreview(req));
+        if (alive.current) setBehind(null);
         const el = canvas.current;
         // ขนาด canvas เปลี่ยนระหว่างรอ = ภาพนี้ไม่ใช่ของขนาดนี้แล้ว (คำขอถัดไปมีขนาดใหม่)
         if (alive.current && el && el.width === req.width && el.height === req.height) {
@@ -1049,8 +1069,10 @@ function EditCanvas({
         if (alive.current) {
           setProblem(errorMessage(e));
           setState((s) => (s === 'ready' ? s : 'failed'));
+          setBehind('failed');
         }
       } finally {
+        window.clearTimeout(slow);
         busy.current = false;
         const next = pending.current;
         pending.current = null;
@@ -1102,6 +1124,23 @@ function EditCanvas({
             </p>
           ) : (
             <Spinner className="size-6" />
+          )}
+        </div>
+      )}
+      {state === 'ready' && behind && (
+        <div
+          className="pointer-events-none absolute bottom-3 left-1/2 z-30 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-black/75 px-3.5 py-1.5 text-[12.5px] text-white shadow-lg"
+          role="status"
+          data-testid="editor-preview-behind"
+          data-kind={behind}
+        >
+          {behind === 'slow' ? (
+            <>
+              <Spinner className="size-3.5" />
+              กำลังวาดภาพ…
+            </>
+          ) : (
+            <span className="truncate">วาดภาพล่าสุดไม่ได้ ภาพที่เห็นเป็นของก่อนหน้า{problem ? ` — ${problem}` : ''}</span>
           )}
         </div>
       )}

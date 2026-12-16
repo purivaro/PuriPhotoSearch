@@ -184,6 +184,7 @@ domain_commands!(
     install_subject_model,
     prepare_subject,
     prepare_removals,
+    brush_points,
 );
 
 /// เปิด native file picker สำหรับไฟล์รูป (ลายน้ำ); คืน path ที่ผู้ใช้เลือกเอง (หรือ None เมื่อยกเลิก)

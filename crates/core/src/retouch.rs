@@ -83,6 +83,35 @@ impl Retouch {
         !self.faces.is_empty() && (self.smooth > 0.0 || self.wrinkles > 0.0)
     }
 
+    /// ตัวผอมที่ใช้ได้ตอนนี้: (ระดับ, แผนที่แนบแล้ว) — ยังไม่แนบแผน (กำลังเตรียมรูป) = ยังไม่มีผลกับภาพ
+    pub(crate) fn body_plan(&self) -> Option<(f64, &crate::body::BodyPlan)> {
+        self.plan.0.as_ref().filter(|_| self.body > 0.0).map(|p| (self.body, p))
+    }
+
+    /// ขยับเนื้อภาพ (หน้าเรียว/หน้าผอม หรือตัวผอมที่แนบแผนแล้ว) — บริเวณของ Mask และเส้นแปรงตามเนื้อภาพไปด้วย [`Retouch::origin`]
+    pub fn moves(&self) -> bool {
+        self.warps() || self.body_plan().is_some()
+    }
+
+    /// เนื้อภาพที่เห็นที่จุด (u, v) ของภาพหลังรีทัช มาจากจุดไหนของภาพเดิม (สัดส่วน) — ลำดับเดียวกับภาพ: หน้าเรียว/หน้าผอม แล้วตัวผอม
+    /// · บริเวณที่หาจากเนื้อภาพ (ใบหน้า ตัวคน ส่วนของคน ท้องฟ้า) และเส้นแปรงคิดที่จุดนี้ จึงอยู่บนตัวคนที่ขยับไปแล้ว
+    /// (DECISIONS ข้อ 69) · ข้างตัวคนขยับตามตัวคนแล้วค่อย ๆ หมดไปตามระยะ ([`crate::body::BodyPlan::origin`])
+    pub fn origin(&self, u: f64, v: f64, aspect: f64) -> (f64, f64) {
+        let (u, v) = self.source_point(u, v, aspect);
+        (self.body_plan().map_or(u, |(amount, plan)| plan.origin(amount, u, v)), v)
+    }
+
+    /// ระยะมากสุดที่เนื้อภาพขยับตามแนวนอน (สัดส่วนของความกว้างภาพเดิม) — ขอบเผื่อของกรอบที่ Mask ต้องคิด
+    pub fn reach(&self) -> f64 {
+        let widest = self.faces.iter().map(|b| b[2]).fold(0.0, f64::max);
+        let face = if self.warps() {
+            (self.slim / 100.0 * JAW_PUSH + self.thin / 100.0 * CHEEK_PUSH) * widest / 2.0
+        } else {
+            0.0
+        };
+        face + self.body_plan().map_or(0.0, |(amount, plan)| plan.reach(amount))
+    }
+
     pub fn validate(&self) -> Result<()> {
         let amount = |v: f64| v.is_finite() && (0.0..=100.0).contains(&v);
         let boxes = self.faces.len() <= MAX_FACES
@@ -155,7 +184,7 @@ pub(crate) fn warp_image(img: DynamicImage, s: &crate::edit::EditSettings) -> Dy
     let retouch = s.retouch.as_ref();
     // ลบคน/สิ่งของและตัวผอม: รอบเดียวกับหน้าเรียว ลำดับเดียวกับตัวอย่างสด (จุดของหน้าเรียว → ตัวผอมที่จุดนั้น → ภาพเดิมหลังลบ)
     // ได้ภาพเดียวกันทุกพิกเซล
-    let body = retouch.and_then(|r| r.plan.0.as_ref().filter(|_| r.body > 0.0).map(|p| (r.body, p)));
+    let body = retouch.and_then(Retouch::body_plan);
     if body.is_some() || crate::remove::active(&s.removals) {
         let aspect = img.width() as f64 / img.height() as f64;
         return crate::body::apply(img, body, &s.removals, |u, v| {
