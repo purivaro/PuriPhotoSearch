@@ -36,7 +36,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function overlayOpen(): boolean {
-  return Boolean(document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"], [data-radix-popper-content-wrapper]'));
+  if (document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) return true;
+  // คำอธิบายปุ่ม (tooltip) อยู่ใน popper เหมือนเมนูและ popover แต่ไม่ใช่ชั้นที่รับปุ่ม: ชี้ปุ่มค้างไว้แล้วลูกศร/Esc ของตัวดูภาพต้องยังใช้ได้
+  return [...document.querySelectorAll('[data-radix-popper-content-wrapper]')].some((wrapper) => !wrapper.querySelector('[role="tooltip"]'));
 }
 
 /**
