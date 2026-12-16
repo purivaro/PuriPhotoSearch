@@ -168,11 +168,13 @@ fn person(
         half[i] = (best.1 - best.0) / 2.0;
         // ขอบของคนในแถวนี้ รวมขอบนุ่ม (ผม ขอบผ้า)
         let row = &px[y * w..(y + 1) * w];
+        // หยุดเมื่อถึงตัวของอีกคน (คนที่ยืนชิดกันจนขอบนุ่มต่อกัน — ไม่งั้นขอบของคนนี้ลามไปถึงขอบไกลของอีกคน)
+        let mine = |x: usize| row[x] > SOFT && (line[x] == 0 || line[x] == me);
         let (mut l, mut r) = (min, max + 1);
-        while l > 0 && row[l - 1] > SOFT {
+        while l > 0 && mine(l - 1) {
             l -= 1;
         }
-        while r < w && row[r] > SOFT {
+        while r < w && mine(r) {
             r += 1;
         }
         (left[i], right[i]) = (l as f64, r as f64);
@@ -478,11 +480,18 @@ impl BodyPlan {
         BodyPlan { map, fill, necks, groups }
     }
 
-    /// จุดต้นทาง (u บนภาพเดิม) ของชั้นตัวคนที่จุด (u, v) — None = ไม่ขยับ · `k` = สัดส่วนที่หด
-    fn source_u(&self, k: f64, u: f64, v: f64) -> Option<f64> {
+    /// จุดต้นทาง (u บนภาพเดิม) ของชั้นตัวคนที่จุด (u, v) และน้ำหนักของคนนั้นที่จุดต้นทาง — None = ไม่ขยับ · `k` = สัดส่วนที่หด
+    ///
+    /// หลายคนอยู่ใกล้จุดนี้ได้ (ยืนใกล้กัน): ใช้คนที่ชั้นของเขามาตกตรงนี้จริง (จุดต้นทางเป็นตัวของคนนั้นเอง) ·
+    /// ไม่มีใครมาตก = คนที่อยู่ใกล้จุดนี้ที่สุด ด้วยน้ำหนัก 0 (ตรงนี้เห็นฉากหลัง) — จุดต้นทางที่ไปตกบนตัวของอีกคนไม่นับ
+    /// ไม่งั้นแขนของคนข้าง ๆ ถูกลากมาเป็นเศษค้างข้างตัว (เจอกับรูปจริง: พระสองรูปยืนห่างกันไม่กี่พิกเซล)
+    fn source(&self, k: f64, u: f64, v: f64) -> Option<(f64, f64)> {
         let map = self.map.image();
         let (w, h) = (map.width() as f64, map.height() as f64);
         let (x, y) = (u * w, v * h - 0.5);
+        // ชั้นที่มาตกตรงนี้ (น้ำหนักมากสุด) · คนที่ใกล้ที่สุด (ระยะถึงขอบของคนนั้นในแถวนี้, จุดต้นทางของเขา)
+        let mut landed: Option<(f64, f64)> = None;
+        let mut nearest: Option<(f64, Option<f64>)> = None;
         for ((p, &(from, full)), group) in self.map.people().iter().zip(&self.necks).zip(&self.groups) {
             let n = p.rows();
             let ry = y - p.top as f64;
@@ -494,34 +503,51 @@ impl BodyPlan {
             let f = (ry - i0 as f64).clamp(0.0, 1.0);
             // รวมแถบนอกขอบตัวคนที่ฉากที่เติมค่อย ๆ จางไปหาฉากจริง
             let reach = (FEATHER.len() - 1) as f64 + 1.0;
-            if x < p.left[i0].min(p.left[i1]) - reach || x > p.right[i0].max(p.right[i1]) + reach {
+            let (lo, hi) = (p.left[i0].min(p.left[i1]), p.right[i0].max(p.right[i1]));
+            if x < lo - reach || x > hi + reach {
                 continue;
             }
-            let kk = k * smoothstep(from, full, y);
-            if kk <= 0.0 {
-                return None;
-            }
             let at = |a: &[f64]| a[i0] * (1.0 - f) + a[i1] * f;
-            let (mut cx, mut half) = (at(&p.centre), at(&p.half).max(1.0));
-            // หลายคนในส่วนเดียว: ขอบนอกแต่ละข้างหดเข้าหาคนที่อยู่ข้างนั้น ระหว่างคนไม่ขยับ · แถวที่ลำตัวไม่เลยใบหน้าของคนริมออกไป
-            // ข้างนั้นไม่หด (ใช้วิธีเดียวทุกแถว — สลับวิธีเป็นบางแถวแล้วภาพฉีกเป็นแถบตามแนวนอน ลองกับรูปจริงแล้ว)
-            if let Some((lo, hi)) = *group {
-                let (start, end) = (cx - half, cx + half);
-                (cx, half) = if x < lo {
-                    (lo, lo - start)
-                } else if x > hi {
-                    (hi, end - hi)
-                } else {
-                    return None;
-                };
-                if half < 1.0 {
-                    return None;
+            let su = Self::shifted(k * smoothstep(from, full, y), x, at(&p.centre), at(&p.half).max(1.0), *group)
+                .map(|sx| sx / w);
+            if let Some(su) = su {
+                // ตัวของคนนี้เองเท่านั้น (เผื่อหนึ่งพิกเซลของการเฉลี่ยน้ำหนัก)
+                let a = if (lo - 1.0..=hi + 1.0).contains(&(su * w)) { self.map.weight(su, v) } else { 0.0 };
+                if a > landed.map_or(0.0, |l| l.1) {
+                    landed = Some((su, a));
                 }
             }
-            let o = x - cx;
-            return Some((cx + o.signum() * unshift(o.abs(), kk, half)) / w);
+            let away = (lo - x).max(x - hi).max(0.0);
+            if nearest.is_none_or(|(d, _)| away < d) {
+                nearest = Some((away, su));
+            }
         }
-        None
+        landed.or_else(|| nearest.and_then(|(_, su)| su).map(|su| (su, 0.0)))
+    }
+
+    /// จุดต้นทาง (พิกเซลของภาพน้ำหนัก) ในแถวหนึ่งของคนหนึ่ง: เส้นกลางลำตัว `cx` ครึ่งความกว้าง `half` · None = ไม่ขยับ
+    fn shifted(kk: f64, x: f64, cx: f64, half: f64, group: Option<(f64, f64)>) -> Option<f64> {
+        if kk <= 0.0 {
+            return None;
+        }
+        let (mut cx, mut half) = (cx, half);
+        // หลายคนในส่วนเดียว: ขอบนอกแต่ละข้างหดเข้าหาคนที่อยู่ข้างนั้น ระหว่างคนไม่ขยับ · แถวที่ลำตัวไม่เลยใบหน้าของคนริมออกไป
+        // ข้างนั้นไม่หด (ใช้วิธีเดียวทุกแถว — สลับวิธีเป็นบางแถวแล้วภาพฉีกเป็นแถบตามแนวนอน ลองกับรูปจริงแล้ว)
+        if let Some((lo, hi)) = group {
+            let (start, end) = (cx - half, cx + half);
+            (cx, half) = if x < lo {
+                (lo, lo - start)
+            } else if x > hi {
+                (hi, end - hi)
+            } else {
+                return None;
+            };
+            if half < 1.0 {
+                return None;
+            }
+        }
+        let o = x - cx;
+        Some(cx + o.signum() * unshift(o.abs(), kk, half))
     }
 
     /// สีที่จุด (u, v) บนภาพเดิมหลังตัวผอม `amount` (0–100) · `fetch` = สีของภาพเดิมที่จุดใดก็ได้ (สัดส่วน) ·
@@ -537,14 +563,13 @@ impl BodyPlan {
     ) -> [f64; N] {
         let here = fetch(u, v);
         let k = amount.clamp(0.0, 100.0) / 100.0 * MAX_SLIM;
-        let Some(su) = (k > 0.0).then(|| self.source_u(k, u, v)).flatten() else { return here };
+        let Some((su, a)) = (k > 0.0).then(|| self.source(k, u, v)).flatten() else { return here };
         // ขยับไม่ถึงครึ่งพิกเซลของภาพน้ำหนัก: ผสมกับภาพเดิม (ใกล้เส้นกลางลำตัว ไม่มีรอยต่อ)
         let moved = ((su - u).abs() * self.map.image().width() as f64 * 2.0).min(1.0);
         if moved <= 0.0 {
             return here;
         }
         let person = fetch(su, v);
-        let a = self.map.weight(su, v);
         // ฉากหลังที่จุดนี้: ส่วนที่ตัวคนเคยบัง ใช้ฉากที่เติมไว้ · ส่วนที่เห็นฉากจริงอยู่แล้วใช้พิกเซลเดิม — ขอบนุ่มของตัวคนเดิม
         // และพิกเซลถัดออกไปอีกหนึ่งพิกเซลของภาพน้ำหนัก (สีของตัวคนยังซึมอยู่แม้น้ำหนักเกือบศูนย์) นับเป็นส่วนที่บัง
         // ไม่งั้นเห็นเส้นจาง ๆ ตามรูปร่างเดิม · ไกลออกไปอีก [`FEATHER`] ค่อย ๆ จางไปหาฉากจริง (ฉากที่เติมละเอียดน้อยกว่า
@@ -833,6 +858,42 @@ mod tests {
         // ไม่มีกรอบใบหน้า: หดเข้าหาเส้นกลางของทั้งกลุ่ม (ส่วนกลางขยับ)
         let group = run(&BodyPlan::new(SubjectMap::new(map), filled, &[]));
         assert!((70..131).any(|x| group.get_pixel(x, 250) != img.get_pixel(x, 250)), "ไม่มีกรอบใบหน้า ส่วนกลางขยับ");
+    }
+
+    #[test]
+    fn people_standing_close_keep_their_own_arms() {
+        // สองคนยืนห่างกัน 4 พิกเซล (คนละส่วน): ซ้ายสีแดง x 30–96 · ขวาสีเขียว x 100–166 — หดแล้วแต่ละคนแคบลงเข้าหาตัวเอง
+        // ไม่มีเศษของอีกคนค้างข้างตัว (เคยลากขอบแขนของคนขวามาติดคนซ้าย และขอบซ้ายสุดของคนขวาไม่ขยับตามตัว)
+        let map = GrayImage::from_fn(200, 300, |x, y| {
+            let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
+            let head = |c: f64| (fx - c).powi(2) + (fy - 40.0).powi(2) <= 16.0f64.powi(2);
+            let body = |a: f64, b: f64| (a..b).contains(&fx) && (55.0..290.0).contains(&fy);
+            Luma([if head(63.0) || head(133.0) || body(30.0, 96.0) || body(100.0, 166.0) { 255 } else { 0 }])
+        });
+        assert_eq!(people(&map).len(), 2, "คนละส่วน");
+        let img = RgbImage::from_fn(200, 300, |x, y| match (map.get_pixel(x, y)[0] > 127, x < 98) {
+            (true, true) => Rgb([220, 30, 30]),
+            (true, false) => Rgb([30, 220, 30]),
+            _ => Rgb([40, 40, 200]),
+        });
+        let plan = BodyPlan::new(SubjectMap::new(map.clone()), fill(&img, &map, &Flat).unwrap(), &[]);
+        let out = apply(DynamicImage::ImageRgb8(img.clone()), Some((100.0, &plan)), &[], |u, v| (u, v)).into_rgb8();
+        let green = |p: &Rgb<u8>| p[1] > 150 && p[0] < 100;
+        for y in [120u32, 200, 280] {
+            let reds: Vec<u32> = (0..200).filter(|&x| red(out.get_pixel(x, y))).collect();
+            let greens: Vec<u32> = (0..200).filter(|&x| green(out.get_pixel(x, y))).collect();
+            let run = |xs: &[u32]| xs.windows(2).all(|p| p[1] == p[0] + 1);
+            assert!(run(&reds) && run(&greens), "แต่ละคนเป็นช่วงเดียว ไม่มีเศษแยกออกมา y={y} {reds:?} {greens:?}");
+            let (rl, rr) = (reds[0], reds[reds.len() - 1] + 1);
+            let (gl, gr) = (greens[0], greens[greens.len() - 1] + 1);
+            assert!(rl > 30 && rr < 96, "คนซ้ายแคบลงทั้งสองข้าง y={y} {rl}..{rr}");
+            assert!(gl > 100 && gr < 166, "คนขวาแคบลงทั้งสองข้าง y={y} {gl}..{gr}");
+            // ระหว่างสองคนเป็นฉากหลัง (ของจริงหรือที่เติม) ไม่มีสีของตัวคน
+            for x in rr + 1..gl.saturating_sub(1) {
+                let p = out.get_pixel(x, y);
+                assert!(p[2] > 150 && p[0] < 100 && p[1] < 160, "ฉากหลังระหว่างสองคน x={x} y={y} {p:?}");
+            }
+        }
     }
 
     #[test]
