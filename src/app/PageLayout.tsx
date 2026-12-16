@@ -4,6 +4,7 @@ import { Activity, ArrowLeft, ChevronRight, FolderPlus, Search, TriangleAlert } 
 import { Button, IconButton } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Feedback';
 import { Tooltip } from '@/components/ui/Overlay';
+import { AssistantButton } from '@/features/assistant/AssistantButton';
 import { jobProgressText } from '@/features/jobs/jobText';
 import { cn } from '@/lib/cn';
 import { isJobActive, useActiveJobs } from '@/lib/queries';
@@ -181,7 +182,7 @@ interface PageHeaderProps {
   hideBack?: boolean;
 }
 
-/** แถบบนของหน้า: ชื่อหน้าชัด + ค้นหา/เพิ่มโฟลเดอร์/สถานะงาน; พื้นที่ว่างลากหน้าต่างได้ */
+/** แถบบนของหน้า: ชื่อหน้าชัด + ค้นหา/เพิ่มโฟลเดอร์/สถานะงาน/ผู้ช่วย AI; พื้นที่ว่างลากหน้าต่างได้ */
 export function PageHeader({ title, subtitle, breadcrumb, actions, hideAddFolder, hideBack }: PageHeaderProps) {
   return (
     <header data-tauri-drag-region className="@container/header sticky top-0 z-20 -mx-7 mb-5 flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 bg-canvas/95 px-7 pt-4 pb-3 backdrop-blur-sm">
@@ -212,6 +213,7 @@ export function PageHeader({ title, subtitle, breadcrumb, actions, hideAddFolder
         <SearchTrigger className="hidden w-[280px] @[900px]/header:flex @[1100px]/header:w-[360px]" />
         {!hideAddFolder && <AddFolderButton />}
         <JobIndicator />
+        <AssistantButton />
       </div>
     </header>
   );

@@ -6,6 +6,7 @@ import { FolderPlus, HardDrive, Pin, ScanFace, ScanSearch, Users } from 'lucide-
 import { AddFolderButton, JobIndicator, Page, SearchTrigger, SectionTitle, useDocumentTitle } from '@/app/PageLayout';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
+import { AssistantButton } from '@/features/assistant/AssistantButton';
 import { EVENT_GRID, EventCard } from '@/features/events/EventCard';
 import { FaceModelNotice } from '@/features/faces/FaceModelNotice';
 import { JobStrip } from '@/features/jobs/JobCard';
@@ -36,7 +37,10 @@ export function HomePage() {
           คลังภาพของคุณ
         </h1>
         <div className="flex flex-col items-end gap-1.5">
-          <AddFolderButton size="lg" />
+          <div className="flex items-center gap-2.5">
+            <AddFolderButton size="lg" />
+            <AssistantButton size="lg" />
+          </div>
           <p className="flex items-center gap-1.5 text-[13.5px] text-muted">
             <HardDrive className="size-4" aria-hidden />
             รูปต้นฉบับอยู่ในโฟลเดอร์เดิม
