@@ -357,6 +357,22 @@
     await click(tid('viewer-open-original'), 'เปิดต้นฉบับ');
     await click(tid('viewer-reveal'), 'เปิดใน Finder');
     await sleep(300);
+    // ปุ่มลัดใต้สองปุ่มนั้น: ตั้งเป็นภาพปก (คำสั่งเดียวกับในเมนู ⋮) และเปิดหน้าต่างสร้างภาพด้วย AI
+    {
+      const shown = decodeURIComponent(location.hash.split('?')[0].split('/')[2]);
+      const { eventId } = await rpc('get_photo_details', { photoId: shown });
+      const before = (await rpc('get_event', { eventId })).coverPhotoId;
+      await click(tid('viewer-set-cover'), 'ตั้งเป็นภาพปก');
+      await waitFor(async () => (await rpc('get_event', { eventId })).coverPhotoId === shown, 'รูปที่เปิดอยู่เป็นภาพปกของกิจกรรม');
+      // คืนภาพปกเดิม ขั้นถัด ๆ ไปของเทสต์จึงเห็นคลังเหมือนก่อนเพิ่มข้อตรวจนี้
+      if (before && before !== shown) await rpc('set_event_cover', { eventId, photoId: before });
+      await click(tid('viewer-generate'), 'สร้างภาพด้วย AI');
+      const generate = () => all('[role="dialog"]').find((d) => d.querySelector('h2')?.textContent === 'สร้างภาพด้วย AI');
+      const dialog = await waitFor(generate, 'หน้าต่างสร้างภาพด้วย AI');
+      await click(dialog.querySelector('[aria-label="ปิด"]'), 'ปิดหน้าต่างสร้างภาพ');
+      await waitFor(() => !generate(), 'หน้าต่างสร้างภาพปิด');
+      expect(tid('viewer-reveal'), 'ปิดหน้าต่างสร้างภาพแล้วยังอยู่ในตัวดูภาพ');
+    }
     await stage('viewer-labelled', { people: people.map((p) => [p.displayName, p.confirmedPhotoCount]) });
 
     // ดูที่ 100% (Z · ดับเบิลคลิก — DECISIONS ข้อ 53): 1 พิกเซลของภาพ = 1 พิกเซลของจอ
@@ -1264,6 +1280,26 @@
     expect(summary.eventCount === 4 && summary.personCount === 2, `สรุปคลัง: ${JSON.stringify(summary)}`);
     expect(text(tid('library-summary')).includes(String(summary.photoCount)), 'จำนวนรูปบนหน้าหลักมาจากคลัง');
     await stage('home', { summary });
+
+    // ปุ่มผู้ช่วย AI ที่มุมขวาบน: เปิดแผงด้านขวา (ปุ่มหายเพราะหัวแผงมีปุ่มปิดเอง) → ปิดแล้วปุ่มกลับมา · หน้าที่ใช้แถบบนกลางก็มี
+    {
+      const corner = () => {
+        const b = tid('assistant-open')?.getBoundingClientRect();
+        const main = document.getElementById('app-main').getBoundingClientRect();
+        return b && b.width > 0 && b.right <= main.right && main.right - b.right < 60 && b.top < 100;
+      };
+      expect(corner(), 'หน้าหลัก: ปุ่มผู้ช่วย AI อยู่มุมขวาบนของเนื้อหา');
+      await click(tid('assistant-open'), 'ปุ่มผู้ช่วย AI มุมขวาบน');
+      await see('assistant-panel', 'แผงผู้ช่วย AI');
+      expect(!tid('assistant-open') && tid('nav-assistant').getAttribute('aria-pressed') === 'true', 'แผงเปิด: ปุ่มมุมขวาบนซ่อน และรายการในเมนูซ้ายบอกว่าเปิดอยู่');
+      await click(tid('assistant-close'), 'ปิดผู้ช่วย AI');
+      await waitFor(() => !tid('assistant-panel') && tid('assistant-open'), 'ปิดแผงแล้วปุ่มกลับมา');
+      await click(tid('nav-events'), 'เมนูกิจกรรม');
+      await waitFor(() => tid('job-indicator') && corner(), 'หน้ากิจกรรม: ปุ่มผู้ช่วย AI อยู่ท้ายแถบบน');
+      expect(tid('assistant-open').getBoundingClientRect().left >= tid('job-indicator').getBoundingClientRect().right, 'ปุ่มผู้ช่วย AI อยู่ขวาสุด ถัดจากสถานะงาน');
+      await click(tid('nav-home'), 'เมนูหน้าหลัก');
+      await see('library-summary', 'กลับหน้าหลัก');
+    }
 
     // ── S07: เทสต์นี้ปิดตัววิเคราะห์ใบหน้า → ไม่มีทางเข้า “ค้นด้วยใบหน้า” ให้กดแล้วค้าง; เปิดลิงก์ตรงก็บอกเหตุผล (DECISIONS ข้อ 47)
     expect(!tid('home-face-search'), 'หน้าหลักไม่มีปุ่มค้นด้วยใบหน้าเมื่อยังไม่มีตัววิเคราะห์');

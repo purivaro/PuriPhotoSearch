@@ -152,7 +152,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-/** เปิด/ปิดแผงผู้ช่วย AI ด้านขวา (ไม่ใช่หน้าแยก — เปิดค้างไว้ระหว่างดูรูปได้) */
+/** เปิด/ปิดแผงผู้ช่วย AI ด้านขวา (ไม่ใช่หน้าแยก — เปิดค้างไว้ระหว่างดูรูปได้) · มีปุ่มเปิดที่มุมขวาบนด้วย (`AssistantButton`) */
 function AssistantToggle({ collapsed }: { collapsed: boolean }) {
   const open = useUi((s) => s.assistantOpen);
   const setOpen = useUi((s) => s.setAssistantOpen);
@@ -182,7 +182,7 @@ function AssistantToggle({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-/** วิธีใช้ (S22) — เครื่องมือส่วนกลางท้ายเมนู ไม่ใช่เมนูหลักรายการที่เจ็ด (Blueprint 21.1) และไม่เพิ่มความกว้างแถบบนของทุกหน้า */
+/** วิธีใช้ (S22) — เครื่องมือส่วนกลางท้ายเมนู ไม่ใช่เมนูหลักรายการที่เจ็ด (Blueprint 21.1) และไม่เพิ่มความกว้างแถบบนของทุกหน้า (ปุ่มเดียวที่เพิ่มในแถบบนคือผู้ช่วย AI — DECISIONS ข้อ 71) */
 function HelpButton({ collapsed }: { collapsed?: boolean }) {
   const active = useBackgroundLocation().pathname.startsWith('/help');
   return (

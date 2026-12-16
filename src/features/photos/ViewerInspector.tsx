@@ -27,6 +27,10 @@ interface ViewerInspectorProps {
   onDrawModeChange: (on: boolean) => void;
   onReveal: () => void;
   onOpenOriginal: () => void;
+  /** ใช้รูปนี้เป็นภาพปกของกิจกรรม (คำสั่งเดียวกับในเมนู ⋯ ของตัวดูภาพ) */
+  onSetCover: () => void;
+  settingCover: boolean;
+  onGenerate: () => void;
 }
 
 /** วันที่ตามเวลาท้องถิ่นของเครื่อง (YYYY-MM-DD) จากเวลา UTC ที่ Rust บันทึก */
@@ -66,7 +70,7 @@ function AiOriginNote({ origin }: { origin: NonNullable<PhotoDetails['aiOrigin']
 }
 
 /** แผงรายละเอียดภาพ: ข้อมูลไฟล์ สถานะต้นฉบับ และคนในรูปพร้อมคำสั่งแก้ระดับใบหน้า */
-export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMode, onDrawModeChange, onReveal, onOpenOriginal }: ViewerInspectorProps) {
+export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMode, onDrawModeChange, onReveal, onOpenOriginal, onSetCover, settingCover, onGenerate }: ViewerInspectorProps) {
   const taken = formatTakenAt(details.takenAt);
   const eventDate = formatThaiDate(details.eventDate);
   const copyPath = async () => {
@@ -185,6 +189,12 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
           </Button>
           <Button size="sm" icon={<ExternalLink className="size-4" aria-hidden />} onClick={onOpenOriginal} disabled={!details.originalAvailable} data-testid="viewer-open-original">
             เปิดต้นฉบับ
+          </Button>
+          <Button size="sm" icon={<ImageIcon className="size-4" aria-hidden />} onClick={onSetCover} disabled={settingCover} data-testid="viewer-set-cover">
+            ตั้งเป็นภาพปก
+          </Button>
+          <Button size="sm" icon={<Sparkles className="size-4" aria-hidden />} onClick={onGenerate} data-testid="viewer-generate">
+            สร้างภาพด้วย AI
           </Button>
         </div>
       </section>

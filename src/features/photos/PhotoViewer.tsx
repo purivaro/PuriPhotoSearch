@@ -18,6 +18,7 @@ import { qk } from '@/lib/queries';
 import { useEditClipboard } from '@/stores/editClipboard';
 import { PasteEditDialog } from './PasteEditDialog';
 import { aiFlagReason, FLAG_LABEL, flagForKey, useSetPhotoFlags } from './PhotoFlags';
+import { AssistantButton } from '@/features/assistant/AssistantButton';
 import { GenerateDialog } from '@/features/assistant/GenerateDialog';
 import { useAssistant } from '@/stores/assistant';
 import { useUi } from '@/stores/ui';
@@ -35,7 +36,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function overlayOpen(): boolean {
-  return Boolean(document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"], [data-radix-popper-content-wrapper]'));
+  if (document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) return true;
+  // คำอธิบายปุ่ม (tooltip) อยู่ใน popper เหมือนเมนูและ popover แต่ไม่ใช่ชั้นที่รับปุ่ม: ชี้ปุ่มค้างไว้แล้วลูกศร/Esc ของตัวดูภาพต้องยังใช้ได้
+  return [...document.querySelectorAll('[data-radix-popper-content-wrapper]')].some((wrapper) => !wrapper.querySelector('[role="tooltip"]'));
 }
 
 /**
@@ -185,9 +188,21 @@ export function PhotoViewer() {
     return true;
   });
 
+  // Esc ที่ปิดกล่องหรือเมนูซึ่งซ้อนอยู่บนตัวดูภาพ ต้องไม่ปิดตัวดูภาพไปด้วย: Radix ปิดของมันในช่วง capture ของ document แล้ว React
+  // วาดใหม่ก่อนที่ listener ข้างล่าง (ช่วง bubble) จะทำงาน กล่องจึงหายจากหน้าไปแล้วตอนถาม overlayOpen() —
+  // จดไว้ตั้งแต่ช่วง capture ของ window ซึ่งมาก่อน (ref เพราะ effect อาจผูก listener ใหม่ระหว่างสองช่วงนั้น)
+  const overlayAtKeydown = useRef(false);
+  useEffect(() => {
+    const onKeyCapture = () => {
+      overlayAtKeydown.current = overlayOpen();
+    };
+    window.addEventListener('keydown', onKeyCapture, true);
+    return () => window.removeEventListener('keydown', onKeyCapture, true);
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target) || overlayOpen()) return;
+      if (isTypingTarget(event.target) || overlayAtKeydown.current || overlayOpen()) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const flag = flagForKey(event);
       if (flag !== undefined) {
@@ -455,6 +470,7 @@ export function PhotoViewer() {
         >
           <PanelRight className="size-4" aria-hidden />
         </IconButton>
+        <AssistantButton size="sm" />
         <IconButton label="ปิดตัวดูภาพ (Esc)" size="sm" onClick={close} data-testid="viewer-close-x">
           <X className="size-5" aria-hidden />
         </IconButton>
@@ -557,6 +573,9 @@ export function PhotoViewer() {
                 }}
                 onReveal={() => reveal.mutate()}
                 onOpenOriginal={() => openOriginal.mutate()}
+                onSetCover={() => setCover.mutate()}
+                settingCover={setCover.isPending}
+                onGenerate={() => setGenerating(true)}
               />
             )}
           </aside>
