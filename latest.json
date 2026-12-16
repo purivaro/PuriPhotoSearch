@@ -1,19 +1,19 @@
 {
-  "version": "2.0.0-alpha.20",
-  "notes": "• นำหลายกิจกรรมกลับเข้าคลังพร้อมกันได้ — หน้า “กิจกรรมที่นำออก” ติ๊กช่องหน้าแถว หรือกด “เลือกทั้งหมด” แล้วกด “นำกลับ…” ในแถบด้านล่าง ยืนยันครั้งเดียว\n• กล่องยืนยันบอกว่ามีกี่กิจกรรมที่ไม่พบโฟลเดอร์ในเครื่อง — กิจกรรมเหล่านั้นกลับเข้าคลังพร้อมป้าย “ไม่พบโฟลเดอร์” และแอปจะไม่นำออกให้เองอีก\n• อัปเดตจากรุ่น 2.0.0-alpha.18 หรือเก่ากว่า: แอปปรับโครงสร้างคลังเป็น v13 (สำรองคลังเดิมให้เองก่อนปรับ · คลังที่ปรับแล้วเปิดด้วยรุ่น 2.0.0-alpha.18 หรือเก่ากว่าไม่ได้) และเมื่อเปิดครั้งแรก กิจกรรมที่โฟลเดอร์ถูกลบหรือย้ายไปแล้วจะย้ายไปอยู่ใน “กิจกรรมที่นำออก” ทั้งหมด — ไม่มีไฟล์ใดถูกแตะ ชื่อบุคคลถูกเก็บไว้ ต้องการคืนให้กด “เลือกทั้งหมด” แล้ว “นำกลับ…”\n• อัปเดตจากรุ่น 2.0.0-alpha.19: รุ่นนี้ไม่ได้ปรับโครงสร้างคลัง คลังเดิมใช้ต่อได้ทันที",
-  "pub_date": "2026-12-16T04:37:32Z",
+  "version": "2.0.0-alpha.21",
+  "notes": "• ตัวผอม: แขนที่แนบลำตัวหดไปพร้อมลำตัวในสัดส่วนเดียวกัน (เดิมแขนดูใหญ่ขึ้นเมื่อลำตัวแคบลง) และไม่มีเศษแขนของคนข้าง ๆ ค้างระหว่างคนที่ยืนใกล้กัน\n• ปรับเฉพาะส่วน: บริเวณและเส้นที่ระบายขยับตามตัวที่ผอมลง — ระบายที่แขนแล้วเปิดตัวผอม สีไม่ค้างอยู่บนผนัง\n• ตอนระบาย สีแดงที่แสดงบริเวณปิดเองเมื่อปรับค่า (เช่นกด “หน้าสว่างขึ้น”) ให้เห็นผลทันที แล้วขึ้นชั่วครู่ทุกครั้งที่ระบาย\n• หน้าแต่งภาพ: แท็บ “Preset” (บันทึกค่าที่ปรับ และนำเข้า preset .xmp จาก Lightroom) กลับมามองเห็น — เดิมล้นออกนอกแผง\n• ถ้าภาพตัวอย่างยังวาดไม่ทันเส้นที่ระบาย แอปขึ้นป้ายบอกใต้ภาพ · ปุ่ม “กดค้างเพื่อดูบริเวณ” ไม่แสดงตอนระบาย (ตอนนั้นใช้สวิตช์สีแดงในแผงแปรง)\n• อัปเดตจากรุ่น 2.0.0-alpha.19 หรือ 2.0.0-alpha.20: รุ่นนี้ไม่ได้ปรับโครงสร้างคลัง คลังเดิมใช้ต่อได้ทันที\n• อัปเดตจากรุ่น 2.0.0-alpha.18 หรือเก่ากว่า: แอปปรับโครงสร้างคลังเป็น v13 (สำรองคลังเดิมให้เองก่อนปรับ · คลังที่ปรับแล้วเปิดด้วยรุ่น 2.0.0-alpha.18 หรือเก่ากว่าไม่ได้) และเมื่อเปิดครั้งแรก กิจกรรมที่โฟลเดอร์ถูกลบหรือย้ายไปแล้วจะย้ายไปอยู่ใน “กิจกรรมที่นำออก” ทั้งหมด — ไม่มีไฟล์ใดถูกแตะ ชื่อบุคคลถูกเก็บไว้ ต้องการคืนให้กด “เลือกทั้งหมด” แล้ว “นำกลับ…”",
+  "pub_date": "2026-12-16T07:38:44Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmJtOU5hUyt3cUhQUU5hRVNpNnpzQk9mTTU1SjlWblZQWEhVNVFyeitTZ0VqQmdtYTZsMEMrWnBNUkhPdm12dUZkS0U2OXNJQ2NaNlRITHlsZnNKYndrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mzk1NzQxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjIwCjZyT21UbmZIZEQxREZkWVJzbk5tSERadU04Z0c2ZE5Gd0h6Q1o0LzZXeWNWQVU2VFA5K1RuUjF6YzJ0cWFFREh5U3ZVOUU2RGZ6Y2FlbVZLVkp0ZUNnPT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.20/PuriPhotoSearch-mac.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmVaTHdybmMydHl4R2tXK0J3NllTSHhkRUlRUGRFcThVYkVEZGJhSkhlSlJWNFJPOVU0MndSVnplUzdjZWk4VVpiYUFqZ1R4bmNyTmxIZTdyREFSTmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDA2NjIxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjIxCjJqZGptOUJZVmlidHdhU1dNbUZsOG94Z0N4aWhzOStZYnhhVHZRRk1TNHlWcDZXc3BCODQ3UDN1WnFYY200UWtPazdzZWFhWXpvMjFqY0NvUjkwUUJ3PT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.21/PuriPhotoSearch-mac.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmJtOU5hUyt3cUhQUU5hRVNpNnpzQk9mTTU1SjlWblZQWEhVNVFyeitTZ0VqQmdtYTZsMEMrWnBNUkhPdm12dUZkS0U2OXNJQ2NaNlRITHlsZnNKYndrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mzk1NzQxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjIwCjZyT21UbmZIZEQxREZkWVJzbk5tSERadU04Z0c2ZE5Gd0h6Q1o0LzZXeWNWQVU2VFA5K1RuUjF6YzJ0cWFFREh5U3ZVOUU2RGZ6Y2FlbVZLVkp0ZUNnPT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.20/PuriPhotoSearch-mac.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmVaTHdybmMydHl4R2tXK0J3NllTSHhkRUlRUGRFcThVYkVEZGJhSkhlSlJWNFJPOVU0MndSVnplUzdjZWk4VVpiYUFqZ1R4bmNyTmxIZTdyREFSTmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDA2NjIxCWZpbGU6UHVyaSBQaG90byBTZWFyY2guYXBwLnRhci5negl2ZXJzaW9uOjIuMC4wLWFscGhhLjIxCjJqZGptOUJZVmlidHdhU1dNbUZsOG94Z0N4aWhzOStZYnhhVHZRRk1TNHlWcDZXc3BCODQ3UDN1WnFYY200UWtPazdzZWFhWXpvMjFqY0NvUjkwUUJ3PT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.21/PuriPhotoSearch-mac.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVmFySDNnYzVsZnRGQU1DYWRwSUd6YUhpNEhOYUFib0FkZ2hxb0Flc3JSMzZpQTZGQTYvc2ZsNm9tYzQ0NUtuM3hXalk5eUV0c1JvdGMrR3pWWUNBandFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mzk1MTEwCWZpbGU6UHVyaSBQaG90byBTZWFyY2hfMi4wLjAtYWxwaGEuMjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4wLWFscGhhLjIwCm42bWhmVFMvRGlRTHF4cDNua0JUUm1KS3VHQ1BwQmkyZ0dRWnhTNlhkcktnL0c3RGphMmhlbklOcjk0NzUrK0cxTGRreTB0MXRqR25Ec3QwYTBWbUFRPT0K",
-      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.20/PuriPhotoSearch-windows-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZStkNGg1QmhTVllMUGJaVGluVHd3M0ZtOTh6VWplYnhBckJOZmMvbGpQLzFNeVpQMHhML1U3Q1Z5WHQvNk95T3docHZqZVNkSlFrOGJTbnN0WE5peXdkMWdVRSt1RXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDA1OTQzCWZpbGU6UHVyaSBQaG90byBTZWFyY2hfMi4wLjAtYWxwaGEuMjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4wLWFscGhhLjIxCmpJMkxqcnM2TkppTElQcCtYSzBkQUZqdDdXbTdYMmhTZHQxeW9KVTFpZGZqbVNIRE1zSElQcEZnd3E0cnhaWURPdG5KNmtIaGtEN29VWkZYL3lmN0R3PT0K",
+      "url": "https://github.com/purivaro/PuriPhotoSearch/releases/download/v2.0.0-alpha.21/PuriPhotoSearch-windows-setup.exe"
     }
   }
 }
