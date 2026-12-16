@@ -96,10 +96,15 @@ export function EventSelectionBar({
   const missingSelected = selected.length - withFolder;
 
   const restore = async (events: { id: Id; title: string }[]) => {
-    const outcome = await setArchived(events, false);
+    try {
+      const outcome = await setArchived(events, false);
+      if (outcome.failed.length > 0) toast.error(`นำกลับเข้าคลังไม่สำเร็จ ${failureText(outcome.failed)}`);
+      if (outcome.done.length > 0) toast.success(`นำ ${formatCount(outcome.done.length)} กิจกรรมกลับเข้าคลังแล้ว รูปกลับมาพร้อมชื่อบุคคลเดิม`);
+    } catch (error) {
+      // คำสั่งชุดเดียวล้มทั้งชุดได้ (ต่างจากการวนทีละกิจกรรมเดิม): "เลิกทำ" ที่ไม่สำเร็จต้องบอก ไม่เงียบ
+      toast.error(`นำกลับเข้าคลังไม่สำเร็จ ${errorMessage(error)}`);
+    }
     invalidatePeopleData(qc);
-    if (outcome.failed.length > 0) toast.error(`นำกลับเข้าคลังไม่สำเร็จ ${failureText(outcome.failed)}`);
-    if (outcome.done.length > 0) toast.success(`นำ ${formatCount(outcome.done.length)} กิจกรรมกลับเข้าคลังแล้ว รูปกลับมาพร้อมชื่อบุคคลเดิม`);
   };
 
   const remove = useMutation({
