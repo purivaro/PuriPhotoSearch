@@ -154,6 +154,7 @@ export function Tabs<T extends string>({
   onChange,
   label,
   variant = 'underline',
+  fill = false,
   className,
   testId,
 }: {
@@ -162,6 +163,8 @@ export function Tabs<T extends string>({
   onChange: (value: T) => void;
   label: string;
   variant?: 'underline' | 'pill';
+  /** แท็บแบ่งความกว้างของแถบกันเต็มแถว ระยะขอบแคบ — ใช้ในแผงแคบที่แท็บขนาดปกติล้นออกนอกแผง */
+  fill?: boolean;
   className?: string;
   /** แต่ละแท็บได้ data-testid เป็น `${testId}-${value}` */
   testId?: string;
@@ -199,10 +202,11 @@ export function Tabs<T extends string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.value)}
             className={cn(
-              'inline-flex items-center gap-2 text-sm font-semibold whitespace-nowrap transition-colors',
+              'inline-flex items-center gap-2 font-semibold whitespace-nowrap transition-colors',
+              fill ? 'flex-auto justify-center px-1 text-[13px]' : cn('text-sm', variant === 'underline' ? 'px-4' : 'px-3.5'),
               variant === 'underline'
-                ? cn('-mb-px h-11 rounded-t-lg border-b-2 px-4', active ? 'border-brand bg-brand-soft text-action' : 'border-transparent text-muted hover:text-ink')
-                : cn('h-8 rounded-lg px-3.5', active ? 'bg-brand-soft text-action' : 'text-muted hover:text-ink'),
+                ? cn('-mb-px h-11 rounded-t-lg border-b-2', active ? 'border-brand bg-brand-soft text-action' : 'border-transparent text-muted hover:text-ink')
+                : cn('h-8 rounded-lg', active ? 'bg-brand-soft text-action' : 'text-muted hover:text-ink'),
             )}
           >
             {item.label}

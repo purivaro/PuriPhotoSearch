@@ -941,6 +941,15 @@
     };
     // นำเข้า preset .xmp ผ่าน picker ของแอป (คำตอบที่ 4 ของ PURI_E2E_PICK) แล้วใช้กับรูปนี้
     const cornerPlain = canvasAt(0.06, 0.08);
+    // แท็บทั้งสี่ต้องอยู่ในแถบแท็บ — แท็บ Preset เคยล้นออกนอกแผงจนมองไม่เห็น ขณะที่ el.click() ข้างล่างยังกดได้ตามปกติ
+    {
+      const bar = tid('editor-tab-presets').parentElement.getBoundingClientRect();
+      const outside = ['crop', 'light', 'masks', 'presets'].filter((t) => {
+        const b = tid(`editor-tab-${t}`).getBoundingClientRect();
+        return b.left < bar.left - 0.5 || b.right > bar.right + 0.5;
+      });
+      expect(outside.length === 0, `แท็บของหน้าแต่งภาพอยู่ในแถบทั้งหมด (ล้นออกนอกแถบ: ${outside.join(', ')})`);
+    }
     await click(tid('editor-tab-presets'), 'แท็บ Preset');
     await click(await see('preset-import'), 'นำเข้า .xmp');
     const imported = await see('preset-imported', 'หน้าต่างผลการนำเข้า');

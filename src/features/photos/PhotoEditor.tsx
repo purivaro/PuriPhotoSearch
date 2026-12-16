@@ -598,6 +598,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
               ]}
               label="เครื่องมือแต่งภาพ"
               testId="editor-tab"
+              fill
             />
           </div>
           <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
