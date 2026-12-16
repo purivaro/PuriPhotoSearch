@@ -273,9 +273,9 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // undoStroke ใช้แค่ setSettings
+    // undoStroke ใช้ setSettings และสถานะของสีแดง (ปิดอยู่ = แสดงบริเวณชั่วครู่หลังย้อน)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brushing]);
+  }, [brushing, brushOverlay]);
 
   const chooseAspect = (a: Aspect, upright = portrait) => {
     setAspect(a);
@@ -395,13 +395,35 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     }
   };
   // แปรง (DECISIONS ข้อ 46): ระบายบน Mask ที่เลือก · เลือก Mask อื่น/เปลี่ยนแท็บ = เลิกระบาย
+  // สีแดงเป็นตัวช่วยตอนระบาย ไม่ใช่ของที่ค้างทับภาพ (DECISIONS ข้อ 70): ค้างไว้เฉพาะ Mask ที่ยังไม่ได้ปรับค่า (ไม่งั้นมองไม่เห็นว่าระบายตรงไหน) ·
+  // ปรับค่าเมื่อไรปิดเอง · ปิดอยู่แล้วระบาย = ขึ้นชั่วครู่ให้เห็นบริเวณ แล้วกลับเป็นผลของการปรับ
+  const areaFlash = useRef(0);
+  useEffect(() => () => window.clearTimeout(areaFlash.current), []);
+  const flashArea = (id: string) => {
+    setShowArea(id);
+    window.clearTimeout(areaFlash.current);
+    areaFlash.current = window.setTimeout(() => setShowArea((cur) => (cur === id ? null : cur)), 1400);
+  };
   const chooseBrushing = (b: Brushing | null) => {
     setBrushing(b);
     if (b) {
       setDrawing(null);
       setGradientTool(null);
       setActiveMask(b.maskId);
+      if (!brushing || brushing.maskId !== b.maskId) {
+        const mask = (settings.masks ?? []).find((m) => m.id === b.maskId);
+        const adjusted = !!mask && !isNeutral(mask.adjust);
+        setBrushOverlay(!adjusted);
+        if (adjusted) flashArea(b.maskId);
+      }
     }
+  };
+  // ปรับค่าของ Mask ที่กำลังระบาย (ลุคสำเร็จรูป แถบเลื่อน ความแรง) = อยากเห็นผล: ปิดสีแดง
+  const changeMasks = (masks: EditMask[]) => {
+    const now = brushing && masks.find((m) => m.id === brushing.maskId);
+    const was = brushing && (settings.masks ?? []).find((m) => m.id === brushing.maskId);
+    if (now && was && (now.adjust !== was.adjust || now.amount !== was.amount)) setBrushOverlay(false);
+    setSettings((s) => ({ ...s, masks }));
   };
   const selectMask = (id: string | null) => {
     setActiveMask(id);
@@ -420,8 +442,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
       toast.info('ระบายใน Mask นี้ครบจำนวนที่เก็บได้แล้ว', { description: 'ย้อนเส้นที่ไม่ต้องการออก หรือเพิ่ม Mask แปรงอีกอัน' });
       return;
     }
-    const add = (made: BrushStroke) =>
+    const add = (made: BrushStroke) => {
       setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === target.id ? withStrokes(m, [...(m.strokes ?? []), made]) : m)) }));
+      if (!brushOverlay) flashArea(target.id);
+    };
     // รีทัชที่ขยับเนื้อภาพ (หน้าเรียว หน้าผอม ตัวผอม): เส้นเก็บเป็นจุดบนภาพเดิมของเนื้อภาพที่ระบาย — อยู่ใต้แปรงพอดีและตามตัวคนไป (DECISIONS ข้อ 69)
     const r = settings.retouch;
     const moved = !!r && (r.slim > 0 || r.thin > 0 || (r.body ?? 0) > 0);
@@ -436,8 +460,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
       }
     });
   };
-  const undoStroke = (maskId: string) =>
+  const undoStroke = (maskId: string) => {
     setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === maskId && m.strokes?.length ? withStrokes(m, m.strokes.slice(0, -1)) : m)) }));
+    if (!brushOverlay) flashArea(maskId);
+  };
   // ระบายได้เฉพาะในแท็บเฉพาะส่วน บน Mask ที่ยังอยู่
   const activeBrushing = tab === 'masks' && brushing && (settings.masks ?? []).some((m) => m.id === brushing.maskId) ? brushing : null;
   const addRemoval = (box: UnitRect) => {
@@ -842,7 +868,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                     faces={details.faces}
                     selected={activeMask}
                     onSelect={selectMask}
-                    onChange={(masks) => setSettings((s) => ({ ...s, masks }))}
+                    onChange={changeMasks}
                     onShowArea={setShowArea}
                     gradientTool={gradientTool}
                     onGradientTool={chooseGradientTool}
