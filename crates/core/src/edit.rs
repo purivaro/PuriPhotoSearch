@@ -333,7 +333,7 @@ pub(crate) fn with_local_edits(img: DynamicImage, g: &Geometry, s: &EditSettings
     let (w, h) = (img.width() as usize, img.height() as usize);
     let edit = |px: &mut [u8], stride: usize| {
         crate::retouch::smooth_faces(px, w, h, stride, g, s.retouch.as_ref());
-        crate::masks::apply(px, w, h, stride, g, &s.masks);
+        crate::masks::apply(px, w, h, stride, g, &s.masks, s.retouch.as_ref());
     };
     match img {
         // ภาพที่มีส่วนโปร่งใส (PNG): คงช่อง alpha ไว้ ให้ขั้นส่งออกปูพื้นขาวตามเดิม

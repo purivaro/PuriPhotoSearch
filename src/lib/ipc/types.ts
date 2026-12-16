@@ -1711,6 +1711,11 @@ export interface Commands {
    * (ไม่พบ = ลบทั้งกรอบ) · ยังไม่ติดตั้งตัวแยกตัวคน/ตัวเติมฉากหลัง = MODEL_NOT_READY
    */
   prepare_removals: [{ photoId: Id; fromRaw?: boolean; removals: Removal[] }, { found: boolean[] }];
+  /**
+   * เส้นแปรงที่เพิ่งระบายบนภาพที่เห็น: จุดของเส้น (สัดส่วนบนกรอบของภาพเดิม) → จุดบนภาพเดิมของเนื้อภาพตรงนั้น เมื่อรีทัช
+   * (หน้าเรียว/หน้าผอม ตัวผอม) ขยับเนื้อภาพไปแล้ว — เส้นจึงอยู่ใต้แปรงพอดีและตามตัวคนไป (DECISIONS ข้อ 69)
+   */
+  brush_points: [{ photoId: Id; source: PreviewSource; settings: EditSettings; points: [number, number][] }, { points: [number, number][] }];
   /** ย้อน "ไม่ใช่บุคคลนี้": ใบหน้ากลับไปให้ AI จัดได้ตามเดิม */
   restore_suggestions: [{ faceIds: Id[]; personId: Id }, { dataRevision: number }];
 }

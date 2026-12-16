@@ -254,7 +254,7 @@ fn sample(
     // ลบคน/สิ่งของ (DECISIONS ข้อ 42) ทำบนภาพเดิมก่อน — ตัวผอมนำสีจากภาพหลังลบ
     let fetch = |u: f64, v: f64| crate::remove::apply(removals, u, v, original(u, v), crate::body::Space::Bytes, 255.0);
     // ตัวผอม (DECISIONS ข้อ 41) ใช้ได้เมื่อแนบภาพน้ำหนักและฉากหลังที่เติมไว้แล้ว
-    let body = retouch.and_then(|r| r.plan.0.as_ref().filter(|_| r.body > 0.0).map(|p| (r.body, p)));
+    let body = retouch.and_then(crate::retouch::Retouch::body_plan);
     let mut out = vec![0u8; w * h * 4];
     out.par_chunks_mut(w * 4).enumerate().for_each(|(y, line)| {
         for x in 0..w {
@@ -310,6 +310,37 @@ pub fn render(app: &App, req: &Request) -> Result<Vec<u8>> {
         return Ok(render_from(&src, &req));
     }
     Ok(render_from(&src, req))
+}
+
+/// เส้นแปรงที่เพิ่งระบายบนภาพที่เห็น (DECISIONS ข้อ 69)
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointsRequest {
+    pub photo_id: String,
+    pub source: SourceKind,
+    pub settings: EditSettings,
+    /// จุดของเส้น — สัดส่วนบนกรอบของภาพเดิม ตามที่ UI แปลงจากจอ (ยังไม่รู้ว่ารีทัชขยับเนื้อภาพ)
+    pub points: Vec<[f64; 2]>,
+}
+
+/// จุดที่ระบายบนภาพที่เห็น → จุดบนภาพเดิมของเนื้อภาพตรงนั้น: รีทัช (หน้าเรียว/หน้าผอม ตัวผอม) ขยับเนื้อภาพไปแล้ว เส้นที่เก็บต้องเป็นจุด
+/// บนภาพเดิม จึงอยู่ใต้แปรงพอดีและตามตัวคนไปเมื่อเปลี่ยนระดับภายหลัง ([`crate::retouch::Retouch::origin`]) ·
+/// ใช้สิ่งที่คิดไว้แล้วเท่ากับตัวอย่างสดที่ผู้ใช้เห็น (ตัวผอมที่ยังเตรียมรูปไม่เสร็จ = ภาพยังไม่ขยับ จุดจึงไม่ขยับ)
+pub fn brush_points(app: &App, req: &PointsRequest) -> Result<Vec<[f64; 2]>> {
+    if req.points.len() > crate::brush::MAX_POINTS || req.points.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(AppError::invalid("จุดของเส้นที่ระบายไม่ถูกต้อง"));
+    }
+    req.settings.validate()?;
+    if !req.settings.has_retouch() {
+        return Ok(req.points.clone());
+    }
+    let (sw, sh) = source(app, &req.photo_id, req.source)?.size();
+    let mut settings = req.settings.clone();
+    settings.from_raw = req.source == SourceKind::Rawframe;
+    crate::subject::prepare(app, &req.photo_id, &mut settings, false);
+    let Some(r) = settings.retouch.as_ref().filter(|r| r.moves()) else { return Ok(req.points.clone()) };
+    let aspect = sw as f64 / sh as f64;
+    Ok(req.points.iter().map(|&[u, v]| <[f64; 2]>::from(r.origin(u, v, aspect))).collect())
 }
 
 /// ภาพตัวอย่างจากภาพต้นทางในหน่วยความจำ — เหมือน [`render`] โดยไม่อ่านฐานข้อมูล (เทสต์ `tests/preview_parity.rs`)
@@ -486,7 +517,7 @@ fn loupe_from(src: &Source, req: &LoupeRequest, keep: bool) -> Loupe {
             };
             crate::adjust::apply_pixels_placed(&mut px, w, h, 4, a, src.profile, at);
             crate::retouch::smooth_faces(&mut px, w, h, 4, &g, retouch);
-            crate::masks::apply(&mut px, w, h, 4, &g, &s.masks);
+            crate::masks::apply(&mut px, w, h, 4, &g, &s.masks, retouch);
         }
         px
     };
@@ -534,7 +565,7 @@ fn render_from(src: &Source, req: &Request) -> Vec<u8> {
         }
         crate::adjust::apply_pixels(&mut px, w, h, 4, &a, src.profile, long);
         crate::retouch::smooth_faces(&mut px, w, h, 4, &g, retouch);
-        crate::masks::apply_showing(&mut px, w, h, 4, &g, &req.settings.masks, req.show.as_deref());
+        crate::masks::apply_showing(&mut px, w, h, 4, &g, &req.settings.masks, retouch, req.show.as_deref());
     }
     px
 }

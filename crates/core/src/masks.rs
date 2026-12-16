@@ -440,8 +440,21 @@ pub(crate) fn bounds(area: &Area, g: &Geometry, w: usize, h: usize, long: f64) -
     (bx > ax && by > ay).then_some((ax, ay, bx, by))
 }
 
-/// กรอบของ Mask บนภาพที่แต่ง: บริเวณรวมกับส่วนที่ระบายเพิ่ม (ไม่กลับด้าน)
-fn region(mask: &Mask, g: &Geometry, w: usize, h: usize, long: f64) -> Option<(usize, usize, usize, usize)> {
+/// กรอบของ Mask บนภาพที่แต่ง: บริเวณรวมกับส่วนที่ระบายเพิ่ม (ไม่กลับด้าน) · `reach` = ระยะที่รีทัชขยับเนื้อภาพได้ (พิกเซล) — ขยายกรอบออกเท่านั้น
+fn region(
+    mask: &Mask,
+    g: &Geometry,
+    w: usize,
+    h: usize,
+    long: f64,
+    reach: f64,
+) -> Option<(usize, usize, usize, usize)> {
+    let (x0, y0, x1, y1) = found(mask, g, w, h, long)?;
+    let r = reach.ceil() as usize;
+    Some((x0.saturating_sub(r), y0.saturating_sub(r), (x1 + r).min(w), (y1 + r).min(h)))
+}
+
+fn found(mask: &Mask, g: &Geometry, w: usize, h: usize, long: f64) -> Option<(usize, usize, usize, usize)> {
     let base = bounds(&mask.area, g, w, h, long);
     let Some([u0, v0, u1, v1]) = crate::brush::add_bounds(&mask.strokes, g.source_size()) else { return base };
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -461,12 +474,26 @@ fn region(mask: &Mask, g: &Geometry, w: usize, h: usize, long: f64) -> Option<(u
 }
 
 /// ปรับเฉพาะส่วนในที่ · `px` ภาพที่แต่งแล้วทั้งกรอบ ขนาด w×h พิกเซลละ `stride` ไบต์ (3 หรือ 4) · `g` แปลงพิกัดของภาพนี้กลับไปภาพเดิม
-pub fn apply(px: &mut [u8], w: usize, h: usize, stride: usize, g: &Geometry, masks: &[Mask]) {
-    apply_showing(px, w, h, stride, g, masks, None);
+/// · `retouch` = รีทัชของภาพนี้ (หน้าเรียว/หน้าผอม ตัวผอม ขยับเนื้อภาพไปแล้ว — บริเวณและเส้นแปรงตามไป)
+pub fn apply(
+    px: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    g: &Geometry,
+    masks: &[Mask],
+    retouch: Option<&crate::retouch::Retouch>,
+) {
+    apply_showing(px, w, h, stride, g, masks, retouch, None);
 }
 
 /// เหมือน [`apply`] · `show` = แสดงบริเวณของ Mask นี้เป็นสีแดงทับแทนการปรับ (หน้าแต่งภาพตอนกดค้างหรือเพิ่งเพิ่ม — แม้ยังไม่ได้ปรับค่า)
 /// · แต่ละแถวคิดคู่ขนานกัน (ผลเท่ากับแกนเดียวทุกบิต)
+///
+/// รีทัชที่ขยับเนื้อภาพ (DECISIONS ข้อ 69): บริเวณที่หาจากเนื้อภาพ (ใบหน้า ตัวคน ส่วนของคน ท้องฟ้า) และเส้นแปรง คิดที่จุดบนภาพเดิม
+/// ที่เนื้อภาพตรงนั้นมาจาก ([`crate::retouch::Retouch::origin`]) จึงอยู่บนตัวคนที่ผอมลงแล้ว ไม่ค้างอยู่ที่เดิมบนฉากหลัง ·
+/// ไล่ระดับและวงกลมเป็นตำแหน่งบนกรอบภาพ ไม่ขยับตาม
+#[allow(clippy::too_many_arguments)]
 pub fn apply_showing(
     px: &mut [u8],
     w: usize,
@@ -474,6 +501,7 @@ pub fn apply_showing(
     stride: usize,
     g: &Geometry,
     masks: &[Mask],
+    retouch: Option<&crate::retouch::Retouch>,
     show: Option<&str>,
 ) {
     use rayon::prelude::*;
@@ -482,13 +510,17 @@ pub fn apply_showing(
     }
     // ด้านยาวของกรอบก่อนตัด (รัศมีของ Texture/Clarity และขอบเผื่อ)
     let long = g.frame_long(w as u32, h as u32);
+    let moved = retouch.filter(|r| r.moves());
+    let aspect = g.source_size().0 / g.source_size().1.max(1.0);
+    // ภาพเดิมกว้างไม่เกินด้านยาวของกรอบ — ระยะที่เนื้อภาพขยับเป็นพิกเซลไม่เกินนี้
+    let reach = moved.map_or(0.0, |r| r.reach() * long);
     for mask in masks {
         let showing = show == Some(mask.id.as_str());
         if !showing && !mask.is_active() {
             continue;
         }
         let brushed = crate::brush::brushed(&mask.strokes, g.source_size(), long);
-        let region = if mask.invert { Some((0, 0, w, h)) } else { region(mask, g, w, h, long) };
+        let region = if mask.invert { Some((0, 0, w, h)) } else { region(mask, g, w, h, long, reach) };
         let Some((x0, y0, x1, y1)) = region else { continue };
         let (rw, rh) = (x1 - x0, y1 - y0);
         // ส่วนที่ครอบบริเวณ → ปรับด้วยค่าของ Mask (Texture/Clarity คิดรัศมีจากด้านยาวของทั้งกรอบ)
@@ -524,12 +556,17 @@ pub fn apply_showing(
                 let i = (x0 + x) * stride;
                 let rgb = [line[i], line[i + 1], line[i + 2]];
                 let (u, v) = g.inverse(((x0 + x) as f64 + 0.5) / w as f64, ((y0 + y) as f64 + 0.5) / h as f64);
-                let mut t = area_weight(&mask.area, &tones, u, v, rgb, size);
+                // จุดบนภาพเดิมของเนื้อภาพตรงนี้
+                let (cu, cv) = moved.map_or((u, v), |r| r.origin(u, v, aspect));
+                let mut t = match mask.area {
+                    Area::Linear { .. } | Area::Radial { .. } => area_weight(&mask.area, &tones, u, v, rgb, size),
+                    _ => area_weight(&mask.area, &tones, cu, cv, rgb, size),
+                };
                 if mask.invert {
                     t = 1.0 - t;
                 }
                 if let Some(b) = &brushed {
-                    t = b.apply(u, v, t);
+                    t = b.apply(cu, cv, t);
                 }
                 let Some(adjusted) = &adjusted else {
                     // บริเวณที่เลือก: แดงโปร่งตามน้ำหนัก
@@ -569,6 +606,11 @@ mod tests {
     use super::*;
     use crate::edit::EditSettings;
     use image::RgbImage;
+
+    /// ไม่มีรีทัช (เทสต์ของบริเวณล้วน)
+    fn apply(px: &mut [u8], w: usize, h: usize, stride: usize, g: &Geometry, masks: &[Mask]) {
+        super::apply(px, w, h, stride, g, masks, None);
+    }
 
     fn face_mask(boxes: Vec<[f64; 4]>, skin: bool, adjust: Adjust) -> Mask {
         Mask {

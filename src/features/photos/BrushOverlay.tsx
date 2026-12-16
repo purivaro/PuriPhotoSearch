@@ -42,7 +42,11 @@ export function BrushOverlay({ mapper, brush, erase, onStroke }: BrushOverlayPro
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        try {
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {
+          // จับ pointer ไม่ได้ (บางอุปกรณ์/บาง webview) — ยังระบายได้ตราบที่ pointer อยู่บนภาพ
+        }
         draw({ points: [local(e)], erase: e.altKey ? !erase : erase });
       }}
       onPointerMove={(e) => {

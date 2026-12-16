@@ -126,6 +126,24 @@ fn body_slim_narrows_the_torso_in_views_previews_and_exports_and_keeps_the_head_
     assert_eq!(full.dimensions(), size);
     check(&full, "ช่องขยาย 100%");
 
+    // เส้นแปรงที่ระบายบนภาพที่ผอมลงแล้ว (DECISIONS ข้อ 69): จุดใกล้ขอบลำตัวที่เห็น → จุดบนภาพเดิมที่อยู่นอกกว่า (ตัวเดิมกว้างกว่า)
+    // · กลางลำตัวและฉากหลังไกล ๆ ไม่ขยับ · ไม่มีตัวผอม = จุดเดิมทุกจุด
+    let painted = [[118.0 / 300.0, 0.75], [0.5, 0.75], [0.05, 0.75]];
+    let points = |settings: serde_json::Value| -> Vec<[f64; 2]> {
+        let ask = json!({ "photoId": id, "source": "original", "settings": settings, "points": painted });
+        serde_json::from_value(lib.call("brush_points", ask)["points"].clone()).unwrap()
+    };
+    let moved = points(slim(80.0));
+    assert!(
+        moved[0][0] < painted[0][0] - 0.005 && moved[0][0] > 108.0 / 300.0,
+        "ขอบลำตัว: {:?} จาก {:?}",
+        moved[0],
+        painted[0]
+    );
+    assert!((moved[1][0] - 0.5).abs() < 0.002 && moved[2] == painted[2], "กลางลำตัวและฉากหลัง: {moved:?}");
+    assert!(moved.iter().zip(&painted).all(|(m, p)| m[1] == p[1]), "ขยับตามแนวนอนเท่านั้น: {moved:?}");
+    assert_eq!(points(slim(0.0)), painted.to_vec(), "ไม่มีตัวผอม");
+
     // สำเนาที่ส่งออก: ผลเดียวกัน · ต้นฉบับไม่ถูกแตะ
     let dest = lib.tmp.path().join("ส่งออกตัวผอม");
     std::fs::create_dir_all(&dest).unwrap();
