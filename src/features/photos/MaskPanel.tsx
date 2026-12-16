@@ -458,18 +458,21 @@ export function MaskPanel({
             format={(v) => `${formatCount(v)}%`}
             onChange={(amount) => update(current.id, { amount })}
           />
-          <button
-            type="button"
-            onPointerDown={() => onShowArea(current.id)}
-            onPointerUp={() => onShowArea(null)}
-            onPointerLeave={() => onShowArea(null)}
-            onKeyDown={(e) => e.key === ' ' && onShowArea(current.id)}
-            onKeyUp={() => onShowArea(null)}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong text-[13px] font-semibold text-ink hover:bg-sunken"
-            data-testid="mask-show-area"
-          >
-            <Eye className="size-4" aria-hidden /> กดค้างเพื่อดูบริเวณ
-          </button>
+          {/* ตอนระบาย สวิตช์ "แสดงบริเวณเป็นสีแดง" ในแผงแปรงทำหน้าที่นี้อยู่แล้ว — ปุ่มนี้กดแล้วไม่เห็นอะไรเปลี่ยน (สีแดงขึ้นอยู่ก่อน) จึงไม่แสดง */}
+          {brushing?.maskId !== current.id && (
+            <button
+              type="button"
+              onPointerDown={() => onShowArea(current.id)}
+              onPointerUp={() => onShowArea(null)}
+              onPointerLeave={() => onShowArea(null)}
+              onKeyDown={(e) => e.key === ' ' && onShowArea(current.id)}
+              onKeyUp={() => onShowArea(null)}
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong text-[13px] font-semibold text-ink hover:bg-sunken"
+              data-testid="mask-show-area"
+            >
+              <Eye className="size-4" aria-hidden /> กดค้างเพื่อดูบริเวณ
+            </button>
+          )}
           <SliderGroup title="แสง" icon={<Sun className="size-4 text-muted" aria-hidden />} specs={MASK_LIGHT} adjust={current.adjust} onChange={(p) => setAdjust(current.id, p)} idPrefix="mask" />
           <SliderGroup title="รายละเอียด" icon={<Sparkle className="size-4 text-muted" aria-hidden />} specs={PRESENCE} adjust={current.adjust} onChange={(p) => setAdjust(current.id, p)} idPrefix="mask" />
           <SliderGroup title="สี" icon={<Palette className="size-4 text-muted" aria-hidden />} specs={MASK_COLOR} adjust={current.adjust} onChange={(p) => setAdjust(current.id, p)} idPrefix="mask" />
