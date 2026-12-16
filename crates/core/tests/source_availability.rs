@@ -210,6 +210,52 @@ fn events_the_user_removed_are_left_alone() {
     assert_eq!(f.unnamed(), (5, 0, 5));
 }
 
+/// นำกลับหลายกิจกรรมในคำสั่งเดียว (รายการ "กิจกรรมที่นำออก" → เลือกหลายกิจกรรม → นำกลับ): กติกาต่อกิจกรรมเหมือนนำกลับทีละงาน
+#[test]
+fn several_removed_events_come_back_in_one_command() {
+    let f = fixture();
+    // งาน ก: แอปนำออกให้เพราะโฟลเดอร์ถูกลบ · งาน ข: ผู้ใช้นำออกเอง โฟลเดอร์ยังอยู่
+    f.park();
+    assert_eq!(arr(&f.sync()["removed"]).len(), 1);
+    f.lib.call("set_event_archived", json!({ "eventId": f.second, "archived": true }));
+    assert!(f.in_library().is_empty());
+    let revision = f.lib.count("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'data_revision'");
+
+    let ids = json!([f.first, "no-such-event", f.second]);
+    let back = f.lib.call("set_events_archived", json!({ "eventIds": ids, "archived": false }));
+    let events = arr(&back["events"]);
+    assert_eq!(
+        events.iter().map(|e| e["eventId"].as_str().unwrap()).collect::<Vec<_>>(),
+        [f.first.as_str(), f.second.as_str()]
+    );
+    assert!(events.iter().all(|e| e["archived"] == false && e["photoCount"].as_i64() > Some(0)), "{back}");
+    assert_eq!(back["missing"], json!(["no-such-event"]), "รหัสที่ไม่พบไม่หยุดตัวที่เหลือ");
+    assert_eq!(f.in_library().len(), 2);
+    assert!(arr(&f.removed_list()).is_empty());
+    assert_eq!(
+        f.lib.count("SELECT COUNT(*) FROM events WHERE archived_reason IS NOT NULL OR archived_at IS NOT NULL"),
+        0
+    );
+    // ตัวนับข้อมูลขยับครั้งเดียวทั้งชุด (หน้าจอโหลดข้อมูลใหม่รอบเดียว)
+    assert_eq!(f.lib.count("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'data_revision'"), revision + 1);
+    // งานที่โฟลเดอร์ยังไม่อยู่ถูกเก็บไว้ (แอปไม่นำออกเองซ้ำ) และยังไม่เข้าคิวตรวจสอบใบหน้า · งานที่โฟลเดอร์อยู่กลับมาตามปกติ
+    assert_eq!(f.lib.count("SELECT COUNT(*) FROM events WHERE keep_missing = 1"), 1);
+    assert_eq!(f.lib.count(&format!("SELECT keep_missing FROM events WHERE id = '{}'", f.first)), 1);
+    assert_eq!(f.unnamed(), (2, 1, 2));
+    let synced = f.sync();
+    assert_eq!((arr(&synced["removed"]).len(), synced["unavailableCount"].as_i64()), (0, Some(1)), "{synced}");
+    // สั่งซ้ำได้ผลเดิม ไม่มีอะไรเปลี่ยน
+    let again = f.lib.call("set_events_archived", json!({ "eventIds": [f.first, f.second], "archived": false }));
+    assert_eq!(arr(&again["events"]).len(), 2);
+    assert_eq!(f.lib.count("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'data_revision'"), revision + 1);
+
+    // นำออกหลายกิจกรรมในคำสั่งเดียวก็ได้ผลเดียวกับทีละงาน: เป็นของที่ผู้ใช้นำออกเอง
+    f.lib.call("set_events_archived", json!({ "eventIds": [f.first, f.second], "archived": true }));
+    let removed = f.removed_list();
+    assert_eq!(arr(&removed).len(), 2);
+    assert!(arr(&removed).iter().all(|e| e["archivedReason"].is_null() && e["archivedAt"].is_string()));
+}
+
 /// โฟลเดอร์ที่ถามระบบไฟล์ไม่ได้ (ที่นี่: ไม่มีสิทธิ์เข้าโฟลเดอร์แม่ — แบบเดียวกับไดรฟ์ที่ตอบไม่ได้) ไม่ใช่ "ถูกลบ":
 /// ไม่มีอะไรถูกนำออก ใบหน้าถูกซ่อนจากคิวไว้ก่อน และกลับมาเองเมื่อเปิดได้
 #[cfg(unix)]

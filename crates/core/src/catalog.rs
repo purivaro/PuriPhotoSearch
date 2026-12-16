@@ -377,41 +377,88 @@ pub struct EventArchiveResult {
 /// ไม่ลบไฟล์ ไม่ลบรูป ใบหน้า ชื่อบุคคล หรือคำยืนยัน และไม่แตะสถานะของรูปแต่ละใบ (รูปที่ถูกนำออกเพราะไฟล์หายยังเป็นอย่างเดิมเมื่อนำกิจกรรมกลับ)
 /// รูปของกิจกรรมที่นำออกไม่อยู่ในผลค้นหา จำนวนรูปของบุคคล คิวตรวจสอบใบหน้า และการส่งออก · สั่งซ้ำได้ผลเดิม
 pub fn set_event_archived(app: &App, event_id: &str, archived: bool) -> Result<EventArchiveResult> {
+    set_events_archived(app, &[event_id.to_string()], archived)?
+        .events
+        .pop()
+        .ok_or_else(|| AppError::not_found("กิจกรรม"))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsArchiveResult {
+    /// กิจกรรมที่อยู่ในสถานะที่สั่งแล้ว (รวมที่เป็นอยู่ก่อนแล้ว) ตามลำดับที่ส่งมา
+    pub events: Vec<EventArchiveResult>,
+    /// รหัสที่ไม่พบกิจกรรม — ไม่หยุดตัวที่เหลือ
+    pub missing: Vec<String>,
+}
+
+/// [`set_event_archived`] ของหลายกิจกรรมในธุรกรรมเดียว แจ้งหน้าจอครั้งเดียว (DECISIONS ข้อ 68): เลือกนำกลับเป็นร้อยกิจกรรมแล้ว
+/// หน้าจอโหลดข้อมูลใหม่รอบเดียว ไม่ใช่ทุกกิจกรรม · กติกาต่อกิจกรรมเหมือนกันทุกข้อ
+pub fn set_events_archived(app: &App, event_ids: &[String], archived: bool) -> Result<EventsArchiveResult> {
+    // นำกลับ: ถามระบบไฟล์ว่าโฟลเดอร์เปิดได้ไหมก่อนถือฐานข้อมูล (ไดรฟ์ภายนอกที่หลับอยู่ตอบช้าได้หลายวินาที)
+    let mut folder_available = std::collections::HashMap::new();
+    if !archived {
+        let folders: Vec<(&String, String)> = {
+            let conn = app.db();
+            let mut folder = conn
+                .prepare("SELECT folder_path FROM event_source_bindings WHERE event_id = ?1 AND active = 1 LIMIT 1")?;
+            let mut out = Vec::new();
+            for event_id in event_ids {
+                out.push((event_id, folder.query_row([event_id], |r| r.get(0)).optional()?.unwrap_or_default()));
+            }
+            out
+        };
+        for (event_id, folder) in folders {
+            folder_available.insert(event_id, crate::availability::folder_available(&folder));
+        }
+    }
     let result = {
         let mut conn = app.db();
         let tx = conn.transaction()?;
-        let (title, was): (String, bool) = tx
-            .query_row("SELECT title, catalog_state = 'archived' FROM events WHERE id = ?1", [event_id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()?
-            .ok_or_else(|| AppError::not_found("กิจกรรม"))?;
-        if was != archived {
-            // ผู้ใช้สั่งเอง: ไม่มีเหตุของแอป (กิจกรรมที่แอปนำออกเพราะโฟลเดอร์ถูกลบ แล้วผู้ใช้นำกลับ ก็ไม่เหลือเหตุนั้น)
-            tx.execute(
-                "UPDATE events SET catalog_state = ?2, archived_reason = NULL, archived_at = ?3,
-                   record_version = record_version + 1 WHERE id = ?1",
-                params![event_id, if archived { "archived" } else { "active" }, archived.then(util::now)],
-            )?;
-            if archived {
-                // งานเบื้องหลังของกิจกรรมที่ออกจากคลังไม่ต้องทำต่อ (ส่วนที่ทำเสร็จแล้วยังอยู่)
-                jobs::cancel_for_event(&tx, event_id)?;
-            } else {
-                // นำกลับทั้งที่โฟลเดอร์ยังไม่อยู่ = เก็บไว้ในคลัง แอปไม่นำออกเองซ้ำ (DECISIONS ข้อ 68)
-                crate::availability::mark_restored(&tx, event_id)?;
+        let mut result = EventsArchiveResult { events: Vec::new(), missing: Vec::new() };
+        let mut changed = false;
+        for event_id in event_ids {
+            let found: Option<(String, bool)> = tx
+                .query_row("SELECT title, catalog_state = 'archived' FROM events WHERE id = ?1", [event_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            let Some((title, was)) = found else {
+                result.missing.push(event_id.clone());
+                continue;
+            };
+            if was != archived {
+                // ผู้ใช้สั่งเอง: ไม่มีเหตุของแอป (กิจกรรมที่แอปนำออกเพราะโฟลเดอร์ถูกลบ แล้วผู้ใช้นำกลับ ก็ไม่เหลือเหตุนั้น)
+                tx.execute(
+                    "UPDATE events SET catalog_state = ?2, archived_reason = NULL, archived_at = ?3,
+                       record_version = record_version + 1 WHERE id = ?1",
+                    params![event_id, if archived { "archived" } else { "active" }, archived.then(util::now)],
+                )?;
+                if archived {
+                    // งานเบื้องหลังของกิจกรรมที่ออกจากคลังไม่ต้องทำต่อ (ส่วนที่ทำเสร็จแล้วยังอยู่)
+                    jobs::cancel_for_event(&tx, event_id)?;
+                } else {
+                    // นำกลับทั้งที่โฟลเดอร์ยังไม่อยู่ = เก็บไว้ในคลัง แอปไม่นำออกเองซ้ำ (DECISIONS ข้อ 68)
+                    let available = folder_available.get(event_id).copied().unwrap_or(false);
+                    crate::availability::mark_restored(&tx, event_id, available)?;
+                }
+                changed = true;
             }
+            let photo_count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+                 WHERE ep.event_id = ?1 AND p.catalog_state = 'active'",
+                [event_id],
+                |r| r.get(0),
+            )?;
+            result.events.push(EventArchiveResult { event_id: event_id.clone(), title, archived, photo_count });
+        }
+        if changed {
             // จำนวนรูปของบุคคล คิวตรวจสอบ และผลจับคู่ที่ออกไปแล้วเปลี่ยนตาม
             db::bump_decision(&tx)?;
             db::bump_revision(&tx)?;
         }
-        let photo_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
-             WHERE ep.event_id = ?1 AND p.catalog_state = 'active'",
-            [event_id],
-            |r| r.get(0),
-        )?;
         tx.commit()?;
-        EventArchiveResult { event_id: event_id.to_string(), title, archived, photo_count }
+        result
     };
     app.worker.wake();
     app.notify(&["events", "photos", "people", "jobs"]);

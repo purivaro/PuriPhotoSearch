@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { ArchiveRestore, ArrowLeft, Calendar, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, ImageOff, Search, SearchX, Sparkles, X } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Calendar, Check, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, ImageOff, Search, SearchX, Sparkles, X } from 'lucide-react';
 import { AddFolderButton, Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button } from '@/components/ui/Button';
 import { DateField } from '@/components/ui/DateField';
@@ -12,7 +12,7 @@ import { cn } from '@/lib/cn';
 import { formatCount, formatInstant, formatThaiDate } from '@/lib/format';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { useEventTags, useEvents, useRemovedEvents } from '@/lib/queries';
-import { EventSelectionBar } from './BulkRemove';
+import { EventSelectionBar, RestoreSelectionBar } from './BulkRemove';
 import { EVENT_GRID, EventCard, EventCover } from './EventCard';
 import { TagFilterRow } from './EventTags';
 import { hasMissingPhotos, restoreEvent } from './RemoveFromLibrary';
@@ -154,11 +154,7 @@ export function EventsPage() {
         ) : removedCount === 0 ? (
           <EmptyState icon={<FolderMinus aria-hidden />} title="ไม่มีกิจกรรมที่นำออก" description="กิจกรรมที่นำออกจากคลังจะอยู่ที่นี่ และนำกลับได้ทุกเมื่อ" />
         ) : (
-          <ul className="space-y-2.5" data-testid="removed-event-list">
-            {sortEvents(removed.data, 'event_date').map((event) => (
-              <RemovedEventRow key={event.id} event={event} />
-            ))}
-          </ul>
+          <RemovedEventList events={removed.data} />
         )}
       </Page>
     );
@@ -423,15 +419,71 @@ function DateRangeFilter({
   );
 }
 
+/** รายการกิจกรรมที่นำออก: นำกลับทีละกิจกรรมจากปุ่มในแถว หรือเลือกหลายกิจกรรม/ทั้งหมดแล้วนำกลับครั้งเดียว (DECISIONS ข้อ 68) */
+function RemovedEventList({ events }: { events: EventSummary[] }) {
+  const sorted = useMemo(() => sortEvents(events, 'event_date'), [events]);
+  const [picked, setPicked] = useState<ReadonlySet<Id>>(new Set());
+  const selected = sorted.filter((event) => picked.has(event.id));
+  const toggle = (id: Id) =>
+    setPicked((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const selectAll = () => setPicked(new Set(sorted.map((event) => event.id)));
+  const clear = () => setPicked(new Set());
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="text-[14px] text-muted" data-testid="removed-event-count">
+          {formatCount(sorted.length)} กิจกรรม · เลือกหลายกิจกรรมแล้วนำกลับพร้อมกันได้
+        </p>
+        {/* เลือกแล้ว ปุ่มชุดนี้ย้ายไปอยู่ในแถบด้านล่าง (ตามจอไปด้วยเมื่อรายการยาว) */}
+        {selected.length === 0 && (
+          <Button size="sm" onClick={selectAll} data-testid="removed-select-all">
+            เลือกทั้งหมด
+          </Button>
+        )}
+      </div>
+      <ul className="space-y-2.5" data-testid="removed-event-list">
+        {sorted.map((event) => (
+          <RemovedEventRow key={event.id} event={event} selected={picked.has(event.id)} onToggle={() => toggle(event.id)} />
+        ))}
+      </ul>
+      <RestoreSelectionBar selected={selected} totalCount={sorted.length} onSelectAll={selectAll} onClear={clear} />
+    </>
+  );
+}
+
 /** กิจกรรมที่นำออกจากคลัง: เปิดดูไม่ได้ (ไม่อยู่ในคลัง) — บอกว่าเป็นงานไหน อยู่โฟลเดอร์ไหน แล้วนำกลับได้ */
-function RemovedEventRow({ event }: { event: EventSummary }) {
+function RemovedEventRow({ event, selected, onToggle }: { event: EventSummary; selected: boolean; onToggle: () => void }) {
   const qc = useQueryClient();
   const restore = useMutation({ mutationFn: () => restoreEvent(qc, event.id, event.title) });
   const date = formatThaiDate(event.eventDate);
   const auto = event.archivedReason === 'folder_deleted';
   const removedOn = formatInstant(event.archivedAt);
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-line bg-surface p-3 shadow-card" data-testid="removed-event" data-auto={auto || undefined} data-event-id={event.id}>
+    <li
+      className={cn('flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border bg-surface p-3 shadow-card', selected ? 'border-action' : 'border-line')}
+      data-testid="removed-event"
+      data-auto={auto || undefined}
+      data-event-id={event.id}
+    >
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={selected}
+        aria-label={`เลือกกิจกรรม ${event.title}`}
+        data-testid="removed-event-select"
+        onClick={onToggle}
+        className={cn(
+          'flex size-7 shrink-0 items-center justify-center rounded-md border-2',
+          selected ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface text-transparent hover:border-action',
+        )}
+      >
+        <Check className="size-4" strokeWidth={3} aria-hidden />
+      </button>
       <div className="aspect-[3/2] w-[120px] shrink-0 overflow-hidden rounded-lg bg-sunken">
         <EventCover photoId={event.coverPhotoId} version={event.coverVersion} focus={event.coverFocus} boxAspect={3 / 2} className="opacity-80" />
       </div>

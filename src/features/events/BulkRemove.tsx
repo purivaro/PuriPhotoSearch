@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CloudOff, FolderMinus, ImageMinus, X } from 'lucide-react';
+import { ArchiveRestore, CloudOff, FolderMinus, ImageMinus, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { errorMessage, formatCount } from '@/lib/format';
@@ -15,18 +15,17 @@ interface Outcome {
   failed: { title: string; reason: string }[];
 }
 
-/** เปลี่ยนสถานะทีละกิจกรรมตามลำดับ (คำสั่งเดิม `set_event_archived`) — ตัวที่ไม่สำเร็จไม่หยุดตัวที่เหลือ */
+/**
+ * เปลี่ยนสถานะของทุกกิจกรรมในคำสั่งเดียว (`set_events_archived`: ธุรกรรมเดียว หน้าจอโหลดข้อมูลใหม่รอบเดียว —
+ * ทีละกิจกรรม 203 งานในหน้าต่างแอปใช้ 26 วินาที เพราะทุกงานทำให้หน้าจอโหลดใหม่) · กิจกรรมที่ไม่พบไม่หยุดตัวที่เหลือ
+ */
 async function setArchived(events: { id: Id; title: string }[], archived: boolean): Promise<Outcome> {
-  const outcome: Outcome = { done: [], failed: [] };
-  for (const event of events) {
-    try {
-      await call('set_event_archived', { eventId: event.id, archived });
-      outcome.done.push({ id: event.id, title: event.title });
-    } catch (error) {
-      outcome.failed.push({ title: event.title, reason: errorMessage(error) });
-    }
-  }
-  return outcome;
+  const result = await call('set_events_archived', { eventIds: events.map((event) => event.id), archived });
+  const missing = new Set(result.missing);
+  return {
+    done: events.filter((event) => !missing.has(event.id)).map((event) => ({ id: event.id, title: event.title })),
+    failed: events.filter((event) => missing.has(event.id)).map((event) => ({ title: event.title, reason: 'ไม่พบกิจกรรมนี้ในคลังแล้ว' })),
+  };
 }
 
 interface MissingOutcome {
@@ -97,10 +96,15 @@ export function EventSelectionBar({
   const missingSelected = selected.length - withFolder;
 
   const restore = async (events: { id: Id; title: string }[]) => {
-    const outcome = await setArchived(events, false);
+    try {
+      const outcome = await setArchived(events, false);
+      if (outcome.failed.length > 0) toast.error(`นำกลับเข้าคลังไม่สำเร็จ ${failureText(outcome.failed)}`);
+      if (outcome.done.length > 0) toast.success(`นำ ${formatCount(outcome.done.length)} กิจกรรมกลับเข้าคลังแล้ว รูปกลับมาพร้อมชื่อบุคคลเดิม`);
+    } catch (error) {
+      // คำสั่งชุดเดียวล้มทั้งชุดได้ (ต่างจากการวนทีละกิจกรรมเดิม): "เลิกทำ" ที่ไม่สำเร็จต้องบอก ไม่เงียบ
+      toast.error(`นำกลับเข้าคลังไม่สำเร็จ ${errorMessage(error)}`);
+    }
     invalidatePeopleData(qc);
-    if (outcome.failed.length > 0) toast.error(`นำกลับเข้าคลังไม่สำเร็จ ${failureText(outcome.failed)}`);
-    if (outcome.done.length > 0) toast.success(`นำ ${formatCount(outcome.done.length)} กิจกรรมกลับเข้าคลังแล้ว รูปกลับมาพร้อมชื่อบุคคลเดิม`);
   };
 
   const remove = useMutation({
@@ -239,6 +243,90 @@ export function EventSelectionBar({
         tone="danger"
         busy={removeMissingPhotos.isPending}
         onConfirm={() => removeMissingPhotos.mutate()}
+      />
+    </div>
+  );
+}
+
+/**
+ * แถบของกิจกรรมที่เลือกในรายการ "กิจกรรมที่นำออก": นำกลับเข้าคลังพร้อมกันหลายกิจกรรม (DECISIONS ข้อ 68)
+ * ยืนยันครั้งเดียว แจ้งผลครั้งเดียว · ไม่มี "เลิกทำ": การนำออกซ้ำด้วยมือทำให้กิจกรรมที่แอปนำออกให้ไม่กลับเข้าคลังเองเมื่อโฟลเดอร์กลับมา
+ */
+export function RestoreSelectionBar({
+  selected,
+  totalCount,
+  onSelectAll,
+  onClear,
+}: {
+  selected: EventSummary[];
+  /** กิจกรรมที่นำออกทั้งหมดในรายการ */
+  totalCount: number;
+  onSelectAll: () => void;
+  onClear: () => void;
+}) {
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const photoCount = selected.reduce((sum, event) => sum + event.photoCount, 0);
+  // ไดรฟ์ไม่ได้ต่อ: ต่อกลับแล้วใช้ได้ตามเดิม · ไม่พบโฟลเดอร์: กลับเข้าคลังแบบ "เก็บไว้" แอปไม่นำออกเองซ้ำ
+  const missing = selected.filter((event) => !event.sourceAvailable && !event.sourceOffline).length;
+  const offline = selected.filter((event) => !event.sourceAvailable && event.sourceOffline).length;
+
+  const restore = useMutation({
+    mutationFn: () => setArchived(selected, false),
+    onSuccess: (outcome) => {
+      setAsking(false);
+      invalidatePeopleData(qc);
+      onClear();
+      const failed = outcome.failed.length > 0 ? ` · นำกลับไม่สำเร็จ ${failureText(outcome.failed)}` : '';
+      if (outcome.done.length === 0) toast.error(`ไม่ได้นำกิจกรรมใดกลับ${failed}`);
+      else toast[failed ? 'warning' : 'success'](`นำ ${formatCount(outcome.done.length)} กิจกรรมกลับเข้าคลังแล้ว รูปกลับมาพร้อมชื่อบุคคลเดิม${failed}`);
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  if (selected.length === 0) return null;
+  return (
+    <div className="sticky bottom-4 z-10 mt-4" data-testid="removed-selection-bar">
+      <div role="region" aria-label="กิจกรรมที่เลือก" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-brand-line bg-surface px-4 py-3 shadow-pop">
+        <div className="min-w-[min(100%,220px)] flex-1">
+          <p className="text-[15px] font-bold text-ink" aria-live="polite" data-testid="removed-selection-count">
+            เลือก {formatCount(selected.length)} กิจกรรม
+          </p>
+          <p className="text-[13px] text-muted">
+            รวม {formatCount(photoCount)} รูป{missing > 0 ? ` · ไม่พบโฟลเดอร์ ${formatCount(missing)} กิจกรรม` : ''}
+          </p>
+        </div>
+        {selected.length < totalCount && (
+          <Button size="sm" variant="ghost" onClick={onSelectAll} data-testid="removed-selection-all">
+            เลือกทั้งหมด ({formatCount(totalCount)})
+          </Button>
+        )}
+        <Button size="sm" icon={<X className="size-4" aria-hidden />} onClick={onClear} data-testid="removed-selection-clear">
+          ล้างที่เลือก
+        </Button>
+        <Button variant="primary" icon={<ArchiveRestore className="size-4" aria-hidden />} onClick={() => setAsking(true)} data-testid="removed-selection-restore">
+          นำกลับ…
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={(open) => !open && !restore.isPending && setAsking(false)}
+        title={`นำ ${formatCount(selected.length)} กิจกรรมกลับเข้าคลัง?`}
+        description={
+          <ul className="list-disc space-y-1.5 pl-5" data-testid="removed-bulk-restore-effects">
+            <li>รูปรวม {formatCount(photoCount)} รูปกลับเข้าผลค้นหาและหน้าบุคคล พร้อมชื่อบุคคลเดิม</li>
+            {missing > 0 && (
+              <li data-testid="removed-bulk-restore-missing">
+                <b>{formatCount(missing)} กิจกรรมไม่พบโฟลเดอร์ในเครื่อง</b> — กลับเข้าคลังพร้อมป้าย “ไม่พบโฟลเดอร์” เปิดรูปขนาดเต็มไม่ได้จนกว่าจะระบุตำแหน่งใหม่ของโฟลเดอร์ และแอปจะไม่นำกิจกรรมเหล่านี้ออกให้เองอีก
+              </li>
+            )}
+            {offline > 0 && <li>{formatCount(offline)} กิจกรรมอยู่ในไดรฟ์ที่ไม่ได้ต่ออยู่ — ต่อไดรฟ์กลับแล้วใช้ได้ตามเดิม</li>}
+            <li>ไม่มีไฟล์ใดถูกแตะ · นำออกอีกครั้งได้จากหน้ากิจกรรม</li>
+          </ul>
+        }
+        confirmLabel={`นำกลับ ${formatCount(selected.length)} กิจกรรม`}
+        busy={restore.isPending}
+        onConfirm={() => restore.mutate()}
       />
     </div>
   );

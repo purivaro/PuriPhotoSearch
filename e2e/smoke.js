@@ -1375,6 +1375,33 @@
         await click(all('button', bulkToast).find((b) => text(b) === 'เลิกทำ'), 'เลิกทำ (หลายกิจกรรม)');
         await waitFor(() => tids('event-card').length === eventsBefore && cardOf(ai.id) && cardOf(other), 'เลิกทำ: การ์ดทั้งสองกลับมา');
         expect((await rpc('list_events', { archived: true })).length === 0 && (await confirmedOf(kan.id)) === kanBefore, 'ไม่เหลือกิจกรรมที่นำออก และรูปของคุณกานต์กลับมาครบ');
+
+        // นำออกสองกิจกรรมอีกครั้ง แล้วนำกลับพร้อมกันจากรายการ "กิจกรรมที่นำออก": เลือกทั้งหมด → ยืนยันครั้งเดียว → แจ้งผลครั้งเดียว (DECISIONS ข้อ 68)
+        await pick(ai.id);
+        await pick(other);
+        await click(await see('event-selection-remove'), 'นำออกจากคลัง… (หลายกิจกรรม)');
+        await click(await waitFor(() => all('[role="dialog"] button').find((b) => text(b) === 'นำออก 2 กิจกรรม'), 'ปุ่มยืนยันนำออก 2 กิจกรรม'), 'นำออก 2 กิจกรรม');
+        await waitFor(async () => (await rpc('list_events', { archived: true })).length === 2, 'รายการที่นำออกมีสองกิจกรรม');
+        await click(await see('events-show-removed'), 'กิจกรรมที่นำออก');
+        await waitFor(() => tids('removed-event').length === 2, 'รายการที่นำออกแสดงสองแถว');
+        expect(!tid('removed-selection-bar') && tid('removed-select-all') && text(tid('removed-event-count')).startsWith('2 กิจกรรม'), `ยังไม่เลือก: ไม่มีแถบของที่เลือก (${text(tid('removed-event-count'))})`);
+        // เลือกทีละแถวได้ และ "เลือกทั้งหมด" เลือกที่เหลือ
+        await click(tid('removed-event-select', tids('removed-event')[0]), 'ช่องเลือกของแถวแรก');
+        await waitFor(() => text(tid('removed-selection-count') ?? document.createElement('i')) === 'เลือก 1 กิจกรรม', 'แถบบอกว่าเลือก 1 กิจกรรม');
+        expect(!tid('removed-select-all'), 'เลือกแล้ว ปุ่มเลือกทั้งหมดเหนือรายการย้ายไปอยู่ในแถบด้านล่าง');
+        await click(tid('removed-selection-all'), 'เลือกทั้งหมด (2)');
+        await waitFor(() => text(tid('removed-selection-count')) === 'เลือก 2 กิจกรรม' && tids('removed-event-select').every((b) => b.getAttribute('aria-checked') === 'true'), 'เลือกครบสองแถว');
+        await click(tid('removed-selection-restore'), 'นำกลับ… (หลายกิจกรรม)');
+        const restoreEffects = await see('removed-bulk-restore-effects', 'กล่องยืนยันนำหลายกิจกรรมกลับ');
+        expect(text(restoreEffects).includes('พร้อมชื่อบุคคลเดิม') && !tid('removed-bulk-restore-missing'), `โฟลเดอร์อยู่ครบ จึงไม่มีคำเตือนเรื่องไม่พบโฟลเดอร์: ${text(restoreEffects)}`);
+        await stage('events-bulk-restore-confirm');
+        await click(all('[role="dialog"] button').find((b) => text(b) === 'นำกลับ 2 กิจกรรม'), 'นำกลับ 2 กิจกรรม');
+        await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('นำ 2 กิจกรรมกลับเข้าคลังแล้ว')), 'แถบแจ้งผลของการนำกลับสองกิจกรรม');
+        await waitFor(() => tids('removed-event').length === 0 && text(document.body).includes('ไม่มีกิจกรรมที่นำออก'), 'ไม่เหลือกิจกรรมที่นำออก');
+        expect((await rpc('list_events', {})).length === eventsBefore && (await confirmedOf(kan.id)) === kanBefore, 'กิจกรรมกลับครบ และรูปของคุณกานต์กลับมาครบ');
+        await stage('events-bulk-restored');
+        await click(tid('events-removed-back'), 'กลับไปกิจกรรมในคลัง');
+        await waitFor(() => cardOf(ai.id) && cardOf(other), 'การ์ดทั้งสองกลับมา');
       }
 
       // แท็บกิจกรรมของบุคคล: นำออกจากการ์ดแล้วยังอยู่ที่แท็บเดิมของคนเดิม
@@ -1438,6 +1465,15 @@
       const row = await waitFor(() => tids('removed-event').find((r) => r.dataset.eventId === target.id), 'แถวของกิจกรรมในรายการที่นำออก');
       expect(text(tid('removed-event-reason', row) ?? row).includes('แอปนำออกให้'), `แถวบอกว่าแอปนำออกให้: ${text(row)}`);
       await stage('source-deleted', { title: target.title });
+      // เลือกแถวนี้เพื่อนำกลับ: กล่องยืนยันเตือนว่าโฟลเดอร์ยังไม่อยู่ (กลับมาพร้อมป้าย "ไม่พบโฟลเดอร์" และแอปไม่นำออกเองอีก) — ยกเลิก ไม่นำกลับ
+      await click(tid('removed-event-select', row), 'ช่องเลือกของกิจกรรมที่แอปนำออกให้');
+      await click(await see('removed-selection-restore'), 'นำกลับ…');
+      const missingNote = await see('removed-bulk-restore-missing', 'คำเตือนเรื่องไม่พบโฟลเดอร์ในกล่องยืนยัน');
+      expect(text(missingNote).startsWith('1 กิจกรรมไม่พบโฟลเดอร์ในเครื่อง') && text(missingNote).includes('ไม่นำกิจกรรมเหล่านี้ออกให้เองอีก'), `คำเตือน: ${text(missingNote)}`);
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิกการนำกลับ');
+      await waitFor(() => !tid('removed-bulk-restore-effects'), 'กล่องยืนยันปิด');
+      await click(tid('removed-selection-clear'), 'ล้างที่เลือก');
+      expect((await rpc('list_events', { archived: true })).some((e) => e.id === target.id), 'ยกเลิกแล้วกิจกรรมยังอยู่ในรายการที่นำออก');
 
       expect(await invoke('e2e_hide_file', { path: target.folderPath, hidden: false }), 'คืนโฟลเดอร์ที่ซ่อนไว้');
       await waitFor(afterFocus(() => toastWith(`พบโฟลเดอร์ของ “${target.title}” อีกครั้ง`)), 'แถบแจ้งว่านำกิจกรรมกลับเข้าคลัง', 30000);
