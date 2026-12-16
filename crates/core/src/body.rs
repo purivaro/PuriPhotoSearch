@@ -43,6 +43,8 @@ const BAND: f64 = 0.6;
 /// เกลี่ยตามแนวตั้ง (สัดส่วนของความสูงภาพ): ช่วงหาความกว้างน้อยสุด และความกว้างของการเกลี่ย
 const MIN_WINDOW: f64 = 0.02;
 const SMOOTH: f64 = 0.03;
+/// ช่องระหว่างแขนกับลำตัวที่ยังนับแขนเป็นลำตัว (สัดส่วนของความกว้างลำตัวในแถวนั้น) — แขนที่แนบตัวหรืองอศอกชิดเอว ไม่ใช่แขนที่ยื่นออกไป
+const ARM_GAP: f64 = 0.1;
 
 fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
     if b <= a {
@@ -147,7 +149,7 @@ fn person(
         let line = &label[y * w..(y + 1) * w];
         // ลำตัว: ช่วงต่อเนื่องของคนนี้ที่ใกล้จุดกึ่งกลางของคนนี้ในแถวนี้ที่สุด
         let mass = sum / count;
-        let (mut best, mut best_d) = ((min as f64, max as f64 + 1.0), f64::MAX);
+        let mut runs: Vec<(usize, usize)> = Vec::new();
         let mut x = min;
         while x <= max {
             if line[x] != me {
@@ -158,12 +160,33 @@ fn person(
             while x <= max && line[x] == me {
                 x += 1;
             }
-            let (s, e) = (st as f64, x as f64);
-            let d = if (s..e).contains(&mass) { 0.0 } else { (mass - s).abs().min((mass - e).abs()) };
-            if d < best_d {
-                (best, best_d) = ((s, e), d);
-            }
+            runs.push((st, x));
         }
+        let away = |&(s, e): &(usize, usize)| {
+            let (s, e) = (s as f64, e as f64);
+            if (s..e).contains(&mass) {
+                0.0
+            } else {
+                (mass - s).abs().min((mass - e).abs())
+            }
+        };
+        let (mut a, _) =
+            runs.iter().enumerate().min_by(|x, y| away(x.1).total_cmp(&away(y.1))).expect("แถวนี้มีพิกเซลของคนนี้");
+        let mut b = a;
+        // แขนที่แนบลำตัว นับเป็นลำตัวด้วย: ช่องระหว่างแขนกับตัวแคบไม่เกิน [`ARM_GAP`] ของความกว้างลำตัวในแถวนี้ (และไม่มีคนอื่นคั่น) —
+        // แขนกับตัวหดไปพร้อมกันในสัดส่วนเดียวกัน · ไม่งั้นแขนที่มีช่องแคบ ๆ เป็นช่วง ๆ ถูกนับเป็นลำตัวบ้าง นอกลำตัวบ้าง:
+        // ช่วงหนึ่งถูกบีบ อีกช่วงถูกยืดในแถบนอกลำตัว แขนจึงไม่ได้สัดส่วน (เจอกับรูปจริง: ช่องกว้าง 3–6 พิกเซลจากภาพน้ำหนักกว้าง 1024)
+        let gap = ARM_GAP * (runs[a].1 - runs[a].0) as f64;
+        let joins = |l: &(usize, usize), r: &(usize, usize)| {
+            (r.0 - l.1) as f64 <= gap && line[l.1..r.0].iter().all(|&v| v == 0)
+        };
+        while a > 0 && joins(&runs[a - 1], &runs[a]) {
+            a -= 1;
+        }
+        while b + 1 < runs.len() && joins(&runs[b], &runs[b + 1]) {
+            b += 1;
+        }
+        let best = (runs[a].0 as f64, runs[b].1 as f64);
         centre[i] = (best.0 + best.1) / 2.0;
         half[i] = (best.1 - best.0) / 2.0;
         // ขอบของคนในแถวนี้ รวมขอบนุ่ม (ผม ขอบผ้า)
@@ -1102,6 +1125,47 @@ mod tests {
                 assert!(one && joined, "สีแดงเป็นแถบเดียวติดขอบตัว amount={amount} y={y}");
                 assert!(outside <= before + 2, "สีแดงบนฉากหลังไม่กว้างขึ้น amount={amount} y={y}: {outside} จากเดิม {before}");
             }
+        }
+    }
+
+    #[test]
+    fn an_arm_held_against_the_body_narrows_with_it() {
+        // แขนแนบลำตัว: ติดกับตัวที่ไหล่ แล้วมีช่องแคบ ๆ (4 พิกเซล) ระหว่างแขนกับตัวลงไปถึงมือ — ลำตัว x 70–130 (แดง) แขน x 46–66 (เขียว)
+        // หลังตัวผอม แขนต้องแคบลงพร้อมลำตัว (หลวงพี่แจ้ง 16 ธ.ค. 69 "ตอนที่ทำผอม แขนมันไม่ได้สัดส่วน": เดิมแขนช่วงที่มีช่องถูกนับเป็น
+        // นอกลำตัว ถูกยืดกว้างขึ้นราว 1 ใน 4 ขณะที่ลำตัวแคบลง)
+        let figure = |gap: f64| {
+            GrayImage::from_fn(200, 300, |x, y| {
+                let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
+                let head = (fx - 100.0).powi(2) + (fy - 40.0).powi(2) <= 20.0f64.powi(2);
+                let body = (70.0..130.0).contains(&fx) && (60.0..290.0).contains(&fy);
+                let arm = (70.0 - gap - 20.0..70.0 - gap).contains(&fx) && (80.0..250.0).contains(&fy);
+                let shoulder = (70.0 - gap..70.0).contains(&fx) && (80.0..120.0).contains(&fy);
+                Luma([if head || body || arm || shoulder { 255 } else { 0 }])
+            })
+        };
+        let map = figure(4.0);
+        let p = &people(&map)[0];
+        // (ใกล้ปลายแขน ลำตัวค่อย ๆ กลับไปเป็นความกว้างที่ไม่มีแขน — การเกลี่ยตามแนวตั้งเดิม)
+        for y in [100usize, 180, 220] {
+            assert!((p.half[y - p.top] - 42.0).abs() < 2.0, "ลำตัวรวมแขนที่แนบ แถว {y}: {}", p.half[y - p.top]);
+        }
+        // ช่องกว้าง (แขนกางออก): ลำตัวไม่รวมแขนเหมือนเดิม
+        let wide = figure(16.0);
+        let q = &people(&wide)[0];
+        assert!((q.half[200 - q.top] - 30.0).abs() < 2.0, "แขนที่กางออกไม่นับเป็นลำตัว: {}", q.half[200 - q.top]);
+
+        let img = RgbImage::from_fn(200, 300, |x, y| match (map.get_pixel(x, y)[0] > 127, x < 68) {
+            (true, true) => Rgb([30, 220, 30]),
+            (true, false) => Rgb([220, 30, 30]),
+            _ => Rgb([40, 40, 200]),
+        });
+        let plan = BodyPlan::new(SubjectMap::new(map.clone()), fill(&img, &map, &Flat).unwrap(), &[]);
+        let out = apply(DynamicImage::ImageRgb8(img), Some((100.0, &plan)), &[], |u, v| (u, v)).into_rgb8();
+        for y in [140u32, 180, 220] {
+            let arm = (0..200).filter(|&x| green(out.get_pixel(x, y))).count();
+            let (l, r) = red_span(&out, y);
+            assert!((16..=19).contains(&arm), "แขนกว้าง 20 แคบลงราว 12% y={y}: {arm}");
+            assert!((51..=55).contains(&(r - l)), "ลำตัวกว้าง 60 แคบลงราว 12% y={y}: {}", r - l);
         }
     }
 
