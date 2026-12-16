@@ -599,7 +599,7 @@ function BrushSection({
         format={(v) => formatCount(v)}
         onChange={(flow) => onBrush({ flow })}
       />
-      <Switch checked={overlay} onCheckedChange={onOverlay} label="แสดงบริเวณเป็นสีแดง" description="ปิดเพื่อดูผลของการปรับระหว่างระบาย" testId="mask-brush-overlay" />
+      <Switch checked={overlay} onCheckedChange={onOverlay} label="แสดงบริเวณเป็นสีแดง" description="ปิดเองเมื่อปรับค่า แล้วขึ้นชั่วครู่ทุกครั้งที่ระบาย" testId="mask-brush-overlay" />
       <div className="flex gap-1.5">
         <Button size="sm" icon={<Undo2 className="size-4" aria-hidden />} onClick={onUndo} disabled={count === 0} className="flex-1" data-testid="mask-brush-undo">
           ย้อนเส้นล่าสุด
