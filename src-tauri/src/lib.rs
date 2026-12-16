@@ -71,6 +71,7 @@ domain_commands!(
     commit_import,
     list_events,
     set_event_archived,
+    set_events_archived,
     sync_source_availability,
     remove_missing_photos,
     get_event,

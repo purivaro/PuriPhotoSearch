@@ -1546,6 +1546,8 @@ export interface Commands {
   list_events: [{ text?: string; archived?: boolean }, EventSummary[]];
   /** นำกิจกรรมออกจากคลัง / นำกลับ: ไม่ลบไฟล์ ไม่ลบชื่อบุคคล รูปของกิจกรรมหายจาก/กลับเข้าผลค้นหาและหน้าบุคคล */
   set_event_archived: [{ eventId: Id; archived: boolean }, EventArchiveResult];
+  /** หลายกิจกรรมในธุรกรรมเดียว แจ้งหน้าจอครั้งเดียว · `missing` = รหัสที่ไม่พบกิจกรรม (ไม่หยุดตัวที่เหลือ) */
+  set_events_archived: [{ eventIds: Id[]; archived: boolean }, { events: EventArchiveResult[]; missing: Id[] }];
   /** ตรวจโฟลเดอร์ของทุกกิจกรรม: ที่ถูกลบ → นำออกจากคลังเอง · ที่กลับมา → นำกลับเอง · เขียนเฉพาะเมื่อมีอะไรเปลี่ยน */
   sync_source_availability: [Record<string, never>, SourceSync];
   /** นำรูปที่ไม่พบไฟล์ออกจากคลัง: ตรวจดิสก์ตอนสั่ง รูปที่ยังมีไฟล์ไม่ถูกนำออก · SOURCE_UNAVAILABLE เมื่อไม่พบโฟลเดอร์ของกิจกรรม */

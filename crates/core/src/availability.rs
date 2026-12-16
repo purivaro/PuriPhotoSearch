@@ -264,25 +264,21 @@ fn set_unavailable(conn: &Connection, ids: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-/// ผู้ใช้นำกิจกรรมกลับเข้าคลังเอง (ภายใน transaction ของผู้เรียก): โฟลเดอร์ยังไม่อยู่ = เก็บไว้ ไม่นำออกเองซ้ำ
-/// และยังไม่เข้าคิวตรวจสอบใบหน้าจนกว่าโฟลเดอร์จะเปิดได้ — คืน `true` เมื่อโฟลเดอร์เปิดได้
-pub(crate) fn mark_restored(conn: &Connection, event_id: &str) -> Result<bool> {
-    let folder: String = conn
-        .query_row(
-            "SELECT folder_path FROM event_source_bindings WHERE event_id = ?1 AND active = 1 LIMIT 1",
-            [event_id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .unwrap_or_default();
-    let available = classify(Path::new(&folder)) == FolderState::Available;
+/// โฟลเดอร์เปิดได้ไหม — ถามระบบไฟล์ (ช้าได้เมื่อไดรฟ์ภายนอกหลับอยู่) ผู้เรียกจึงถามก่อนเปิดธุรกรรม
+pub(crate) fn folder_available(folder: &str) -> bool {
+    classify(Path::new(folder)) == FolderState::Available
+}
+
+/// ผู้ใช้นำกิจกรรมกลับเข้าคลังเอง (ภายใน transaction ของผู้เรียก · `available` จาก [`folder_available`]): โฟลเดอร์ยังไม่อยู่ = เก็บไว้ ไม่นำออกเองซ้ำ
+/// และยังไม่เข้าคิวตรวจสอบใบหน้าจนกว่าโฟลเดอร์จะเปิดได้
+pub(crate) fn mark_restored(conn: &Connection, event_id: &str, available: bool) -> Result<()> {
     conn.execute("UPDATE events SET keep_missing = ?2 WHERE id = ?1", params![event_id, !available])?;
     if available {
         conn.execute("DELETE FROM temp.unavailable_events WHERE event_id = ?1", [event_id])?;
     } else {
         conn.execute("INSERT OR IGNORE INTO temp.unavailable_events(event_id) VALUES (?1)", [event_id])?;
     }
-    Ok(available)
+    Ok(())
 }
 
 #[cfg(test)]

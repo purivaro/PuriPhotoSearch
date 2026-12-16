@@ -15,18 +15,17 @@ interface Outcome {
   failed: { title: string; reason: string }[];
 }
 
-/** เปลี่ยนสถานะทีละกิจกรรมตามลำดับ (คำสั่งเดิม `set_event_archived`) — ตัวที่ไม่สำเร็จไม่หยุดตัวที่เหลือ */
+/**
+ * เปลี่ยนสถานะของทุกกิจกรรมในคำสั่งเดียว (`set_events_archived`: ธุรกรรมเดียว หน้าจอโหลดข้อมูลใหม่รอบเดียว —
+ * ทีละกิจกรรม 203 งานในหน้าต่างแอปใช้ 26 วินาที เพราะทุกงานทำให้หน้าจอโหลดใหม่) · กิจกรรมที่ไม่พบไม่หยุดตัวที่เหลือ
+ */
 async function setArchived(events: { id: Id; title: string }[], archived: boolean): Promise<Outcome> {
-  const outcome: Outcome = { done: [], failed: [] };
-  for (const event of events) {
-    try {
-      await call('set_event_archived', { eventId: event.id, archived });
-      outcome.done.push({ id: event.id, title: event.title });
-    } catch (error) {
-      outcome.failed.push({ title: event.title, reason: errorMessage(error) });
-    }
-  }
-  return outcome;
+  const result = await call('set_events_archived', { eventIds: events.map((event) => event.id), archived });
+  const missing = new Set(result.missing);
+  return {
+    done: events.filter((event) => !missing.has(event.id)).map((event) => ({ id: event.id, title: event.title })),
+    failed: events.filter((event) => missing.has(event.id)).map((event) => ({ title: event.title, reason: 'ไม่พบกิจกรรมนี้ในคลังแล้ว' })),
+  };
 }
 
 interface MissingOutcome {
