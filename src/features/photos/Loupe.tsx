@@ -47,7 +47,7 @@ interface LoupeProps {
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 /** คืนหน่วยความจำของภาพเต็มขนาดของรูปนี้ (ไม่สำเร็จ = ไม่กระทบการใช้งาน แต่จดไว้ให้เห็น) */
-function release(photoId: string) {
+export function releaseFull(photoId: string) {
   void call('close_loupe', { photoId }).catch((e: unknown) => console.warn('close_loupe', e));
 }
 
@@ -96,7 +96,7 @@ export function Loupe({ photoId, sourceKind, settings, before, ready, point, onP
     return () => {
       showing.current = false;
       pending.current = null;
-      release(photoId);
+      releaseFull(photoId);
     };
   }, [open, photoId]);
   const send = useCallback(async (req: LoupeRequest, perCss: number) => {
@@ -128,7 +128,7 @@ export function Loupe({ photoId, sourceKind, settings, before, ready, point, onP
         if (next) void send(next.req, next.perCss);
       } else {
         // ช่องปิดไประหว่างรอ: คำขอนี้อาจไปถึงหลังคำสั่งปิด แล้วเปิดภาพเต็มขนาดค้างไว้ — สั่งคืนอีกครั้ง
-        release(req.photoId);
+        releaseFull(req.photoId);
       }
     }
   }, []);

@@ -22,6 +22,8 @@ interface GradientOverlayProps {
   mapper: Mapper;
   boxW: number;
   boxH: number;
+  /** พื้นที่ที่เห็น (px): ขยายภาพอยู่ วงกลมที่สร้างด้วยการคลิกต้องไม่ใหญ่เกินที่เห็น */
+  seen: { w: number; h: number };
   /** Mask ไล่ระดับ/วงกลมที่เลือกอยู่ (แสดงเส้นและจุดจับ) */
   area: GradientArea | null;
   onChange: (area: GradientArea) => void;
@@ -57,7 +59,7 @@ function Ring({ pts, dashed }: { pts: Px[]; dashed?: boolean }) {
  * เส้นและจุดจับของ Mask ไล่ระดับ/วงกลมบนภาพ (DECISIONS ข้อ 45) แบบ Lightroom:
  * ไล่ระดับ = เส้นเต็มที่ เส้นกลาง เส้นจางหมด · วงกลม = ขอบนอก ขอบในที่เริ่มนุ่ม จุดจับกลาง/แกน · ลากบนภาพเพื่อสร้างอันใหม่
  */
-export function GradientOverlay({ mapper, boxW, boxH, area, onChange, tool, onCreate }: GradientOverlayProps) {
+export function GradientOverlay({ mapper, boxW, boxH, seen, area, onChange, tool, onCreate }: GradientOverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   // การลากที่กำลังทำ: สร้างอันใหม่ (จุดเริ่ม–จุดปัจจุบัน) หรือจับจุดจับของอันที่เลือก
   const [draft, setDraft] = useState<{ from: Px; to: Px } | null>(null);
@@ -69,7 +71,7 @@ export function GradientOverlay({ mapper, boxW, boxH, area, onChange, tool, onCr
   };
 
   const preview: GradientArea | null =
-    tool && draft ? (tool === 'linear' ? linearFromDrag(mapper, draft.from, draft.to) : radialFromDrag(mapper, draft.from, draft.to, boxW, boxH)) : null;
+    tool && draft ? (tool === 'linear' ? linearFromDrag(mapper, draft.from, draft.to) : radialFromDrag(mapper, draft.from, draft.to, Math.min(boxW, seen.w), Math.min(boxH, seen.h))) : null;
   const shown = preview ?? (tool ? null : area);
 
   const startHandle = (handle: LinearHandle | RadialHandle) => (e: React.PointerEvent) => {
@@ -155,7 +157,7 @@ export function GradientOverlay({ mapper, boxW, boxH, area, onChange, tool, onCr
           onPointerUp={(e) => {
             if (!draft) return;
             const to = local(e);
-            const made = tool === 'linear' ? linearFromDrag(mapper, draft.from, to) : radialFromDrag(mapper, draft.from, to, boxW, boxH);
+            const made = tool === 'linear' ? linearFromDrag(mapper, draft.from, to) : radialFromDrag(mapper, draft.from, to, Math.min(boxW, seen.w), Math.min(boxH, seen.h));
             setDraft(null);
             if (made) onCreate(made);
           }}

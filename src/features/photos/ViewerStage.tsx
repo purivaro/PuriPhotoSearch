@@ -26,6 +26,7 @@ import {
   type Size,
 } from './geometry';
 import { useFaceMutations } from './useFaceMutations';
+import { usePixelRatio } from './usePixelRatio';
 
 export interface ViewerStageHandle {
   zoomBy: (factor: number) => void;
@@ -85,7 +86,7 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
   // ขนาดเต็มของรูป (พิกเซลของไฟล์ที่ส่งออก) — 100% เทียบกับขนาดนี้ ไม่ใช่ขนาดของภาพที่โหลดมาแสดง
   const pixels: Size | null = shown && shown.w > 0 && shown.h > 0 ? shown : null;
   const image: Size = natural ?? pixels ?? { w: 3, h: 2 };
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = usePixelRatio();
   const actual = pixels ? actualZoom(container, image, pixels, dpr) : null;
   const max = maxZoom(actual);
   const rect = imageRect(container, image, zoom, pan);
