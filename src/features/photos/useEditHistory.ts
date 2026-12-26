@@ -9,6 +9,10 @@ import { Gestures, record, redo, startHistory, undo } from './editHistory';
 export function useEditHistory<F extends object>(saved: EditSettings, initialFrame: F, same: (a: EditSettings, b: EditSettings) => boolean) {
   const [history, setHistory] = useState(() => startHistory({ settings: saved, frame: initialFrame }));
   const gestures = useRef(new Gestures());
+  const now = useRef(history.now.settings);
+  now.current = history.now.settings;
+  /** นับการย้อน ทำซ้ำ และรีเซ็ตทั้งหมด */
+  const jumps = useRef(0);
 
   useEffect(() => {
     const g = gestures.current;
@@ -51,16 +55,41 @@ export function useEditHistory<F extends object>(saved: EditSettings, initialFra
     },
     [same],
   );
+  const reset = useCallback(
+    (to: EditSettings) => {
+      jumps.current += 1;
+      setSettings(to);
+    },
+    [setSettings],
+  );
+  /**
+   * เรียกตอนกดขอผลจาก Rust · คืนฟังก์ชันที่บอกว่าผลที่มาถึงยังใช้ได้ไหม: ระหว่างรอผู้ใช้รีเซ็ต เลิกทำ ทำซ้ำ หรือเปลี่ยนค่าเดียวกันนี้ (`part`) เองแล้ว
+   * = สิ่งที่ทำทีหลังชนะ ผลเก่าต้องไม่ทับ
+   */
+  const ask = useCallback((part: (s: EditSettings) => unknown[]) => {
+    const [at, was] = [jumps.current, String(part(now.current))];
+    return () => jumps.current === at && String(part(now.current)) === was;
+  }, []);
   const setFrame = useCallback((frame: Partial<F>) => setHistory((h) => ({ ...h, now: { ...h.now, frame: { ...h.now.frame, ...frame } } })), []);
 
   // ระหว่างลากอยู่ไม่ย้อน: การลากที่ยังไม่ปล่อยจะเขียนทับค่าที่ย้อนทันที
-  const back = useCallback(() => !gestures.current.held && setHistory((h) => undo(h, (a, b) => same(a.settings, b.settings))), [same]);
-  const forward = useCallback(() => !gestures.current.held && setHistory(redo), []);
+  const back = useCallback(() => {
+    if (gestures.current.held) return;
+    jumps.current += 1;
+    setHistory((h) => undo(h, (a, b) => same(a.settings, b.settings)));
+  }, [same]);
+  const forward = useCallback(() => {
+    if (gestures.current.held) return;
+    jumps.current += 1;
+    setHistory(redo);
+  }, []);
 
   return {
     settings: history.now.settings,
     frame: history.now.frame,
     setSettings,
+    reset,
+    ask,
     setFrame,
     undo: back,
     redo: forward,

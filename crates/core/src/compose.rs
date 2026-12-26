@@ -3,6 +3,8 @@
 //! คำนวณในเครื่องจากภาพที่ย่อแล้ว ไม่ใช้โมเดลภายนอก — ใช้ใบหน้าที่ตัววิเคราะห์หาไว้ (ถ้ามี) เป็นตัวแบบหลัก
 //! ทิศทาง: องศาบวก = หมุนตามเข็มนาฬิกา (พิกัดภาพ y ชี้ลง) แบบเดียวกับ `EditSettings::straighten`
 
+use std::collections::BTreeMap;
+
 use image::{imageops, RgbImage};
 use serde::Serialize;
 
@@ -256,8 +258,9 @@ fn refine(points: &[(f64, f64, f64, f64, bool)], coarse: f64) -> f64 {
     }
     let profile = |a: f64| {
         let (s, c) = a.to_radians().sin_cos();
-        let mut rows: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
-        let mut cols: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
+        // BTreeMap: ลำดับการบวกคงที่ — HashMap สุ่มลำดับทุกครั้ง เศษทศนิยมที่ต่างกันเคยสลับมุมที่คะแนนเท่ากัน รูปเดิมจึงได้คำตอบไม่เท่าเดิม
+        let mut rows: BTreeMap<i64, f64> = BTreeMap::new();
+        let mut cols: BTreeMap<i64, f64> = BTreeMap::new();
         for &&(x, y, _, w, vertical) in &near {
             if vertical {
                 *cols.entry((x * c + y * s).floor() as i64).or_default() += w;
@@ -267,11 +270,12 @@ fn refine(points: &[(f64, f64, f64, f64, bool)], coarse: f64) -> f64 {
         }
         rows.values().chain(cols.values()).map(|v| v * v).sum::<f64>()
     };
-    let mut best = (coarse, f64::MIN);
-    for k in -20..=20 {
+    // คะแนนเท่ากันหลายมุม (เส้นไม่ชัด) = มุมที่ใกล้มุมคร่าว ๆ ที่สุด: ลองจากกลางออกไป และต้องดีกว่าจริงไม่ใช่เศษทศนิยม
+    let mut best = (coarse, profile(coarse));
+    for k in (1..=20).flat_map(|k| [-k, k]) {
         let a = coarse + f64::from(k) * 0.05;
         let score = profile(a);
-        if score > best.1 {
+        if score > best.1 * (1.0 + 1e-9) {
             best = (a, score);
         }
     }
@@ -663,6 +667,24 @@ mod tests {
         assert!(level.degrees.abs() <= 0.2, "{level:?}");
         // ภาพเรียบไม่มีเส้น = ไม่เสนอ
         assert_eq!(detect_tilt(&RgbImage::from_pixel(400, 300, Rgb([120, 120, 120]))), None);
+    }
+
+    /// ภาพที่ไม่มีเส้นตรงชัด (พื้นไล่สีกับวงกลม) หลายมุมได้คะแนนเท่ากัน — รูปเดิมต้องได้คำตอบเดิมทุกครั้ง
+    #[test]
+    fn the_same_picture_always_gets_the_same_answer() {
+        let img = RgbImage::from_fn(1200, 800, |x, y| {
+            let (u, v) = (x as f32 / 1200.0, y as f32 / 800.0);
+            let round = |cx: f32, cy: f32| (x as f32 - cx * 1200.0).hypot(y as f32 - cy * 800.0) < 88.0;
+            if round(0.33, 0.4) || round(0.68, 0.45) {
+                Rgb([236, 196, 160])
+            } else {
+                Rgb([(200.0 * (1.0 - v * 0.5)) as u8, (120.0 + 100.0 * u) as u8, (200.0 - 120.0 * v) as u8])
+            }
+        });
+        let first = format!("{:?}", tilt_cues(&img));
+        for _ in 0..12 {
+            assert_eq!(format!("{:?}", tilt_cues(&img)), first);
+        }
     }
 
     /// ฉากพื้นเรียบ มีคนหนึ่งคน (ใบหน้า + ลำตัวสีเด่น) อยู่ตรงกลางภาพ

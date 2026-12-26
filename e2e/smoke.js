@@ -908,8 +908,11 @@
       await waitFor(() => !keepEditing(), 'กล่องถามปิด');
       expect(tid('photo-editor') && Math.abs(Number(tid('editor-straighten').value) + 3) < 0.15, 'ยังอยู่ในหน้าแต่งภาพ และค่าที่แต่งไว้ไม่หาย');
     }
+    // รอผลของครั้งนี้จริง ๆ: ข้อความ "ปรับเอียงเป็น −3.0° ตามเส้นที่ลากแล้ว" ของขั้นก่อนยังค้างอยู่บนจอ
+    const shown = new Set(all('[data-sonner-toast]'));
     await click(tid('editor-auto-straighten'), 'ปรับเอียงอัตโนมัติ');
-    await waitFor(() => all('[data-sonner-toast]').some((t) => /เส้น|ตรงอยู่แล้ว|ปรับเอียง/.test(text(t))), 'ผลของปรับเอียงอัตโนมัติ (ปรับหรือบอกว่าไม่แน่ใจ)');
+    await waitFor(() => all('[data-sonner-toast]').some((t) => !shown.has(t) && /เส้น|ตรงอยู่แล้ว|ปรับเอียง/.test(text(t))), 'ผลของปรับเอียงอัตโนมัติ (ปรับหรือบอกว่าไม่แน่ใจ)');
+    await waitFor(() => !tid('editor-auto-straighten').disabled, 'ปุ่มปรับเอียงอัตโนมัติกลับมากดได้');
     // กลับค่าเดิมก่อนขั้นถัดไป (ขั้นแสงและสีกับขั้นเฉพาะส่วนอ่านพิกเซลตามตำแหน่งใบหน้า)
     // เลิกทำ / ทำซ้ำ (DECISIONS ข้อ 75) หลังรีเซ็ตทั้งหมด: ได้ค่าเดิมคืนครบ
     const tilted = Number(tid('editor-straighten').value);
@@ -943,6 +946,19 @@
     await click(tid('editor-auto'), 'ปรับอัตโนมัติซ้ำ');
     await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('แสงของรูปนี้พอดีแล้ว')), 'บอกว่าไม่ได้ปรับเพิ่ม');
     expect(String(lightValues()) === String(suggested), `กดซ้ำได้ค่าเดิม (ได้ ${lightValues()} จาก ${suggested})`);
+    // ผลที่มาช้าไม่ทับสิ่งที่ทำทีหลัง (DECISIONS ข้อ 78): กดปรับอัตโนมัติแล้วรีเซ็ตก่อนผลมาถึง = ค่าที่รีเซ็ตต้องอยู่
+    // (คอนทราสต์ + รีเซ็ตแสงและสี: แถบที่ปรับอัตโนมัติเปลี่ยนมีค่าเท่าเดิมก่อนและหลังรีเซ็ต)
+    for (const [slider, value, resetId] of [['editor-exposure', '-2', 'editor-reset'], ['editor-contrast', '20', 'editor-reset-light']]) {
+      await click(tid('editor-reset'), 'เริ่มจากค่าตั้งต้น');
+      await type(tid(slider), value);
+      tid('editor-auto').click();
+      tid(resetId).click();
+      const lateUntil = Date.now() + 1500;
+      while (Date.now() < lateUntil) {
+        await sleep(50);
+        expect(lightValues().every((v) => v === 0), `ผลที่มาหลัง ${resetId} ไม่ทับค่าที่รีเซ็ต (ได้ ${lightValues()})`);
+      }
+    }
     if (!tid('editor-reset-light').disabled) await click(tid('editor-reset-light'), 'รีเซ็ตแสงและสี');
     await waitFor(() => lightValues().every((v) => v === 0) && Math.abs(canvasMean() - dark) < 1, 'กลับเป็นภาพก่อนปรับ');
     await stage('editor-auto', { suggested });

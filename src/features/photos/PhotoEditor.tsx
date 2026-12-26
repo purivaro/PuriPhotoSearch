@@ -154,7 +154,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   const hasStart = fromRaw || details.rawStart != null;
   const saved = details.edit?.settings ?? unedited;
   const history = useEditHistory<{ aspect: Aspect; portrait: boolean }>(saved, { aspect: 'free', portrait: false }, sameSettings);
-  const { settings, setSettings, setFrame, undo, redo } = history;
+  const { settings, setSettings, reset, ask, setFrame, undo, redo } = history;
   const { aspect, portrait } = history.frame;
   const [tab, setTab] = useState<Tab>(initialTab);
   const [straightening, setStraightening] = useState(false);
@@ -321,14 +321,18 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     setSettings((s) => ({ ...s, rotate: turn(s.rotate, direction), crop: rotateCrop(s.crop, direction) }), { frame: { portrait: flips ? !portrait : portrait } });
   };
 
+  /** จำนวนครั้งที่แทนแสงและสีทั้งชุด (รีเซ็ตแสงและสี · ใช้ preset): ผลที่ขอไว้ก่อนหน้านั้นใช้ไม่ได้แล้ว แม้ค่าของแถบจะบังเอิญเท่าเดิม */
+  const relit = useRef(0);
   const setAdjust = (patch: Partial<Adjust>, step?: { step: boolean }) => setSettings((s) => ({ ...s, adjust: { ...s.adjust, ...patch } }), step);
 
   // ปรับอัตโนมัติจากภาพที่ตัดแล้ว (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ กดซ้ำจึงได้ค่าเดิม · แถบอื่นที่ปรับไว้นับรวมด้วย
   const auto = async () => {
+    const usable = ask(({ adjust: a }) => [relit.current, a.exposure, a.shadows, a.whites, a.blacks]);
     try {
       const { exposure, shadows, whites, blacks } = unedited.adjust;
       const start = { ...settings, adjust: { ...settings.adjust, exposure, shadows, whites, blacks } };
       const s = await call('preview_auto_light', { photoId: details.id, source: sourceKind, settings: start });
+      if (!usable()) return;
       const now = settings.adjust;
       if (s.exposure === now.exposure && s.shadows === now.shadows && s.whites === now.whites && s.blacks === now.blacks) {
         toast.info('แสงของรูปนี้พอดีแล้ว จึงไม่ได้ปรับเพิ่ม');
@@ -342,14 +346,17 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
 
   // AI ช่วยจัดองค์ประกอบ: ความเอียงจากเส้นตรงในภาพ · กรอบตัดที่เสนอ (Rust คิดจากภาพต้นทางและใบหน้าของรูป)
   const composition = useMutation({
-    mutationFn: (_what: 'tilt' | 'crop') => call('suggest_composition', { photoId: details.id, source: sourceKind, settings, ratio }),
-    onSuccess: (r, what) => {
+    mutationFn: (_: { what: 'tilt' | 'crop'; frame: string; usable: () => boolean }) => call('suggest_composition', { photoId: details.id, source: sourceKind, settings, ratio }),
+    onSuccess: (r, { what, frame, usable }) => {
       if (what === 'crop') {
+        // หมุนหรือเอียงใหม่ระหว่างรอ: กรอบนี้คิดจากภาพก่อนหน้า
+        if (frame !== frameKey) return;
         setSuggestions(r.crops);
         setSuggestedFor(frameKey);
         if (r.crops.length === 0) toast.info('ยังหากรอบที่เหมาะกับรูปนี้ไม่ได้ ลองเลือกสัดส่วน “อิสระ” แล้วลองใหม่');
         return;
       }
+      if (!usable()) return;
       if (r.straighten === null) {
         toast.info('ไม่พบเส้นที่ยืนยันความเอียงได้ชัด', { description: 'ลอง “ลากเส้นให้ตรง” ตามขอบฟ้า ขอบอาคาร หรือเสาแทน' });
       } else if (Math.abs(r.straighten - settings.straighten) < 0.2) {
@@ -363,6 +370,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  const compose = (what: 'tilt' | 'crop') => composition.mutate({ what, frame: frameKey, usable: ask((s) => [s.rotate, s.straighten]) });
   const applySuggestion = (c: CropSuggestion) => {
     const map: Record<string, [Aspect, boolean] | undefined> = {
       original: ['original', portrait],
@@ -549,7 +557,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
             ทำซ้ำ
           </Button>
         </div>
-        <Button size="sm" variant="ghost" disabled={atStart} onClick={() => setSettings(unedited)} data-testid="editor-reset">
+        <Button size="sm" variant="ghost" disabled={atStart} onClick={() => reset(unedited)} data-testid="editor-reset">
           รีเซ็ตทั้งหมด
         </Button>
         <Button size="sm" onClick={() => (dirty ? setConfirmDiscard('close') : onClose())} data-testid="editor-cancel">
@@ -631,9 +639,11 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
               return;
             }
             setPicking(false);
+            const usable = ask(({ adjust: a }) => [relit.current, a.temperature, a.tint]);
             // สีของจุดนั้นก่อนปรับแสงสี (Rust เฉลี่ยรอบจุดบนส่วนที่ตัดแล้ว)
             try {
               const wb = await call('preview_white_balance', { photoId: details.id, source: sourceKind, settings, x: fx, y: fy });
+              if (!usable()) return;
               setAdjust(wb, { step: true });
               toast.success('ตั้งสมดุลแสงขาวจากจุดที่เลือกแล้ว');
             } catch (e) {
@@ -687,8 +697,8 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                     <Button
                       size="sm"
                       disabled={!ready}
-                      busy={composition.isPending && composition.variables === 'tilt'}
-                      onClick={() => composition.mutate('tilt')}
+                      busy={composition.isPending && composition.variables.what === 'tilt'}
+                      onClick={() => compose('tilt')}
                       data-testid="editor-auto-straighten"
                     >
                       ปรับเอียงอัตโนมัติ
@@ -696,8 +706,8 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                     <Button
                       size="sm"
                       disabled={!ready}
-                      busy={composition.isPending && composition.variables === 'crop'}
-                      onClick={() => composition.mutate('crop')}
+                      busy={composition.isPending && composition.variables.what === 'crop'}
+                      onClick={() => compose('crop')}
                       data-testid="editor-suggest-crop"
                     >
                       เสนอการครอป
@@ -848,7 +858,16 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                   <Button size="sm" icon={<Wand2 className="size-4" aria-hidden />} onClick={() => void auto()} disabled={!ready} className="flex-1" data-testid="editor-auto">
                     ปรับอัตโนมัติ
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={lightAtStart} onClick={() => setAdjust(hasStart ? unedited.adjust : NEUTRAL)} data-testid="editor-reset-light">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={lightAtStart}
+                    onClick={() => {
+                      relit.current += 1;
+                      setAdjust(hasStart ? unedited.adjust : NEUTRAL);
+                    }}
+                    data-testid="editor-reset-light"
+                  >
                     รีเซ็ต
                   </Button>
                 </div>
@@ -946,7 +965,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                 <EditPresets
                   adjust={settings.adjust}
                   masks={settings.masks ?? []}
-                  onApply={(preset) => setSettings((s) => ({ ...s, adjust: preset.adjust, masks: addMasks(s.masks ?? [], preset.masks) }))}
+                  onApply={(preset) => {
+                    relit.current += 1;
+                    setSettings((s) => ({ ...s, adjust: preset.adjust, masks: addMasks(s.masks ?? [], preset.masks) }));
+                  }}
                   onPreview={setPreviewAdjust}
                 />
               </>
