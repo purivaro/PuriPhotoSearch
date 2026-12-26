@@ -700,6 +700,17 @@
     const co = await waitFor(() => tid('coappearance-item', panel), 'รายการปรากฏร่วมในภาพ');
     expect(text(co).includes('คุณเมย์'), 'คุณเมย์ปรากฏร่วมกับคุณกานต์');
     await waitFor(() => all('img', panel).some((i) => i.naturalWidth > 0), 'ภาพครอปใบหน้า/ภาพกิจกรรมในแผงโหลดจริง');
+    // พิมพ์ค้นชื่อค้างอยู่แล้วกด Esc: เป็นของช่องค้นหา แผงดูเร็วยังเปิดอยู่
+    {
+      const search = tid('people-search');
+      const esc = () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await type(search, 'กานต์');
+      esc();
+      await sleep(200);
+      expect(tid('person-quickview-panel'), 'Esc ขณะพิมพ์ค้นชื่อไม่ปิดแผงดูเร็ว');
+      await type(search, '');
+      await waitFor(() => tids('person-card').length === 2, 'ล้างช่องค้นหาแล้วการ์ดกลับมาครบ');
+    }
     await stage('people-quickview');
 
     // ── S06: กดคนร่วม → ค้นแบบ "มีทุกคนในภาพเดียวกัน"
@@ -1483,6 +1494,21 @@
     const saved = await see('diagnostics-saved', 'บันทึกรายงานแล้ว');
     expect(text(saved).includes('PuriPhotoSearch-diagnostics-'), `ตำแหน่งไฟล์ที่บันทึก: ${text(saved)}`);
     await stage('help', { events: eventTitles.length });
+
+    // ── ตารางรูปเลื่อนภาพย่อตามใบหน้า (DECISIONS ข้อ 72): รูปแนวตั้งในช่อง 3:2 ที่มีใบหน้าอยู่ขอบบน ต้องแสดงตั้งแต่ขอบบนของภาพ
+    //    รูปแนวนอน 3:2 พอดีช่อง ไม่เลื่อนแม้มีใบหน้า · อยู่ท้ายเทสต์ เพราะเพิ่มใบหน้าหนึ่งใบให้คุณกานต์
+    {
+      location.hash = `#/events/${ai.id}`;
+      const thumb = (name) => photoCard(name)?.querySelector('img');
+      const placed = (name) => getComputedStyle(thumb(name)).objectPosition;
+      await waitFor(() => thumb('แนวตั้ง') && thumb('IMG_0248.jpg'), 'ตารางรูปของงานอบรม AI');
+      expect(placed('แนวตั้ง') === '50% 50%', `ยังไม่มีใบหน้า: จัดกึ่งกลาง (${placed('แนวตั้ง')})`);
+      const photoId = photoCard('แนวตั้ง').dataset.photoId;
+      await rpc('create_manual_face', { requestId: crypto.randomUUID(), photoId, bbox: { x: 0.35, y: 0.04, w: 0.3, h: 0.18 }, personId: kan.id });
+      await waitFor(() => placed('แนวตั้ง') === '50% 0%', 'ภาพย่อของรูปแนวตั้งเลื่อนขึ้นตามใบหน้า');
+      expect(placed('IMG_0248.jpg') === '50% 50%', `รูป 3:2 พอดีช่อง ไม่เลื่อน (${placed('IMG_0248.jpg')})`);
+      await stage('grid-face-focus');
+    }
 
     // ── โฟลเดอร์ของกิจกรรมถูกลบ (DECISIONS ข้อ 68): กลับมาที่หน้าต่าง → แอปนำกิจกรรมออกจากคลังเองและแจ้ง → "ดูรายการ" → รายการบอกเหตุผล
     //    → โฟลเดอร์กลับมาที่เดิม → กลับเข้าคลังเองพร้อมรูปและป้ายเดิม · โฟลเดอร์ถูกคืนชื่อเดิมก่อนจบ (ตัวรันตรวจว่าโฟลเดอร์ต้นฉบับไม่ถูกแตะ)

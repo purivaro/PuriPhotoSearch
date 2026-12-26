@@ -78,6 +78,9 @@ export function PersonQuickViewHost({ personId, onClose, restoreFocus }: QuickVi
     if (!personId || !sideBySide || viewerOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // พิมพ์ค้างอยู่ (ช่องค้นชื่อ · ช่องของผู้ช่วย AI): Esc เป็นของช่องนั้น — ไม่ปิดแผงและไม่ดึงโฟกัสไปที่การ์ด · ช่องว่างแล้วจึงปิดแผง
+      const field = event.target;
+      if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.value) return;
       if (document.querySelector('[role="dialog"][data-state="open"], [data-radix-popper-content-wrapper]')) return;
       onClose();
     };
