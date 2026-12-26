@@ -911,9 +911,18 @@
     await click(tid('editor-auto-straighten'), 'ปรับเอียงอัตโนมัติ');
     await waitFor(() => all('[data-sonner-toast]').some((t) => /เส้น|ตรงอยู่แล้ว|ปรับเอียง/.test(text(t))), 'ผลของปรับเอียงอัตโนมัติ (ปรับหรือบอกว่าไม่แน่ใจ)');
     // กลับค่าเดิมก่อนขั้นถัดไป (ขั้นแสงและสีกับขั้นเฉพาะส่วนอ่านพิกเซลตามตำแหน่งใบหน้า)
+    // เลิกทำ / ทำซ้ำ (DECISIONS ข้อ 75) หลังรีเซ็ตทั้งหมด: ได้ค่าเดิมคืนครบ
+    const tilted = Number(tid('editor-straighten').value);
+    const cropWidth = tid('editor-crop').style.width;
+    expect(tilted !== 0 || parseFloat(cropWidth) < 100, 'ก่อนรีเซ็ตมีการแต่งอยู่');
     await click(tid('editor-reset'), 'รีเซ็ตทั้งหมด');
     await waitFor(() => Number(tid('editor-straighten').value) === 0, 'กลับเป็นไม่เอียง');
-    await stage('editor-compose', { straighten: -3 });
+    await click(tid('editor-undo'), 'เลิกทำ');
+    await waitFor(() => Number(tid('editor-straighten').value) === tilted && tid('editor-crop').style.width === cropWidth, 'เลิกทำการรีเซ็ต ค่าที่แต่งกลับมา');
+    // แป้นภาษาไทย: key เป็นตัวอักษรไทย แต่ code ยังเป็น KeyZ
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ผ', code: 'KeyZ', metaKey: true, shiftKey: true, bubbles: true }));
+    await waitFor(() => Number(tid('editor-straighten').value) === 0 && tid('editor-redo').disabled, 'ทำซ้ำ = รีเซ็ตอีกครั้ง');
+    await stage('editor-compose', { straighten: -3, undone: tilted });
 
     const canvasMean = () => {
       const c = tid('editor-preview');
@@ -1122,8 +1131,11 @@
     expect(low2.every((v, k) => Math.abs(v - low0[k]) <= 1), `ส่วนที่ไม่ได้ระบายเท่าเดิม ${low0} → ${low2}`);
     expect(text(tids('mask-item').find((b) => text(b).includes('แปรง'))).includes('ความแรง'), 'Mask แปรงในรายการ');
     await click(await see('mask-brush-start'), 'ระบายต่อ');
-    // แป้นภาษาไทย: key เป็นตัวอักษรไทย แต่ code ยังเป็น KeyZ
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ผ', code: 'KeyZ', metaKey: true, bubbles: true }));
+    // ⌘Z ย้อนทีละขั้นตามลำดับที่ทำ: ค่าแสงที่ปรับทีหลังก่อน แล้วจึงเส้นที่ระบาย
+    const pressUndo = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ผ', code: 'KeyZ', metaKey: true, bubbles: true }));
+    pressUndo();
+    await waitFor(() => Number(tid('mask-exposure')?.value ?? 0) === 0 && text(tid('mask-brush-hint')).includes('1 เส้น'), 'ย้อนค่าแสงของ Mask เส้นยังอยู่');
+    pressUndo();
     await waitFor(() => tid('mask-brush-undo')?.disabled && !/\d เส้น$/.test(text(tid('mask-brush-hint'))), 'ย้อนเส้นล่าสุด');
     let undone = painted;
     await waitFor(

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Aperture, ChevronRight, Crop, Eye, Info, Palette, Pipette, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Wand2 } from 'lucide-react';
+import { Aperture, ChevronRight, Crop, Eye, Info, Palette, Pipette, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
 import { useHistoryGuard } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -9,6 +9,7 @@ import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, newRequestId } from '@/lib/format';
+import { MOD_KEY, isMac } from '@/lib/platform';
 import { call, renderPreview } from '@/lib/ipc/client';
 import type { BrushStroke, CropSuggestion, EditMask, EditSettings, PhotoDetails, PreviewRequest, PreviewSource, RawPairInfo, UnitRect } from '@/lib/ipc/types';
 import { NEUTRAL, histogram, isNeutral, type Adjust, type Histogram } from './adjust';
@@ -26,6 +27,7 @@ import { MIN_DRAG_PX, brushToSource, sourceToView, viewToSource } from './remova
 import { RetouchPanel } from './RetouchPanel';
 import { bodyAmount, retouchIsActive } from './retouch';
 import { COLOR, LIGHT, PRESENCE, SliderGroup } from './SliderGroup';
+import { useEditHistory } from './useEditHistory';
 import { useRemovals } from './useRemovals';
 import { useSubjectMap } from './useSubjectMap';
 import {
@@ -70,6 +72,18 @@ const comparable = (s: EditSettings) =>
     removals: s.removals?.length ? s.removals : undefined,
   });
 const sameSettings = (a: EditSettings, b: EditSettings) => comparable(a) === comparable(b);
+
+/** กล่องหรือเมนูที่เปิดซ้อนบนหน้าแต่งภาพ (ตั้งชื่อ preset ฯลฯ) ใช้แป้นของมันเอง — ไม่นับหน้าแต่งภาพเอง และตัวดูภาพที่หน้าแต่งภาพอยู่ข้างใน
+ * (โฟกัสค้างที่ปุ่มในหน้าแต่งภาพแล้ว Esc เคยไม่ทำอะไร) */
+function inNestedDialog(event: KeyboardEvent): boolean {
+  const holder = (event.target as Element | null)?.closest?.('[role="dialog"], [role="menu"]');
+  const editor = document.querySelector('[data-testid="photo-editor"]');
+  return !!holder && holder !== editor && !(editor && holder.contains(editor));
+}
+const isTyping = (event: KeyboardEvent) =>
+  !!(event.target as Element | null)?.closest?.('input[type="text"], input[type="number"], textarea, [contenteditable="true"]');
+/** event.code = ตำแหน่งปุ่ม กดได้แม้แป้นเป็นภาษาไทย (เหมือนคีย์ลัดคัดรูป) */
+const isKey = (event: KeyboardEvent, letter: 'y' | 'z') => event.code === `Key${letter.toUpperCase()}` || event.key.toLowerCase() === letter;
 
 /** ส่วนของ Lightroom ที่ทำตามไม่ได้ แบบย่อ: Mask หลายอันนับรวมเป็นหนึ่งรายการ */
 export function unsupportedSummary(items: string[]): string {
@@ -127,10 +141,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   // จุดตั้งต้นไม่ใช่ "ไม่ปรับอะไรเลย": เทียบกับค่าตั้งต้น และกลับค่าเดิม = กลับไปค่าตั้งต้น
   const hasStart = fromRaw || details.rawStart != null;
   const saved = details.edit?.settings ?? unedited;
-  const [settings, setSettings] = useState<EditSettings>(saved);
+  const history = useEditHistory<{ aspect: Aspect; portrait: boolean }>(saved, { aspect: 'free', portrait: false }, sameSettings);
+  const { settings, setSettings, setFrame, undo, redo } = history;
+  const { aspect, portrait } = history.frame;
   const [tab, setTab] = useState<Tab>(initialTab);
-  const [aspect, setAspect] = useState<Aspect>('free');
-  const [portrait, setPortrait] = useState(false);
   const [straightening, setStraightening] = useState(false);
   // AI ช่วยจัดองค์ประกอบ (DECISIONS ข้อ 38): กรอบที่เสนอ และโหมดลากเส้นให้ตรง
   const [suggestions, setSuggestions] = useState<CropSuggestion[] | null>(null);
@@ -230,12 +244,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // กล่องหรือเมนูที่เปิดซ้อนบนหน้าแต่งภาพ (ตั้งชื่อ preset ฯลฯ) ปิดด้วย Esc ของมันเอง — ไม่นับหน้าแต่งภาพเอง และตัวดูภาพที่หน้าแต่งภาพ
-      // อยู่ข้างใน (โฟกัสค้างที่ปุ่มในหน้าแต่งภาพแล้ว Esc เคยไม่ทำอะไร)
-      const holder = (event.target as Element | null)?.closest?.('[role="dialog"], [role="menu"]');
-      const editor = document.querySelector('[data-testid="photo-editor"]');
-      const nested = !!holder && holder !== editor && !(editor && holder.contains(editor));
-      if (event.key === 'Escape' && !confirmDiscard && !nested) {
+      if (event.key === 'Escape' && !confirmDiscard && !inNestedDialog(event)) {
         event.preventDefault();
         event.stopPropagation();
         dismiss();
@@ -256,39 +265,51 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     if (brushing && !(settings.masks ?? []).some((m) => m.id === brushing.maskId)) setBrushing(null);
   }, [brushing, settings.masks]);
 
-  // ระหว่างระบาย: [ ] ย่อ/ขยายแปรง · ⌘Z / Ctrl+Z ย้อนเส้นล่าสุด (แบบ Lightroom)
+  // ระหว่างระบาย: [ ] ย่อ/ขยายแปรง (แบบ Lightroom)
   useEffect(() => {
     if (!brushing) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as Element | null)?.closest?.('input[type="text"], input[type="number"], textarea, [contenteditable="true"]')) return;
+      if (isTyping(event)) return;
       // event.code = ตำแหน่งปุ่ม กดได้แม้แป้นเป็นภาษาไทย (เหมือนคีย์ลัดคัดรูป)
       const bigger = event.code === 'BracketRight' || event.key === ']';
       if ((bigger || event.code === 'BracketLeft' || event.key === '[') && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         setBrush((b) => ({ ...b, size: resizeBrush(b.size, bigger) }));
-      } else if ((event.metaKey || event.ctrlKey) && !event.shiftKey && (event.code === 'KeyZ' || event.key.toLowerCase() === 'z')) {
-        event.preventDefault();
-        undoStroke(brushing.maskId);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // undoStroke ใช้ setSettings และสถานะของสีแดง (ปิดอยู่ = แสดงบริเวณชั่วครู่หลังย้อน)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brushing, brushOverlay]);
+  }, [brushing]);
+
+  // เลิกทำ ⌘Z · ทำซ้ำ ⇧⌘Z หรือ Ctrl+Y (DECISIONS ข้อ 75) — ช่องพิมพ์และกล่องที่เปิดซ้อนอยู่ใช้ ⌘Z ของตัวเอง
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || confirmDiscard || inNestedDialog(event) || isTyping(event)) return;
+      const again = (isKey(event, 'z') && event.shiftKey) || (isKey(event, 'y') && event.ctrlKey);
+      if (!again && !isKey(event, 'z')) return;
+      event.preventDefault();
+      if (again) redo();
+      else undo();
+      // ระบายโดยปิดสีแดงไว้: ให้เห็นว่าบริเวณเหลือเท่าไรชั่วครู่
+      if (brushing && !brushOverlay) flashArea(brushing.maskId);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, redo, confirmDiscard, brushing, brushOverlay]);
 
   const chooseAspect = (a: Aspect, upright = portrait) => {
-    setAspect(a);
     const next = ratioOf(a, upright);
-    if (next) setSettings((s) => ({ ...s, crop: fitAspect(s.crop, next, frameAspect) }));
+    const frame = { aspect: a, portrait: upright };
+    if (next) setSettings((s) => ({ ...s, crop: fitAspect(s.crop, next, frameAspect) }), { frame });
+    else setFrame(frame);
   };
 
   const rotate = (direction: 1 | -1) => {
-    setSettings((s) => ({ ...s, rotate: turn(s.rotate, direction), crop: rotateCrop(s.crop, direction) }));
-    if (aspect !== 'free' && aspect !== 'original') setPortrait((p) => !p);
+    const flips = aspect !== 'free' && aspect !== 'original';
+    setSettings((s) => ({ ...s, rotate: turn(s.rotate, direction), crop: rotateCrop(s.crop, direction) }), { frame: { portrait: flips ? !portrait : portrait } });
   };
 
-  const setAdjust = (patch: Partial<Adjust>) => setSettings((s) => ({ ...s, adjust: { ...s.adjust, ...patch } }));
+  const setAdjust = (patch: Partial<Adjust>, step?: { step: boolean }) => setSettings((s) => ({ ...s, adjust: { ...s.adjust, ...patch } }), step);
 
   // ปรับอัตโนมัติจากภาพที่ตัดแล้ว (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ กดซ้ำจึงได้ค่าเดิม · แถบอื่นที่ปรับไว้นับรวมด้วย
   const auto = async () => {
@@ -301,7 +322,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
         toast.info('แสงของรูปนี้พอดีแล้ว จึงไม่ได้ปรับเพิ่ม');
         return;
       }
-      setAdjust(s);
+      setAdjust(s, { step: true });
     } catch (e) {
       toast.error(errorMessage(e));
     }
@@ -323,7 +344,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
         toast.info('ภาพตรงอยู่แล้วตามเส้นในภาพ');
       } else {
         const value = Math.round(r.straighten * 10) / 10;
-        setSettings((s) => ({ ...s, straighten: value }));
+        setSettings((s) => ({ ...s, straighten: value }), { step: true });
         setSuggestions(null);
         toast.success(`ปรับเอียง ${value.toFixed(1)}° ตามเส้นตรงในภาพแล้ว`, { description: 'ไม่ตรงใจปรับต่อได้ที่แถบปรับเอียง หรือลากเส้นให้ตรงเอง' });
       }
@@ -341,11 +362,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
       '4:5': ['4:5', true],
     };
     const next = map[c.ratio];
-    if (next) {
-      setAspect(next[0]);
-      setPortrait(next[1]);
-    }
-    setSettings((s) => ({ ...s, crop: c.crop }));
+    setSettings((s) => ({ ...s, crop: c.crop }), next && { frame: { aspect: next[0], portrait: next[1] } });
   };
   const level = (delta: number) => {
     const value = Math.max(-MAX_STRAIGHTEN, Math.min(MAX_STRAIGHTEN, Math.round((settings.straighten + delta) * 10) / 10));
@@ -450,7 +467,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
       return;
     }
     const add = (made: BrushStroke) => {
-      setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === target.id ? withStrokes(m, [...(m.strokes ?? []), made]) : m)) }));
+      setSettings((s) => ({ ...s, masks: (s.masks ?? []).map((m) => (m.id === target.id ? withStrokes(m, [...(m.strokes ?? []), made]) : m)) }), { step: true });
       if (!brushOverlay) flashArea(target.id);
     };
     // รีทัชที่ขยับเนื้อภาพ (หน้าเรียว หน้าผอม ตัวผอม): เส้นเก็บเป็นจุดบนภาพเดิมของเนื้อภาพที่ระบาย — อยู่ใต้แปรงพอดีและตามตัวคนไป (DECISIONS ข้อ 69)
@@ -483,17 +500,43 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   return (
     <div role="dialog" aria-modal="true" aria-label="แต่งภาพ" data-state="open" data-testid="photo-editor" className="anim-fade absolute inset-0 z-40 flex flex-col bg-canvas">
       <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2">
-        <h2 className="text-base font-bold text-ink">แต่งภาพ</h2>
-        <p className="min-w-0 truncate text-sm text-muted" title={details.filename}>
-          {details.filename}
-        </p>
-        {sequence && (
-          // นับที่เหลือ ไม่ใช่ลำดับ: ตอนดูเฉพาะรูปที่ยังไม่แต่ง รูปที่บันทึกแล้วหลุดจากชุด ลำดับจึงไม่เดินหน้า แต่ "ที่เหลือ" ลดลงเสมอ
-          <span className="shrink-0 rounded-full bg-sunken px-2.5 py-0.5 text-[12.5px] font-semibold text-muted tabular-nums" data-testid="editor-position">
-            {sequence.total - sequence.index - 1 > 0 ? `ต่อจากนี้อีก ${formatCount(sequence.total - sequence.index - 1)} รูป` : 'รูปสุดท้ายของชุดนี้'}
-          </span>
-        )}
-        <div data-tauri-drag-region className="min-w-2 flex-1" />
+        {/* ชื่อไฟล์ยาวถูกตัดท้ายก่อน ไม่ดันปุ่มตกไปบรรทัดที่สอง */}
+        <div data-tauri-drag-region className="flex min-w-0 flex-1 basis-60 items-center gap-x-3">
+          <h2 className="shrink-0 text-base font-bold text-ink">แต่งภาพ</h2>
+          <p className="min-w-0 truncate text-sm text-muted" title={details.filename}>
+            {details.filename}
+          </p>
+          {sequence && (
+            // นับที่เหลือ ไม่ใช่ลำดับ: ตอนดูเฉพาะรูปที่ยังไม่แต่ง รูปที่บันทึกแล้วหลุดจากชุด ลำดับจึงไม่เดินหน้า แต่ "ที่เหลือ" ลดลงเสมอ
+            <span className="shrink-0 rounded-full bg-sunken px-2.5 py-0.5 text-[12.5px] font-semibold text-muted tabular-nums" data-testid="editor-position">
+              {sequence.total - sequence.index - 1 > 0 ? `ต่อจากนี้อีก ${formatCount(sequence.total - sequence.index - 1)} รูป` : 'รูปสุดท้ายของชุดนี้'}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0" role="group" aria-label="เลิกทำและทำซ้ำ">
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Undo2 className="size-4" aria-hidden />}
+            disabled={!history.canUndo}
+            onClick={undo}
+            title={`เลิกทำการแต่งขั้นล่าสุด (${MOD_KEY} Z)`}
+            data-testid="editor-undo"
+          >
+            เลิกทำ
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Redo2 className="size-4" aria-hidden />}
+            disabled={!history.canRedo}
+            onClick={redo}
+            title={`ทำขั้นที่เพิ่งเลิกอีกครั้ง (${isMac ? '⇧ ⌘ Z' : 'Ctrl Y'})`}
+            data-testid="editor-redo"
+          >
+            ทำซ้ำ
+          </Button>
+        </div>
         <Button size="sm" variant="ghost" disabled={atStart} onClick={() => setSettings(unedited)} data-testid="editor-reset">
           รีเซ็ตทั้งหมด
         </Button>
@@ -577,7 +620,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
             // สีของจุดนั้นก่อนปรับแสงสี (Rust เฉลี่ยรอบจุดบนส่วนที่ตัดแล้ว)
             try {
               const wb = await call('preview_white_balance', { photoId: details.id, source: sourceKind, settings, x: fx, y: fy });
-              setAdjust(wb);
+              setAdjust(wb, { step: true });
               toast.success('ตั้งสมดุลแสงขาวจากจุดที่เลือกแล้ว');
             } catch (e) {
               toast.error(errorMessage(e));
@@ -716,7 +759,6 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                           role="radio"
                           aria-checked={portrait === upright}
                           onClick={() => {
-                            setPortrait(upright);
                             chooseAspect(aspect, upright);
                           }}
                           className={cn(
