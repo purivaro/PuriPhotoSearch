@@ -429,7 +429,8 @@ pub struct Pair {
 /// · 7 = รวม Mask ท้องฟ้า (Select Sky) ของ Lightroom (DECISIONS ข้อ 44)
 /// · 8 = รวม Linear/Radial Gradient ของ Lightroom (DECISIONS ข้อ 45)
 /// · 9 = คู่ที่จับจากชื่อเริ่มที่ความคม/ลดนอยส์ตั้งต้นของ RAW · Denoise แบบ AI ของ Lightroom แทนด้วยแถบลดนอยส์ (DECISIONS ข้อ 51)
-const START_VERSION: u32 = 9;
+/// · 10 = สีพื้นฐานของ RAW ต่อรุ่นกล้องหาจากภาพที่ส่งออกจาก Lightroom (DECISIONS ข้อ 77)
+const START_VERSION: u32 = 10;
 
 /// ค่าเริ่มต้นเมื่อแต่งจาก RAW (คิดจากไฟล์ RAW ครั้งแรกที่ต้องใช้ แล้วเก็บไว้)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -681,7 +682,7 @@ fn compute_start(
             problem: None,
             version: START_VERSION,
             lens: info.lens.is_some() && lens_wanted(lightroom),
-            portrait: raw::has_portrait_look(&info.make, &info.model),
+            portrait: crate::base_look::Look::of(&info.make, &info.model).is_some(),
         },
         Err(e) => problem(e.message),
     }

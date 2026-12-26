@@ -10,6 +10,7 @@ pub mod assets;
 pub mod assistant;
 pub mod availability;
 pub mod backup;
+pub mod base_look;
 pub mod body;
 pub mod brush;
 pub mod catalog;
@@ -46,6 +47,7 @@ pub mod review;
 pub mod setup;
 pub mod shrink;
 pub mod sky;
+mod sony;
 pub mod split;
 pub mod subject;
 pub mod tags;
@@ -138,6 +140,8 @@ impl App {
         jobs::recover_after_restart(&conn)?;
         // ย่อไฟล์ต้นฉบับที่ค้างกลางคัน: ทำให้จบก่อน worker เริ่มสแกน
         shrink::recover(&conn)?;
+        // cache สร้างใหม่ได้เสมอ: จัดไม่สำเร็จก็ยังเปิดคลังได้ ครั้งหน้าลองใหม่
+        let _ = assets::refresh_raw_colors(&conn, &opts.cache_dir);
 
         let ai = Arc::new(ai::AiState::new(
             opts.face_engine,

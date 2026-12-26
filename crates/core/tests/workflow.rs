@@ -3498,6 +3498,96 @@ fn ipc_contract_matches_typescript_command_table() {
     assert!(puri_core::api::asset(&lib.app, "photo//etc/passwd").is_err());
 }
 
+/// สีที่ล้างจาก RAW เปลี่ยนในรุ่นใหม่ (DECISIONS ข้อ 77): ภาพใน cache ที่สร้างด้วยสีเดิมถูกสร้างใหม่ตอนขอดู · ไดรฟ์ไม่ได้ต่อ = ยังเห็น
+/// ภาพเดิม · ภาพของ JPEG ไม่ถูกแตะ · ส่วนที่เติมไว้ของรูป RAW ถูกลบ (ปะลงบนสีใหม่แล้วเห็นรอยต่อ)
+#[test]
+fn raw_pictures_made_with_the_old_colors_are_made_again() {
+    fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
+        let entries = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+        entries.flat_map(|p| if p.is_dir() { files_in(&p) } else { vec![p] }).collect()
+    }
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-27 สีใหม่");
+    std::fs::create_dir_all(&root).unwrap();
+    write_jpeg(&root.join("J001.jpg"), 60);
+    let scene = |shade: f32| {
+        puri_core::raw::Linear::from_fn(96, 64, move |x, _| image::Rgb([0.3 * shade, 0.12, 0.3 * x as f32 / 95.0]))
+    };
+    for (name, shade) in [("R001.dng", 1.0), ("R002.dng", 0.5)] {
+        std::fs::write(root.join(name), puri_core::raw::test_dng(&scene(shade), 1, "2026:12:27 10:20:30")).unwrap();
+    }
+    let preview = lib.preview(&root);
+    let drafts = drafts_of(&preview, "single_event", |_| true);
+    lib.call(
+        "commit_import",
+        json!({ "previewId": preview["previewId"], "requestId": new_id(), "mode": "single_event", "drafts": drafts,
+                "analyzeFaces": false, "watch": false, "includeRaw": true }),
+    );
+    lib.run_jobs();
+    // รูป RAW ที่แต่งแล้ว รูป RAW ที่ยังไม่แต่ง และ JPEG ที่แต่งแล้ว
+    let [edited, plain, jpg] = ["R001.dng", "R002.dng", "J001.jpg"].map(|n| lib.photo_id(n));
+    for id in [&edited, &jpg] {
+        lib.call("save_photo_edit", json!({ "photoId": id, "settings": { "adjust": { "exposure": 0.5 } } }));
+    }
+    let shown = |lib: &Lib, id: &str| -> Vec<Vec<u8>> {
+        let kinds = ["thumb", "photo", "original"].iter();
+        kinds.map(|k| puri_core::api::asset(&lib.app, &format!("{k}/{id}")).unwrap().bytes).collect()
+    };
+    let [real_edited, real_plain, real_jpg] = [&edited, &plain, &jpg].map(|id| shown(&lib, id));
+    let cache = lib.app.cache_dir.clone();
+    let revision = |id: &str| -> String {
+        let conn = rusqlite::Connection::open(&lib.app.db_path).unwrap();
+        conn.query_row("SELECT current_revision_id FROM photos WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    };
+    let fill = |id: &str, from_raw: bool| puri_core::subject::fill_path(&cache, &revision(id), from_raw);
+    let fills = [fill(&edited, false), fill(&jpg, false), fill(&jpg, true)];
+    let marker = files_in(&cache).into_iter().find(|p| p.to_string_lossy().contains("raw-colors")).unwrap();
+    let old = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        let green = image::RgbImage::from_pixel(8, 8, image::Rgb([9, 200, 9]));
+        green.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    };
+
+    // เปิดด้วยรุ่นใหม่ โดย cache เป็นของรุ่นก่อน: ไม่มีไฟล์บอกรุ่นของสี ทุกภาพเป็นภาพเก่า (แทนด้วยภาพสีเดียว)
+    let lib = lib.reopen_after(|_| {
+        std::fs::remove_file(&marker).unwrap();
+        for f in &fills {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"old").unwrap();
+        }
+        for path in files_in(&cache).iter().filter(|p| p.extension().is_some_and(|e| e == "jpg")) {
+            std::fs::write(path, &old).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    });
+    assert!(marker.exists());
+    assert_eq!(fills.map(|f| f.exists()), [false, true, false], "ลบเฉพาะส่วนที่เติมบนภาพจาก RAW");
+
+    // ไดรฟ์ไม่ได้ต่อ: รูป RAW ยังแสดงภาพเดิม
+    let away = root.with_file_name("ไดรฟ์ไม่ได้ต่อ");
+    std::fs::rename(&root, &away).unwrap();
+    for id in [&edited, &plain] {
+        assert!(shown(&lib, id).iter().all(|b| *b == old), "ต้นฉบับไม่พร้อม ต้องได้ภาพเดิม");
+    }
+    // ต่อไดรฟ์แล้ว: ได้ภาพสีใหม่ และเก็บไว้ (ขอซ้ำไม่สร้างใหม่) · JPEG ใช้ภาพที่เก็บไว้ต่อ
+    std::fs::rename(&away, &root).unwrap();
+    let renewed = [shown(&lib, &edited), shown(&lib, &plain)];
+    for (real, now) in [&real_edited, &real_plain].into_iter().zip(&renewed) {
+        for (i, (real, now)) in real.iter().zip(now).enumerate() {
+            let [real, now] = [real, now].map(|b| image::load_from_memory(b).unwrap().to_rgb8());
+            let diff = patch_diff(&now, &real, (0, 0));
+            assert!(now.dimensions() == real.dimensions() && diff < 1.5, "ภาพที่ {i}: ต่างจากสีปัจจุบัน {diff:.2}");
+        }
+    }
+    let times = || files_in(&cache).iter().map(|p| std::fs::metadata(p).unwrap().modified().unwrap()).max();
+    let made = times();
+    assert!([shown(&lib, &edited), shown(&lib, &plain)] == renewed);
+    assert_eq!(times(), made, "ไม่สร้างซ้ำ");
+    let jpg_now = shown(&lib, &jpg);
+    assert!(jpg_now[0] == old && jpg_now[1] == old && jpg_now[2] == real_jpg[2], "ภาพของ JPEG ไม่เกี่ยวกับสีของ RAW");
+}
+
 /// ไฟล์ RAW (DECISIONS ข้อ 25): โฟลเดอร์แบบที่ช่างภาพใช้ — JPEG ที่ export ไว้ในโฟลเดอร์งาน + RAW ในโฟลเดอร์ย่อย
 /// นำเข้าเฉพาะเมื่อเลือกรวม RAW · ภาพย่อ ตัวดูภาพ ใบหน้า แต่ง และส่งออกเป็น JPEG ได้ครบ · ไฟล์ RAW ไม่ถูกแตะ
 #[test]
