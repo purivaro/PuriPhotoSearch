@@ -14,6 +14,8 @@ pub const HUE_CENTERS: [f64; 8] = [0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 
 /// จุดแบ่งช่วงของ Parametric curve เมื่อไม่ได้กำหนด (เท่า Lightroom)
 const DEFAULT_SPLITS: [f64; 3] = [25.0, 50.0, 75.0];
 const MAX_CURVE_POINTS: usize = 32;
+/// ค่าแสงที่ปรับได้ (EV ทั้งสองทาง)
+pub const MAX_EXPOSURE: f64 = 3.0;
 
 /// ค่าแสงและสี (0 / ว่าง = ไม่ปรับ)
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -382,7 +384,7 @@ impl Adjust {
             .parametric_split
             .is_none_or(|s| s.iter().all(|v| v.is_finite() && (0.0..=100.0).contains(v)) && s[0] < s[1] && s[1] < s[2]);
         let ok = self.exposure.is_finite()
-            && self.exposure.abs() <= 3.0
+            && self.exposure.abs() <= MAX_EXPOSURE
             && sliders.iter().all(in_range)
             && self.hue.iter().chain(&self.sat).chain(&self.lum).chain(&self.parametric).all(in_range)
             && curves_ok

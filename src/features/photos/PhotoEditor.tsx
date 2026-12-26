@@ -290,11 +290,18 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
 
   const setAdjust = (patch: Partial<Adjust>) => setSettings((s) => ({ ...s, adjust: { ...s.adjust, ...patch } }));
 
-  // ปรับอัตโนมัติจากภาพที่ตัดแล้ว (Rust นับค่าความสว่างจากภาพต้นทาง)
+  // ปรับอัตโนมัติจากภาพที่ตัดแล้ว (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ กดซ้ำจึงได้ค่าเดิม · แถบอื่นที่ปรับไว้นับรวมด้วย
   const auto = async () => {
     try {
-      const s = await call('preview_auto_light', { photoId: details.id, source: sourceKind, settings });
-      setAdjust({ exposure: s.exposure, whites: s.whites, blacks: s.blacks });
+      const { exposure, shadows, whites, blacks } = unedited.adjust;
+      const start = { ...settings, adjust: { ...settings.adjust, exposure, shadows, whites, blacks } };
+      const s = await call('preview_auto_light', { photoId: details.id, source: sourceKind, settings: start });
+      const now = settings.adjust;
+      if (s.exposure === now.exposure && s.shadows === now.shadows && s.whites === now.whites && s.blacks === now.blacks) {
+        toast.info('แสงของรูปนี้พอดีแล้ว จึงไม่ได้ปรับเพิ่ม');
+        return;
+      }
+      setAdjust(s);
     } catch (e) {
       toast.error(errorMessage(e));
     }
