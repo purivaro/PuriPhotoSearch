@@ -205,10 +205,10 @@ fn main() {
     let (raw_dir, jpeg_dir, preset_path, out) =
         (Path::new(&args[0]), Path::new(&args[1]), &args[2], Path::new(&args[3]));
     let max_edge: u32 = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(1200);
-    // NO_LOOK=1 วัดแบบไม่มีหน้าตาพื้นฐานของ RAW (DECISIONS ข้อ 35) — ไว้เทียบว่าหน้าตาช่วยไหม
+    // NO_LOOK=1 วัดแบบไม่มีสีพื้นฐานของกล้อง (DECISIONS ข้อ 77) — ไว้เทียบว่าสีพื้นฐานช่วยไหม
     if std::env::var_os("NO_LOOK").is_some() {
         puri_core::raw::BASE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
-        println!("ไม่ใส่หน้าตาพื้นฐาน (NO_LOOK)");
+        println!("ไม่ใส่สีพื้นฐานของกล้อง (NO_LOOK)");
     }
     std::fs::create_dir_all(out).expect("สร้างโฟลเดอร์ผลไม่ได้");
 

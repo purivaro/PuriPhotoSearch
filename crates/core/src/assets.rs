@@ -229,6 +229,14 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
         Some(bytes) if !recolor => return Ok(jpeg(bytes)),
         earlier => earlier,
     };
+    let mut settings = stored.settings.clone();
+    if settings.from_raw {
+        // ค่าเริ่มต้นของรูปคู่เพิ่งคิดใหม่ = ค่าแสงที่แต่งไว้เลื่อนตามแล้ว ([`crate::pair::ensure_start`]) จึงอ่านใหม่
+        crate::pair::ensure_start(app, photo_id)?;
+        if let Some(now) = crate::edit::load(&app.db(), photo_id)?.filter(|now| now.edit_id == stored.edit_id) {
+            settings = now.settings;
+        }
+    }
     // ภาพเต็มขนาดวาดทีละภาพ ([`FULL_TURN`]) · ได้คิวแล้วดูอีกครั้ง เผื่อคำขอก่อนหน้าวาดรูปเดียวกันให้แล้ว
     let _turn = full.then(full_turn);
     if let Some(bytes) = full.then(|| recall(&key)).flatten() {
@@ -241,7 +249,6 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
     };
     // Mask ตัวคน (DECISIONS ข้อ 40): ภาพสำหรับตัวดูภาพคิดภาพน้ำหนักเลยถ้ายังไม่มี (ราว 7 วินาที ครั้งเดียวต่อรูป)
     // ภาพย่อใช้เฉพาะที่คิดไว้แล้ว (ตารางรูปไม่ต้องรอ) — ยังไม่มีภาพน้ำหนัก = ภาพที่ได้ยังไม่มีผลของ Mask นั้น ไม่เก็บลง cache
-    let mut settings = stored.settings.clone();
     let complete = crate::subject::prepare(app, photo_id, &mut settings, kind != "thumb");
     let earlier = match earlier {
         Some(bytes) if !complete => return Ok(jpeg(bytes)),
@@ -257,7 +264,6 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
     let stored = crate::edit::Stored { edit_id: stored.edit_id.clone(), settings };
     let stored = &stored;
     if stored.settings.from_raw {
-        crate::pair::ensure_start(app, photo_id)?;
         let raw = { crate::pair::raw_edit(&app.db(), photo_id)? };
         if let crate::pair::RawEdit::Ready(base) = raw {
             if let Ok(raw_bytes) = media::read_file(&base.raw_path) {
