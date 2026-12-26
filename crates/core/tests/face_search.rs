@@ -160,7 +160,10 @@ fn a_face_from_the_library_finds_similar_faces_ranked_and_labelled() {
         page["items"].as_array().unwrap().iter().map(|i| i["faceMatch"]["level"].as_str().unwrap()).collect();
     assert_eq!(levels, ["close", "close", "check"]);
     assert_eq!(page["items"][1]["faceMatch"]["faceId"], json!(a3));
-    assert_eq!(page["items"][1]["faceMatch"]["person"]["displayName"], "พระมหาสมชาย");
+    let person = &page["items"][1]["faceMatch"]["person"];
+    assert_eq!(person["displayName"], "พระมหาสมชาย");
+    assert!(person["coverAsset"].is_string());
+    assert_eq!(person["coverAsset"], lib.call("get_person", json!({ "personId": person["id"] }))["coverAsset"]);
     assert!(page["items"][1]["faceMatch"]["suggested"].is_null());
     assert!(page["items"][2]["faceMatch"]["person"].is_null());
     assert!(page["items"][0].get("faceMatch").is_some() && lib.query(json!({}))["items"][0].get("faceMatch").is_none());

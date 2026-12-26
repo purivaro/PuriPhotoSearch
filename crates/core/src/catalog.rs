@@ -31,12 +31,9 @@ impl PersonRef {
 
 /// ภาพตัวแทนของบุคคลเป็น path ของ asset: ใบหน้าที่ผู้ใช้เลือก → ใบหน้ายืนยันใบแรก → ใบหน้าตัวอย่างที่นำเข้า
 ///
-/// คิดซ้ำทุกแถวของรูป จึงเดินตาม `ix_assignment_person` แล้วหยุดที่ใบแรกที่ยังนับอยู่ — `MIN` บน view ต้องอ่านใบหน้าทุกใบของคนนั้น
-/// ทุกแถว (คนที่มี 5,000 รูป = 0.7 วินาทีต่อหน้า) · ใบหน้าหนึ่งมีคำยืนยันที่มีผลได้แถวเดียว จึงเทียบ view ด้วยรหัสใบหน้าพอ
+/// อ่านใบหน้าทุกใบของคนนั้น — ใช้ในคำสั่งที่มีหนึ่งแถวต่อคน · คำสั่งที่มีหนึ่งแถวต่อรูปให้ใช้ [`fill_covers`]
 pub const PERSON_COVER_SQL: &str = "COALESCE(\
-    'face/' || COALESCE(pe.cover_face_id, (SELECT a.face_id FROM face_assignments a \
-        WHERE a.person_id = pe.id AND a.revoked_at IS NULL \
-          AND EXISTS (SELECT 1 FROM v_confirmed v WHERE v.face_id = a.face_id) ORDER BY a.face_id LIMIT 1)), \
+    'face/' || COALESCE(pe.cover_face_id, (SELECT MIN(v.face_id) FROM v_confirmed v WHERE v.person_id = pe.id)), \
     'sample/' || (SELECT MIN(s.id) FROM person_reference_samples s WHERE s.person_id = pe.id))";
 
 /// เงื่อนไข "รูปนี้มีใบหน้าที่ยืนยันแล้วของ …" เมื่อมองจากแถวรูป (ความหมายเดียวกับ view v_confirmed)
@@ -1065,25 +1062,39 @@ fn order_sql(p: &SearchParams, f: &Filter) -> Result<String> {
     .to_string())
 }
 
+/// ใส่ภาพตัวแทนให้บุคคลของรูปทั้งหน้า ถามครั้งเดียวต่อคน: ถ้าถามซ้ำทุกรูปที่มีเขา หน้าหนึ่งของคนที่มี 5,000 รูปใช้ 0.7 วินาที
+pub(crate) fn fill_covers<'a>(conn: &Connection, people: impl Iterator<Item = &'a mut PersonRef>) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("SELECT {PERSON_COVER_SQL} FROM persons pe WHERE pe.id = ?1"))?;
+    let mut covers: HashMap<String, Option<String>> = HashMap::new();
+    for person in people {
+        if !covers.contains_key(&person.id) {
+            covers.insert(person.id.clone(), stmt.query_row([&person.id], |r| r.get(0))?);
+        }
+        *person = PersonRef::new(person.id.clone(), person.display_name.clone(), covers[&person.id].clone());
+    }
+    Ok(())
+}
+
 fn attach_people(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> {
     if items.is_empty() {
         return Ok(());
     }
     let marks = vec!["?"; items.len()].join(", ");
     let sql = format!(
-        "SELECT DISTINCT v.revision_id, pe.id, pe.display_name, {PERSON_COVER_SQL}
+        "SELECT DISTINCT v.revision_id, pe.id, pe.display_name
          FROM v_confirmed v JOIN persons pe ON pe.id = v.person_id
          WHERE v.revision_id IN ({marks}) ORDER BY pe.name_key, pe.id"
     );
     let mut by_rev: HashMap<String, Vec<PersonRef>> = HashMap::new();
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(items.iter().map(|i| i.revision_id.clone())), |r| {
-        Ok((r.get::<_, String>(0)?, PersonRef::new(r.get(1)?, r.get(2)?, r.get(3)?)))
+        Ok((r.get::<_, String>(0)?, PersonRef::new(r.get(1)?, r.get(2)?, None)))
     })?;
     for row in rows {
         let (rev, person) = row?;
         by_rev.entry(rev).or_default().push(person);
     }
+    fill_covers(conn, by_rev.values_mut().flatten())?;
     for item in items {
         item.confirmed_people = by_rev.remove(&item.revision_id).unwrap_or_default();
     }
@@ -1097,7 +1108,7 @@ fn attach_suggested(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> 
     }
     let marks = vec!["?"; items.len()].join(", ");
     let sql = format!(
-        "SELECT m.revision_id, m.face_id, pe.id, pe.display_name, {PERSON_COVER_SQL}
+        "SELECT m.revision_id, m.face_id, pe.id, pe.display_name
          FROM temp.ai_matches m JOIN persons pe ON pe.id = m.person_id
          WHERE m.revision_id IN ({marks}) ORDER BY pe.name_key, pe.id, m.face_id"
     );
@@ -1106,13 +1117,14 @@ fn attach_suggested(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> 
     let rows = stmt.query_map(params_from_iter(items.iter().map(|i| i.revision_id.clone())), |r| {
         Ok((
             r.get::<_, String>(0)?,
-            SuggestedPerson { face_id: r.get(1)?, person: PersonRef::new(r.get(2)?, r.get(3)?, r.get(4)?) },
+            SuggestedPerson { face_id: r.get(1)?, person: PersonRef::new(r.get(2)?, r.get(3)?, None) },
         ))
     })?;
     for row in rows {
         let (revision, suggested) = row?;
         by_rev.entry(revision).or_default().push(suggested);
     }
+    fill_covers(conn, by_rev.values_mut().flatten().map(|s| &mut s.person))?;
     for item in items {
         item.suggested_people = by_rev.remove(&item.revision_id).unwrap_or_default();
     }
@@ -1425,7 +1437,7 @@ mod tests {
 
     /// อ่านผิดลำดับแล้วผลยังถูก แค่ช้าลงตามจำนวนใบหน้าของคนนั้น เทสต์อื่นจึงจับไม่ได้ — นับขั้นที่ SQLite ทำจริง ไม่ใช่เวลา
     #[test]
-    fn person_lookups_do_not_read_every_face_of_the_person_for_each_photo() {
+    fn person_filter_does_not_read_every_face_of_the_person_for_each_photo() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../migrations/0001_init.sql")).unwrap();
         conn.execute_batch(include_str!("../migrations/0002_faces.sql")).unwrap();
@@ -1444,18 +1456,13 @@ mod tests {
                SELECT 'a' || i, 'f' || i, 'x', 'user', 'o', 'x' FROM n;",
         )
         .unwrap();
-        let steps_per_photo = |sql: &str| {
-            let mut stmt = conn.prepare(sql).unwrap();
-            assert_eq!(stmt.query_map([], |_| Ok(())).unwrap().count(), 2000);
-            stmt.get_status(rusqlite::StatementStatus::VmStep) / 2000
-        };
-        let filter = steps_per_photo(&format!(
-            "SELECT r.id FROM photo_revisions r WHERE EXISTS (SELECT 1 {CONFIRMED_ON_PHOTO} AND a.person_id IN ('x'))"
-        ));
-        assert!(filter < 200, "กรองตามบุคคล: {filter} ขั้นต่อรูป");
-        let cover = steps_per_photo(&format!(
-            "SELECT {PERSON_COVER_SQL} FROM photo_revisions r JOIN persons pe ON pe.id = 'x'"
-        ));
-        assert!(cover < 200, "ภาพตัวแทน: {cover} ขั้นต่อรูป");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT r.id FROM photo_revisions r WHERE EXISTS (SELECT 1 {CONFIRMED_ON_PHOTO} AND a.person_id IN ('x'))"
+            ))
+            .unwrap();
+        assert_eq!(stmt.query_map([], |_| Ok(())).unwrap().count(), 2000);
+        let steps = stmt.get_status(rusqlite::StatementStatus::VmStep) / 2000;
+        assert!(steps < 200, "{steps} ขั้นต่อรูป");
     }
 }

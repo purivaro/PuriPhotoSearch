@@ -5,7 +5,7 @@
 //! ให้ `catalog::query_photos` กรองด้วย `faceSearch` — ตัวกรองกิจกรรม/วันที่ เลือกทั้งหมด และส่งออก จึงใช้ของเดิมได้
 //! มีผลค้นครั้งละชุดเดียว: ค้นใหม่แล้ว token เดิมไม่ตรงกับแถวใด (ผลว่าง) ไม่ใช่กลายเป็น "ไม่กรอง"
 
-use crate::catalog::{PersonRef, PERSON_COVER_SQL};
+use crate::catalog::{fill_covers, PersonRef, PERSON_COVER_SQL};
 use crate::error::{AppError, Result};
 use crate::faces::BBox;
 use crate::review::{dot, level, normalize, CLOSE_MIN, MIN_DETECTION_SCORE, SUGGEST_MIN};
@@ -442,22 +442,20 @@ pub(crate) fn matches_for(conn: &Connection, token: &str, photo_ids: &[String]) 
     let marks = vec!["?"; photo_ids.len()].join(", ");
     let sql = format!(
         "SELECT h.photo_id, h.face_id, h.score,
-                pe.id, pe.display_name, {PERSON_COVER_SQL},
-                sp.id, sp.display_name, {suggested_cover}
+                pe.id, pe.display_name, sp.id, sp.display_name
          FROM temp.face_hits h
          LEFT JOIN face_assignments a ON a.face_id = h.face_id AND a.revoked_at IS NULL
          LEFT JOIN persons pe ON pe.id = a.person_id
          LEFT JOIN temp.ai_matches m ON m.face_id = h.face_id
          LEFT JOIN persons sp ON sp.id = m.person_id
-         WHERE h.token = ? AND h.photo_id IN ({marks})",
-        suggested_cover = PERSON_COVER_SQL.replace("pe.", "sp."),
+         WHERE h.token = ? AND h.photo_id IN ({marks})"
     );
     let mut stmt = conn.prepare(&sql)?;
     let args = std::iter::once(token.to_string()).chain(photo_ids.iter().cloned());
     let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
         let person = |at: usize| -> rusqlite::Result<Option<PersonRef>> {
             Ok(match r.get::<_, Option<String>>(at)? {
-                Some(id) => Some(PersonRef::new(id, r.get(at + 1)?, r.get(at + 2)?)),
+                Some(id) => Some(PersonRef::new(id, r.get(at + 1)?, None)),
                 None => None,
             })
         };
@@ -467,9 +465,11 @@ pub(crate) fn matches_for(conn: &Connection, token: &str, photo_ids: &[String]) 
                 face_id: r.get(1)?,
                 level: level(r.get::<_, f64>(2)? as f32),
                 person: person(3)?,
-                suggested: person(6)?,
+                suggested: person(5)?,
             },
         ))
     })?;
-    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    let mut found: HashMap<String, FaceMatch> = rows.collect::<rusqlite::Result<_>>()?;
+    fill_covers(conn, found.values_mut().flat_map(|m| m.person.iter_mut().chain(m.suggested.iter_mut())))?;
+    Ok(found)
 }

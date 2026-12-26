@@ -582,7 +582,8 @@ fn person_cover_is_the_first_confirmed_face_still_in_the_library() {
     let events = lib.call("list_events", json!({}));
     let event = |title: &str| arr(&events).iter().find(|e| e["title"] == title).expect("มีกิจกรรม")["id"].clone();
     let (party_id, second_id) = (event("งานเลี้ยง"), event("งานที่สอง"));
-    let files = ["a1.jpg", "a2.jpg", "a3.jpg", "x1.jpg", "x2.jpg"];
+    // a3 ไม่ได้ยืนยัน: AI จัดให้ — ป้ายชื่อของรูปนั้นต้องใช้ภาพตัวแทนเดียวกัน
+    let files = ["a1.jpg", "a2.jpg", "x1.jpg", "x2.jpg"];
     let ids: Vec<Value> = files.iter().map(|f| faces_of(&lib, f)[0]["id"].clone()).collect();
     let named = lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": ids, "newPersonName": "คุณกานต์" }));
     let kan = named["createdPerson"]["id"].as_str().unwrap().to_string();
@@ -595,31 +596,34 @@ fn person_cover_is_the_first_confirmed_face_still_in_the_library() {
     let check = |when: &str| {
         let asset = cover().unwrap_or_else(|| panic!("{when}: ต้องมีภาพตัวแทน"));
         assert!(is_first_confirmed(&asset), "{when}: {asset}");
-        for photo in arr(&lib.query(json!({ "personIds": [kan] }))["items"]) {
-            assert_eq!(photo["confirmedPeople"][0]["coverAsset"], asset.as_str(), "{when}: ในตารางรูปต้องเป็นภาพเดียวกัน");
+        let page = lib.query(json!({ "personIds": [kan], "includeSuggested": true }));
+        for photo in arr(&page["items"]) {
+            let shown = photo["confirmedPeople"].get(0).unwrap_or(&photo["suggestedPeople"][0]["person"]);
+            assert_eq!(shown["coverAsset"], asset.as_str(), "{when}: ในตารางรูปต้องเป็นภาพเดียวกัน");
         }
-        asset
+        (asset, names(&page).len())
     };
     let archive = |event: &Value, archived: bool| {
         lib.call("set_event_archived", json!({ "eventId": event, "archived": archived }))
     };
 
-    let all = check("ทุกใบอยู่ในคลัง");
+    let (all, photos) = check("ทุกใบอยู่ในคลัง");
+    assert_eq!(photos, 5, "ยืนยันแล้ว 4 + AI จัดให้ 1");
     // กิจกรรมที่นำออกแล้วไม่ให้ภาพตัวแทน ไม่ว่าใบหน้ารหัสแรกจะอยู่กิจกรรมไหน
     archive(&party_id, true);
-    let only_second = check("เหลือกิจกรรมที่สอง");
+    let (only_second, _) = check("เหลือกิจกรรมที่สอง");
     archive(&party_id, false);
     archive(&second_id, true);
-    let only_first = check("เหลือกิจกรรมแรก");
+    let (only_first, _) = check("เหลือกิจกรรมแรก");
     assert_ne!(only_first, only_second);
     archive(&party_id, true);
     assert_eq!(cover(), None, "ไม่เหลือใบหน้าที่นับอยู่");
     archive(&party_id, false);
     archive(&second_id, false);
-    assert_eq!(check("นำกลับครบ"), all);
+    assert_eq!(check("นำกลับครบ").0, all);
     // เอาชื่อออกจากใบที่เป็นภาพตัวแทน: ใบถัดไปขึ้นมาแทน
     lib.call("unassign_faces", json!({ "faceIds": [all.strip_prefix("face/").unwrap()] }));
-    assert_ne!(check("เอาชื่อใบแรกออก"), all);
+    assert_ne!(check("เอาชื่อใบแรกออก").0, all);
 }
 
 #[test]
