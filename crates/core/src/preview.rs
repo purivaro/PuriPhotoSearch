@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 
 /// ด้านยาวสูงสุดของภาพต้นทาง (เท่าที่หน้าแต่งภาพเคยใช้)
 pub const SOURCE_EDGE: u32 = 2400;
-/// ขนาด canvas สูงสุดที่วาดให้
+/// ขนาด canvas และช่องขยายสูงสุดต่อด้านที่วาดให้
 const MAX_CANVAS: u32 = 8192;
 const FULL: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
 
@@ -406,7 +406,7 @@ impl Loupe {
 
 /// ช่องขยาย 100% ของรูป จากภาพเต็มขนาด
 pub fn loupe(app: &App, req: &LoupeRequest) -> Result<Loupe> {
-    if req.width == 0 || req.height == 0 || req.width > LOUPE_MAX || req.height > LOUPE_MAX {
+    if req.width == 0 || req.height == 0 || req.width > MAX_CANVAS || req.height > MAX_CANVAS {
         return Err(AppError::invalid("ขนาดช่องขยายไม่ถูกต้อง"));
     }
     if !req.x.is_finite() || !req.y.is_finite() {
@@ -440,9 +440,6 @@ impl LoupeSource {
         loupe_from(&self.0, req, true)
     }
 }
-
-/// ขนาดช่องสูงสุด (พิกเซล)
-const LOUPE_MAX: u32 = 2048;
 
 /// วาดเฉพาะส่วนที่ขอ พร้อมขอบเผื่อเท่าที่พิกเซลรอบ ๆ มีผล (ลดนอยส์ ความคม Texture Clarity) แล้วตัดขอบทิ้ง —
 /// ผลเท่ากับตัดส่วนเดียวกันจากภาพที่วาดทั้งภาพ · การแต่งที่คิดจากทั้งภาพหรือทั้งใบหน้า (Dehaze ปรับเฉพาะส่วน รีทัช) วาดทั้งภาพ

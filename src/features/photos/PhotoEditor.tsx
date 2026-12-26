@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Aperture, ChevronRight, Crop, Eye, Info, Palette, Pipette, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
+import { Aperture, ChevronRight, Crop, Eye, Info, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
 import { useHistoryGuard } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -28,6 +28,9 @@ import { RetouchPanel } from './RetouchPanel';
 import { bodyAmount, retouchIsActive } from './retouch';
 import { COLOR, LIGHT, PRESENCE, SliderGroup } from './SliderGroup';
 import { useEditHistory } from './useEditHistory';
+import { useEditorZoom } from './useEditorZoom';
+import { useFullView } from './useFullView';
+import { usePixelRatio } from './usePixelRatio';
 import { useRemovals } from './useRemovals';
 import { useSubjectMap } from './useSubjectMap';
 import {
@@ -72,6 +75,15 @@ const comparable = (s: EditSettings) =>
     removals: s.removals?.length ? s.removals : undefined,
   });
 const sameSettings = (a: EditSettings, b: EditSettings) => comparable(a) === comparable(b);
+
+/** ระยะขอบรอบภาพ (px): ที่จับของกรอบตัดครึ่งหนึ่งอยู่นอกภาพ และมีที่ให้ข้อความบนภาพ */
+const PAD = { x: 40, y: 32 };
+/** ด้านยาวของภาพต้นทางของตัวอย่างสด (`SOURCE_EDGE` ของ `crates/core/src/preview.rs`) */
+const SOURCE_EDGE = 2400;
+const ZOOM_STEP = 1.4;
+/** รูปทรงเดียวกัน ต่างกันแค่ขนาด (เผื่อการปัดเป็นพิกเซล) */
+const sameShape = (a: { width: number; height: number }, b: { width: number; height: number }) =>
+  Math.abs(a.width * b.height - a.height * b.width) <= 1.5 * Math.max(a.width, a.height, b.width, b.height);
 
 /** กล่องหรือเมนูที่เปิดซ้อนบนหน้าแต่งภาพ (ตั้งชื่อ preset ฯลฯ) ใช้แป้นของมันเอง — ไม่นับหน้าแต่งภาพเอง และตัวดูภาพที่หน้าแต่งภาพอยู่ข้างใน
  * (โฟกัสค้างที่ปุ่มในหน้าแต่งภาพแล้ว Esc เคยไม่ทำอะไร) */
@@ -590,6 +602,8 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
           leveling={leveling}
           onLevel={level}
           before={before}
+          onBefore={isNeutral(settings.adjust) && !retouchIsActive(settings.retouch) && !settings.masks?.length && !removals.length ? null : setBefore}
+          fullSize={out}
           faces={faces}
           onCrop={(next) => setSettings((s) => ({ ...s, crop: next }))}
           onHistogram={setHist}
@@ -885,7 +899,6 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                 />
                 <SharpenPanel adjust={settings.adjust} onChange={setAdjust} />
                 <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
-                <BeforeButton disabled={isNeutral(settings.adjust)} onHold={setBefore} />
               </>
             ) : tab === 'masks' ? (
               <>
@@ -906,11 +919,6 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                   brushSize={brushSize}
                   onBrushSize={setBrushSize}
                   onHover={setHoverRemoval}
-                />
-                <BeforeButton
-                  disabled={!retouchIsActive(settings.retouch) && !(settings.masks ?? []).length && !removals.length}
-                  onHold={setBefore}
-                  label="กดค้างเพื่อดูภาพก่อนรีทัชและปรับ"
                 />
                 <div className="border-t border-line pt-4">
                   <MaskPanel
@@ -941,7 +949,6 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                   onApply={(preset) => setSettings((s) => ({ ...s, adjust: preset.adjust, masks: addMasks(s.masks ?? [], preset.masks) }))}
                   onPreview={setPreviewAdjust}
                 />
-                <BeforeButton disabled={isNeutral(settings.adjust)} onHold={setBefore} />
               </>
             )}
 
@@ -975,25 +982,6 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
   );
 }
 
-/** กดค้างเพื่อดูภาพก่อนปรับแสงและสี (เมาส์ หรือ Space ค้าง) */
-function BeforeButton({ disabled, onHold, label = 'กดค้างเพื่อดูก่อนปรับแสงและสี' }: { disabled: boolean; onHold: (holding: boolean) => void; label?: string }) {
-  return (
-    <button
-      type="button"
-      onPointerDown={() => onHold(true)}
-      onPointerUp={() => onHold(false)}
-      onPointerLeave={() => onHold(false)}
-      onKeyDown={(e) => e.key === ' ' && onHold(true)}
-      onKeyUp={() => onHold(false)}
-      disabled={disabled}
-      className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong text-[13px] font-semibold text-ink hover:bg-sunken disabled:opacity-50"
-      data-testid="editor-before"
-    >
-      <Eye className="size-4" aria-hidden /> {label}
-    </button>
-  );
-}
-
 interface EditCanvasProps {
   photoId: string;
   sourceKind: PreviewSource;
@@ -1010,6 +998,10 @@ interface EditCanvasProps {
   leveling: boolean;
   onLevel: (delta: number) => void;
   before: boolean;
+  /** กดค้างดูก่อนปรับ (ปุ่มใต้ภาพ หรือ \ ค้าง) · null = ยังไม่ได้ปรับอะไร */
+  onBefore: ((holding: boolean) => void) | null;
+  /** ขนาดเต็มของภาพที่จะบันทึก (พิกเซล) */
+  fullSize: { w: number; h: number };
   faces: { face: PhotoDetails['faces'][number]; box: UnitRect; cut: boolean }[];
   onCrop: (crop: UnitRect) => void;
   /** ฮิสโตแกรมของภาพที่แสดงหลังวาดแต่ละครั้ง */
@@ -1058,6 +1050,8 @@ function EditCanvas({
   leveling,
   onLevel,
   before,
+  onBefore,
+  fullSize,
   faces,
   onCrop,
   onHistogram,
@@ -1105,10 +1099,21 @@ function EditCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const pad = 40;
   const viewAspect = (frameAspect * view.w) / view.h;
-  const boxW = Math.max(0, Math.min(size.w - pad * 2, (size.h - pad * 2) * viewAspect));
-  const boxH = viewAspect > 0 ? boxW / viewAspect : 0;
+  const dpr = usePixelRatio();
+  const container = { w: Math.max(0, size.w - PAD.x * 2), h: Math.max(0, size.h - PAD.y * 2) };
+  const toolActive = picking || drawing || gradientTool !== null || brushing !== null;
+  const zoom = useEditorZoom({ area, container, pad: PAD, aspect: viewAspect, pixels: fullSize, dpr, enabled: mode !== 'crop', toolActive });
+  const boxW = zoom.rect.w;
+  const boxH = zoom.rect.h;
+  // ตรงขอบพิกเซลของจอ: ที่ 100% ภาพจึงคม ไม่ถูกเกลี่ยครึ่งพิกเซล
+  const boxX = Math.round(zoom.rect.x * dpr) / dpr;
+  const boxY = Math.round(zoom.rect.y * dpr) / dpr;
+
+  // พิกเซลของภาพตัวอย่างต่อ 1 px ของกล่อง: ตามจอ แต่ไม่เกินที่ภาพต้นทางมี (ขยายมากกว่านั้นไม่ได้รายละเอียดเพิ่ม ช้าเปล่า ๆ) · พอดีหน้าต่าง = ตามจอเสมอ
+  const sourceW = fullSize.w * Math.min(1, SOURCE_EDGE / Math.max(sourceSize.w, sourceSize.h));
+  const fitW = boxW / zoom.zoom;
+  const scale = Math.min(Math.min(dpr, 2), Math.max(sourceW, fitW * Math.min(dpr, 2)) / (boxW || 1));
 
   // ขอภาพจาก Rust ทุกครั้งที่ค่าเปลี่ยน — ค้างได้ครั้งละหนึ่งคำขอ ค่าล่าสุดแทนค่าที่ยังไม่ได้ส่ง (ลากแถบเร็ว ๆ ภาพไม่ตามหลังเป็นคิว)
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -1117,6 +1122,7 @@ function EditCanvas({
   const [behind, setBehind] = useState<'failed' | 'slow' | null>(null);
   const busy = useRef(false);
   const pending = useRef<PreviewRequest | null>(null);
+  const wanted = useRef({ width: 1, height: 1 });
   const alive = useRef(true);
   useEffect(() => {
     // StrictMode ติดตั้ง/ถอด/ติดตั้งซ้ำ: ตั้งกลับทุกครั้งที่ติดตั้ง
@@ -1133,8 +1139,10 @@ function EditCanvas({
         const pixels = new Uint8ClampedArray(await renderPreview(req));
         if (alive.current) setBehind(null);
         const el = canvas.current;
-        // ขนาด canvas เปลี่ยนระหว่างรอ = ภาพนี้ไม่ใช่ของขนาดนี้แล้ว (คำขอถัดไปมีขนาดใหม่)
-        if (alive.current && el && el.width === req.width && el.height === req.height) {
+        // รูปทรงเปลี่ยนระหว่างรอ (ตัด/หมุน) = ภาพนี้ไม่ใช่ของกรอบนี้แล้ว · แค่ขยาย/ย่อ ใช้ได้ กล่องยืดให้พอดี
+        if (alive.current && el && sameShape(req, wanted.current)) {
+          if (el.width !== req.width) el.width = req.width;
+          if (el.height !== req.height) el.height = req.height;
           el.getContext('2d')?.putImageData(new ImageData(pixels, req.width, req.height), 0, 0);
           onHistogram(histogram(pixels));
           setState('ready');
@@ -1160,10 +1168,11 @@ function EditCanvas({
   useEffect(() => {
     const el = canvas.current;
     if (!el || boxW === 0) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(boxW * dpr));
-    const h = Math.max(1, Math.round(boxH * dpr));
-    if (el.width !== w || el.height !== h) {
+    const w = Math.max(1, Math.round(boxW * scale));
+    const h = Math.max(1, Math.round(boxH * scale));
+    wanted.current = { width: w, height: h };
+    // กรอบเปลี่ยนรูปทรง: ล้างภาพเดิมซึ่งจะยืดผิดสัดส่วน · แค่ขยาย/ย่อ: คงภาพเดิมไว้จนภาพใหม่มา ไม่ให้กะพริบ
+    if (!sameShape(el, wanted.current)) {
       el.width = w;
       el.height = h;
     }
@@ -1171,7 +1180,63 @@ function EditCanvas({
     if (busy.current) pending.current = req;
     else void send(req);
     // subjectToken: ภาพน้ำหนักตัวคนเพิ่งพร้อม — คำขอเดิมแต่ภาพที่ได้ต่างจากเดิม
-  }, [photoId, sourceKind, settings, view, before, boxW, boxH, mode, overlay, send, subjectToken]);
+  }, [photoId, sourceKind, settings, view, before, boxW, boxH, scale, mode, overlay, send, subjectToken]);
+
+  // ขยายเกินความละเอียดของภาพตัวอย่าง: วางภาพเต็มขนาดของส่วนที่เห็นทับ · แสดงบริเวณเป็นสีแดงอยู่ใช้ภาพตัวอย่าง (ภาพเต็มขนาดไม่มีสีแดง)
+  const coarse = zoom.zoomed && boxW * scale < Math.min(boxW * dpr, fullSize.w) * 0.98;
+  const seen = {
+    x: Math.max(0, -boxX) / (boxW || 1),
+    y: Math.max(0, -boxY) / (boxH || 1),
+    right: Math.min(boxW, size.w - boxX) / (boxW || 1),
+    bottom: Math.min(boxH, size.h - boxY) / (boxH || 1),
+  };
+  const sharp = useFullView({
+    photoId,
+    sourceKind,
+    settings,
+    before,
+    token: subjectToken,
+    part: coarse && state === 'ready' && overlay === null ? { x: seen.x, y: seen.y, w: seen.right - seen.x, h: seen.bottom - seen.y } : null,
+    full: fullSize,
+  });
+  const sharpCanvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const el = sharpCanvas.current;
+    if (!el || !sharp.image) return;
+    el.width = sharp.image.width;
+    el.height = sharp.image.height;
+    el.getContext('2d')?.putImageData(new ImageData(sharp.image.pixels, sharp.image.width, sharp.image.height), 0, 0);
+  }, [sharp.image]);
+
+  const keys = useRef({ zoom, onBefore });
+  keys.current = { zoom, onBefore };
+  useEffect(() => {
+    const release = () => keys.current.onBefore?.(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || inNestedDialog(event) || isTyping(event)) return;
+      const { zoom: z, onBefore: hold } = keys.current;
+      // event.code ด้วย: แป้นภาษาไทยส่ง key เป็นตัวอักษรไทย
+      if (event.code === 'Backslash') hold?.(true);
+      else if (event.key === '+' || event.key === '=' || event.code === 'Equal') z.zoomBy(ZOOM_STEP);
+      else if (event.key === '-' || event.code === 'Minus') z.zoomBy(1 / ZOOM_STEP);
+      else if (event.key === '0' || event.code === 'Digit0') z.fit();
+      else if (isKey(event, 'z') && !event.shiftKey) z.toggleActual();
+      else if (event.key !== ' ' || !z.holdSpace(true)) return;
+      event.preventDefault();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Backslash') release();
+      if (event.key === ' ') keys.current.zoom.holdSpace(false);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
 
   const pct = (v: number) => `${v * 100}%`;
   const begin = (handle: Handle) => (event: React.PointerEvent) => {
@@ -1190,274 +1255,389 @@ function EditCanvas({
   };
 
   return (
-    <div ref={area} className="relative flex min-w-0 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-viewer" data-testid="editor-canvas">
-      {state !== 'ready' && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 px-6 text-center text-white/80">
-          {state === 'failed' ? (
-            <p className="text-sm" data-testid="editor-preview-failed">
-              {failMessage ?? 'เปิดไฟล์ต้นฉบับไม่ได้ ตรวจว่าไดรฟ์ต่ออยู่แล้วลองใหม่'}
-              {problem && failMessage === undefined && <span className="mt-1 block text-[12.5px] text-white/60">{problem}</span>}
-            </p>
-          ) : (
-            <Spinner className="size-6" />
-          )}
-        </div>
-      )}
-      {state === 'ready' && behind && (
-        <div
-          className="pointer-events-none absolute bottom-3 left-1/2 z-30 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-black/75 px-3.5 py-1.5 text-[12.5px] text-white shadow-lg"
-          role="status"
-          data-testid="editor-preview-behind"
-          data-kind={behind}
-        >
-          {behind === 'slow' ? (
-            <>
-              <Spinner className="size-3.5" />
-              กำลังวาดภาพ…
-            </>
-          ) : (
-            <span className="truncate">วาดภาพล่าสุดไม่ได้ ภาพที่เห็นเป็นของก่อนหน้า{problem ? ` — ${problem}` : ''}</span>
-          )}
-        </div>
-      )}
-      {boxW > 0 && (
-        <div className={cn('relative', state !== 'ready' && 'invisible')} style={{ width: boxW, height: boxH }} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
-          <canvas ref={canvas} className="absolute inset-0 size-full" aria-label="ตัวอย่างภาพที่แต่ง" data-testid="editor-preview" />
-          {picking && mode !== 'crop' && (
-            <button
-              type="button"
-              aria-label={pickFor === 'loupe' ? 'คลิกจุดที่จะดูที่ 100%' : 'คลิกจุดที่ควรเป็นสีขาวหรือสีเทา'}
-              className="absolute inset-0 cursor-crosshair"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                onPick((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-              }}
-              data-testid={pickFor === 'loupe' ? 'editor-loupe-target' : 'editor-wb-target'}
-            />
-          )}
-          {mode !== 'crop' &&
-            removalBoxes
-              .filter((r) => r.busy || r.highlight)
-              .map((r) => (
-                <div
-                  key={r.id}
-                  aria-hidden
-                  className={cn('pointer-events-none absolute rounded-md border-2 border-dashed', r.highlight ? 'border-danger bg-danger/15' : 'border-white/85')}
-                  style={{ left: pct(r.box.x), top: pct(r.box.y), width: pct(r.box.w), height: pct(r.box.h) }}
-                  data-testid="remove-box"
-                >
-                  <span className="absolute top-1 left-1 flex items-center gap-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-white">
-                    {r.busy && <Spinner className="size-3" />}
-                    {r.busy ? 'กำลังลบ…' : r.n}
-                  </span>
-                </div>
-              ))}
-          {mode !== 'crop' && !picking && !drawing && (gradientTool || gradient) && (
-            <GradientOverlay
-              mapper={mapper(sourceSize.w, sourceSize.h, settings, view, boxW, boxH)}
-              boxW={boxW}
-              boxH={boxH}
-              area={gradient}
-              onChange={onGradient}
-              tool={gradientTool}
-              onCreate={onCreateGradient}
-            />
-          )}
-          {brushing && mode !== 'crop' && !picking && !drawing && (
-            <BrushOverlay mapper={mapper(sourceSize.w, sourceSize.h, settings, view, boxW, boxH)} brush={brush} erase={brushing.erase} onStroke={onStroke} />
-          )}
-          {tool === 'brush' && mode !== 'crop' && (
-            <div
-              className="absolute inset-0 z-20 cursor-none touch-none"
-              data-testid="remove-brush-surface"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                const r = e.currentTarget.getBoundingClientRect();
-                setStroke([{ x: e.clientX - r.left, y: e.clientY - r.top }]);
-              }}
-              onPointerMove={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                const p = { x: e.clientX - r.left, y: e.clientY - r.top };
-                setHover(p);
-                const last = stroke?.[stroke.length - 1];
-                // เก็บจุดเมื่อขยับเกินราวหนึ่งในหกของแปรง (เส้นเรียบ จุดไม่มากเกิน)
-                if (stroke && last && Math.hypot(p.x - last.x, p.y - last.y) >= Math.max(1.5, brushSize / 6)) setStroke([...stroke, p]);
-              }}
-              onPointerLeave={() => setHover(null)}
-              onPointerUp={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                if (stroke?.length) onBrush(stroke.map((p) => ({ x: p.x / r.width, y: p.y / r.height })), brushSize / 2 / r.width);
-                setStroke(null);
-              }}
-              onPointerCancel={() => setStroke(null)}
-            >
-              <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
-                {stroke && (
-                  <polyline
-                    points={(stroke.length === 1 ? [stroke[0], stroke[0]] : stroke).map((p) => `${p?.x},${p?.y}`).join(' ')}
-                    fill="none"
-                    stroke="rgb(239 68 68 / 0.5)"
-                    strokeWidth={brushSize}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-viewer" data-testid="editor-canvas">
+      <div
+        ref={area}
+        {...zoom.handlers}
+        className={cn('relative min-h-0 flex-1 overflow-hidden select-none', zoom.zoomed && !toolActive && (zoom.panning ? 'cursor-grabbing' : 'cursor-grab'))}
+        data-testid="editor-stage"
+      >
+        {state !== 'ready' && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 px-6 text-center text-white/80">
+            {state === 'failed' ? (
+              <p className="text-sm" data-testid="editor-preview-failed">
+                {failMessage ?? 'เปิดไฟล์ต้นฉบับไม่ได้ ตรวจว่าไดรฟ์ต่ออยู่แล้วลองใหม่'}
+                {problem && failMessage === undefined && <span className="mt-1 block text-[12.5px] text-white/60">{problem}</span>}
+              </p>
+            ) : (
+              <Spinner className="size-6" />
+            )}
+          </div>
+        )}
+        {state === 'ready' && behind && (
+          <div
+            className="pointer-events-none absolute bottom-3 left-1/2 z-30 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-black/75 px-3.5 py-1.5 text-[12.5px] text-white shadow-lg"
+            role="status"
+            data-testid="editor-preview-behind"
+            data-kind={behind}
+          >
+            {behind === 'slow' ? (
+              <>
+                <Spinner className="size-3.5" />
+                กำลังวาดภาพ…
+              </>
+            ) : (
+              <span className="truncate">วาดภาพล่าสุดไม่ได้ ภาพที่เห็นเป็นของก่อนหน้า{problem ? ` — ${problem}` : ''}</span>
+            )}
+          </div>
+        )}
+        {boxW > 0 && (
+          <div
+            className={cn('absolute', state !== 'ready' && 'invisible')}
+            style={{ left: boxX, top: boxY, width: boxW, height: boxH }}
+            onPointerMove={move}
+            onPointerUp={end}
+            onPointerCancel={end}
+          >
+            <canvas ref={canvas} className="absolute inset-0 size-full" aria-label="ตัวอย่างภาพที่แต่ง" data-testid="editor-preview" />
+            {sharp.image && (
+              <canvas
+                ref={sharpCanvas}
+                aria-hidden
+                className="pointer-events-none absolute"
+                style={{
+                  left: pct(sharp.image.x / sharp.image.fullWidth),
+                  top: pct(sharp.image.y / sharp.image.fullHeight),
+                  width: pct(sharp.image.width / sharp.image.fullWidth),
+                  height: pct(sharp.image.height / sharp.image.fullHeight),
+                }}
+                data-testid="editor-sharp"
+              />
+            )}
+            {picking && mode !== 'crop' && (
+              <button
+                type="button"
+                aria-label={pickFor === 'loupe' ? 'คลิกจุดที่จะดูที่ 100%' : 'คลิกจุดที่ควรเป็นสีขาวหรือสีเทา'}
+                className="absolute inset-0 cursor-crosshair"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  onPick((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+                }}
+                data-testid={pickFor === 'loupe' ? 'editor-loupe-target' : 'editor-wb-target'}
+              />
+            )}
+            {mode !== 'crop' &&
+              removalBoxes
+                .filter((r) => r.busy || r.highlight)
+                .map((r) => (
+                  <div
+                    key={r.id}
+                    aria-hidden
+                    className={cn('pointer-events-none absolute rounded-md border-2 border-dashed', r.highlight ? 'border-danger bg-danger/15' : 'border-white/85')}
+                    style={{ left: pct(r.box.x), top: pct(r.box.y), width: pct(r.box.w), height: pct(r.box.h) }}
+                    data-testid="remove-box"
+                  >
+                    <span className="absolute top-1 left-1 flex items-center gap-1 rounded-full bg-black/70 px-1.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-white">
+                      {r.busy && <Spinner className="size-3" />}
+                      {r.busy ? 'กำลังลบ…' : r.n}
+                    </span>
+                  </div>
+                ))}
+            {mode !== 'crop' && !picking && !drawing && (gradientTool || gradient) && (
+              <GradientOverlay
+                mapper={mapper(sourceSize.w, sourceSize.h, settings, view, boxW, boxH)}
+                boxW={boxW}
+                boxH={boxH}
+                seen={size}
+                area={gradient}
+                onChange={onGradient}
+                tool={gradientTool}
+                onCreate={onCreateGradient}
+              />
+            )}
+            {brushing && mode !== 'crop' && !picking && !drawing && (
+              <BrushOverlay mapper={mapper(sourceSize.w, sourceSize.h, settings, view, boxW, boxH)} brush={brush} erase={brushing.erase} onStroke={onStroke} />
+            )}
+            {tool === 'brush' && mode !== 'crop' && (
+              <div
+                className="absolute inset-0 z-20 cursor-none touch-none"
+                data-testid="remove-brush-surface"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setStroke([{ x: e.clientX - r.left, y: e.clientY - r.top }]);
+                }}
+                onPointerMove={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+                  setHover(p);
+                  const last = stroke?.[stroke.length - 1];
+                  // เก็บจุดเมื่อขยับเกินราวหนึ่งในหกของแปรง (เส้นเรียบ จุดไม่มากเกิน)
+                  if (stroke && last && Math.hypot(p.x - last.x, p.y - last.y) >= Math.max(1.5, brushSize / 6)) setStroke([...stroke, p]);
+                }}
+                onPointerLeave={() => setHover(null)}
+                onPointerUp={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  if (stroke?.length) onBrush(stroke.map((p) => ({ x: p.x / r.width, y: p.y / r.height })), brushSize / 2 / r.width);
+                  setStroke(null);
+                }}
+                onPointerCancel={() => setStroke(null)}
+              >
+                <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
+                  {stroke && (
+                    <polyline
+                      points={(stroke.length === 1 ? [stroke[0], stroke[0]] : stroke).map((p) => `${p?.x},${p?.y}`).join(' ')}
+                      fill="none"
+                      stroke="rgb(239 68 68 / 0.5)"
+                      strokeWidth={brushSize}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {hover && <circle cx={hover.x} cy={hover.y} r={brushSize / 2} fill="none" stroke="white" strokeWidth={1.5} strokeOpacity={0.9} />}
+                  {hover && <circle cx={hover.x} cy={hover.y} r={brushSize / 2 + 1.5} fill="none" stroke="black" strokeWidth={1} strokeOpacity={0.5} />}
+                </svg>
+              </div>
+            )}
+            {tool === 'box' && mode !== 'crop' && (
+              <div
+                className="absolute inset-0 z-20 cursor-crosshair touch-none"
+                data-testid="remove-surface"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+                  setDraft({ x0: x, y0: y, x1: x, y1: y });
+                }}
+                onPointerMove={(e) => {
+                  if (!draft) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setDraft({ ...draft, x1: Math.min(Math.max(e.clientX - r.left, 0), r.width), y1: Math.min(Math.max(e.clientY - r.top, 0), r.height) });
+                }}
+                onPointerUp={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  if (draft && Math.abs(draft.x1 - draft.x0) >= MIN_DRAG_PX && Math.abs(draft.y1 - draft.y0) >= MIN_DRAG_PX) {
+                    const [x0, x1] = [Math.min(draft.x0, draft.x1), Math.max(draft.x0, draft.x1)];
+                    const [y0, y1] = [Math.min(draft.y0, draft.y1), Math.max(draft.y0, draft.y1)];
+                    onDrawBox({ x: x0 / r.width, y: y0 / r.height, w: (x1 - x0) / r.width, h: (y1 - y0) / r.height });
+                  }
+                  setDraft(null);
+                }}
+                onPointerCancel={() => setDraft(null)}
+              >
+                {draft && (
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute rounded-sm border-2 border-dashed border-white bg-white/10 shadow-[0_0_0_1px_rgba(0,0,0,0.55)]"
+                    style={{
+                      left: Math.min(draft.x0, draft.x1),
+                      top: Math.min(draft.y0, draft.y1),
+                      width: Math.abs(draft.x1 - draft.x0),
+                      height: Math.abs(draft.y1 - draft.y0),
+                    }}
                   />
                 )}
-                {hover && <circle cx={hover.x} cy={hover.y} r={brushSize / 2} fill="none" stroke="white" strokeWidth={1.5} strokeOpacity={0.9} />}
-                {hover && <circle cx={hover.x} cy={hover.y} r={brushSize / 2 + 1.5} fill="none" stroke="black" strokeWidth={1} strokeOpacity={0.5} />}
-              </svg>
-            </div>
-          )}
-          {tool === 'box' && mode !== 'crop' && (
-            <div
-              className="absolute inset-0 z-20 cursor-crosshair touch-none"
-              data-testid="remove-surface"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                const r = e.currentTarget.getBoundingClientRect();
-                const [x, y] = [e.clientX - r.left, e.clientY - r.top];
-                setDraft({ x0: x, y0: y, x1: x, y1: y });
-              }}
-              onPointerMove={(e) => {
-                if (!draft) return;
-                const r = e.currentTarget.getBoundingClientRect();
-                setDraft({ ...draft, x1: Math.min(Math.max(e.clientX - r.left, 0), r.width), y1: Math.min(Math.max(e.clientY - r.top, 0), r.height) });
-              }}
-              onPointerUp={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                if (draft && Math.abs(draft.x1 - draft.x0) >= MIN_DRAG_PX && Math.abs(draft.y1 - draft.y0) >= MIN_DRAG_PX) {
-                  const [x0, x1] = [Math.min(draft.x0, draft.x1), Math.max(draft.x0, draft.x1)];
-                  const [y0, y1] = [Math.min(draft.y0, draft.y1), Math.max(draft.y0, draft.y1)];
-                  onDrawBox({ x: x0 / r.width, y: y0 / r.height, w: (x1 - x0) / r.width, h: (y1 - y0) / r.height });
-                }
-                setDraft(null);
-              }}
-              onPointerCancel={() => setDraft(null)}
-            >
-              {draft && (
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute rounded-sm border-2 border-dashed border-white bg-white/10 shadow-[0_0_0_1px_rgba(0,0,0,0.55)]"
-                  style={{
-                    left: Math.min(draft.x0, draft.x1),
-                    top: Math.min(draft.y0, draft.y1),
-                    width: Math.abs(draft.x1 - draft.x0),
-                    height: Math.abs(draft.y1 - draft.y0),
-                  }}
-                />
-              )}
-            </div>
-          )}
-          {mode === 'crop' && (
-            <>
-              {straightening && (
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    backgroundImage: 'linear-gradient(rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.28) 1px, transparent 1px)',
-                    backgroundSize: `${boxW / 12}px ${boxH / 8}px`,
-                  }}
-                />
-              )}
-              <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-                {faces.map(({ face, box, cut }) => (
+              </div>
+            )}
+            {mode === 'crop' && (
+              <>
+                {straightening && (
                   <div
-                    key={face.id}
-                    className={cn('absolute rounded-md border-2', cut ? 'border-danger' : 'border-dashed border-white/80')}
-                    style={{ left: pct(box.x), top: pct(box.y), width: pct(box.w), height: pct(box.h) }}
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      backgroundImage: 'linear-gradient(rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.28) 1px, transparent 1px)',
+                      backgroundSize: `${boxW / 12}px ${boxH / 8}px`,
+                    }}
                   />
-                ))}
-              </div>
-              <div
-                role="group"
-                aria-label="กรอบตัด ลากเพื่อย้าย ลากมุมหรือขอบเพื่อปรับขนาด"
-                className="absolute cursor-move border-[1.5px] border-white shadow-[0_0_0_9999px_rgba(0,0,0,0.58)]"
-                style={{ left: pct(crop.x), top: pct(crop.y), width: pct(crop.w), height: pct(crop.h) }}
-                onPointerDown={begin('move')}
-                data-testid="editor-crop"
-              >
-                <div aria-hidden className="pointer-events-none absolute inset-0">
-                  {[1, 2].map((i) => (
-                    <div key={`v${i}`} className="absolute top-0 bottom-0 w-px bg-white/45" style={{ left: `${(i * 100) / 3}%` }} />
-                  ))}
-                  {[1, 2].map((i) => (
-                    <div key={`h${i}`} className="absolute right-0 left-0 h-px bg-white/45" style={{ top: `${(i * 100) / 3}%` }} />
+                )}
+                <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+                  {faces.map(({ face, box, cut }) => (
+                    <div
+                      key={face.id}
+                      className={cn('absolute rounded-md border-2', cut ? 'border-danger' : 'border-dashed border-white/80')}
+                      style={{ left: pct(box.x), top: pct(box.y), width: pct(box.w), height: pct(box.h) }}
+                    />
                   ))}
                 </div>
-                {HANDLES.map((h) => (
-                  <span
-                    key={h}
-                    onPointerDown={begin(h)}
-                    data-testid={`editor-handle-${h}`}
-                    className={cn(
-                      'absolute z-10 size-4 -translate-x-1/2 -translate-y-1/2 rounded-sm border-2 border-white bg-black/40',
-                      h.length === 2 ? (h === 'nw' || h === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize') : h === 'n' || h === 's' ? 'cursor-ns-resize' : 'cursor-ew-resize',
-                    )}
-                    style={{ left: h.includes('w') ? '0%' : h.includes('e') ? '100%' : '50%', top: h.includes('n') ? '0%' : h.includes('s') ? '100%' : '50%' }}
-                  />
-                ))}
-              </div>
-              {leveling && (
                 <div
-                  className="absolute inset-0 z-20 cursor-crosshair touch-none"
-                  data-testid="editor-level-surface"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                    const r = e.currentTarget.getBoundingClientRect();
-                    const [x, y] = [e.clientX - r.left, e.clientY - r.top];
-                    setLine({ x0: x, y0: y, x1: x, y1: y });
-                  }}
-                  onPointerMove={(e) => {
-                    if (!line) return;
-                    const r = e.currentTarget.getBoundingClientRect();
-                    setLine({ ...line, x1: e.clientX - r.left, y1: e.clientY - r.top });
-                  }}
-                  onPointerUp={() => {
-                    if (line && Math.hypot(line.x1 - line.x0, line.y1 - line.y0) >= 24) onLevel(levelDelta(line.x1 - line.x0, line.y1 - line.y0));
-                    setLine(null);
-                  }}
-                  onPointerCancel={() => setLine(null)}
+                  role="group"
+                  aria-label="กรอบตัด ลากเพื่อย้าย ลากมุมหรือขอบเพื่อปรับขนาด"
+                  className="absolute cursor-move border-[1.5px] border-white shadow-[0_0_0_9999px_rgba(0,0,0,0.58)]"
+                  style={{ left: pct(crop.x), top: pct(crop.y), width: pct(crop.w), height: pct(crop.h) }}
+                  onPointerDown={begin('move')}
+                  data-testid="editor-crop"
                 >
-                  {line && (
-                    <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
-                      <line x1={line.x0} y1={line.y0} x2={line.x1} y2={line.y1} stroke="black" strokeOpacity={0.55} strokeWidth={4} />
-                      <line x1={line.x0} y1={line.y0} x2={line.x1} y2={line.y1} stroke="white" strokeWidth={2} strokeDasharray="7 5" />
-                    </svg>
-                  )}
+                  <div aria-hidden className="pointer-events-none absolute inset-0">
+                    {[1, 2].map((i) => (
+                      <div key={`v${i}`} className="absolute top-0 bottom-0 w-px bg-white/45" style={{ left: `${(i * 100) / 3}%` }} />
+                    ))}
+                    {[1, 2].map((i) => (
+                      <div key={`h${i}`} className="absolute right-0 left-0 h-px bg-white/45" style={{ top: `${(i * 100) / 3}%` }} />
+                    ))}
+                  </div>
+                  {HANDLES.map((h) => (
+                    <span
+                      key={h}
+                      onPointerDown={begin(h)}
+                      data-testid={`editor-handle-${h}`}
+                      className={cn(
+                        'absolute z-10 size-4 -translate-x-1/2 -translate-y-1/2 rounded-sm border-2 border-white bg-black/40',
+                        h.length === 2 ? (h === 'nw' || h === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize') : h === 'n' || h === 's' ? 'cursor-ns-resize' : 'cursor-ew-resize',
+                      )}
+                      style={{ left: h.includes('w') ? '0%' : h.includes('e') ? '100%' : '50%', top: h.includes('n') ? '0%' : h.includes('s') ? '100%' : '50%' }}
+                    />
+                  ))}
                 </div>
-              )}
-            </>
-          )}
+                {leveling && (
+                  <div
+                    className="absolute inset-0 z-20 cursor-crosshair touch-none"
+                    data-testid="editor-level-surface"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+                      setLine({ x0: x, y0: y, x1: x, y1: y });
+                    }}
+                    onPointerMove={(e) => {
+                      if (!line) return;
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setLine({ ...line, x1: e.clientX - r.left, y1: e.clientY - r.top });
+                    }}
+                    onPointerUp={() => {
+                      if (line && Math.hypot(line.x1 - line.x0, line.y1 - line.y0) >= 24) onLevel(levelDelta(line.x1 - line.x0, line.y1 - line.y0));
+                      setLine(null);
+                    }}
+                    onPointerCancel={() => setLine(null)}
+                  >
+                    {line && (
+                      <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
+                        <line x1={line.x0} y1={line.y0} x2={line.x1} y2={line.y1} stroke="black" strokeOpacity={0.55} strokeWidth={4} />
+                        <line x1={line.x0} y1={line.y0} x2={line.x1} y2={line.y1} stroke="white" strokeWidth={2} strokeDasharray="7 5" />
+                      </svg>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {mode === 'crop' && leveling && state === 'ready' && (
+          <p className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
+            ลากตามเส้นที่ควรตรง (ขอบฟ้า ขอบอาคาร เสา) แล้วปล่อย · Esc ยกเลิก
+          </p>
+        )}
+        {mode === 'crop' && faces.length > 0 && state === 'ready' && (
+          <p className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-1.5 rounded-md bg-black/65 px-2 py-1 text-[12.5px] text-white">
+            <ScanFace className="size-3.5" aria-hidden /> กรอบประ = ใบหน้าในรูป · กรอบแดง = จะอยู่นอกกรอบตัด
+          </p>
+        )}
+        {before && (
+          <p className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-[13px] font-semibold text-white">ภาพก่อนปรับ</p>
+        )}
+        {picking && mode !== 'crop' && (
+          <p className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
+            {pickFor === 'loupe' ? 'คลิกจุดที่จะดูที่ 100%' : 'คลิกจุดที่ควรเป็นสีขาวหรือสีเทา'} · Esc เพื่อยกเลิก
+          </p>
+        )}
+        {drawing && mode !== 'crop' && state === 'ready' && (
+          <p className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
+            {tool === 'brush' ? 'ระบายทับสิ่งที่จะลบแล้วปล่อย · ระบายได้หลายเส้น · Esc เลิกระบาย' : 'ลากกรอบรอบคนหรือสิ่งของที่จะลบ · Esc ยกเลิก'}
+          </p>
+        )}
+        {/* กด Space ค้าง: ชั้นนี้รับการลากแทนเครื่องมือ (เหตุการณ์ขึ้นไปที่พื้นที่ภาพ) */}
+        {zoom.space && <div aria-hidden className={cn('absolute inset-0 z-40', zoom.panning ? 'cursor-grabbing' : 'cursor-grab')} data-testid="editor-pan" />}
+      </div>
+      <CanvasBar zoom={mode === 'crop' ? null : zoom} ready={state === 'ready'} before={before} onBefore={onBefore} drawing={sharp.drawing} problem={sharp.problem} />
+    </div>
+  );
+}
+
+interface CanvasBarProps {
+  /** null = แท็บตัดและหมุน แสดงทั้งภาพเสมอ */
+  zoom: ReturnType<typeof useEditorZoom> | null;
+  ready: boolean;
+  before: boolean;
+  onBefore: ((holding: boolean) => void) | null;
+  drawing: boolean;
+  problem: string | null;
+}
+
+/** แถบใต้ภาพ: เทียบก่อนปรับ และขยายภาพ — อยู่ที่เดิมทุกแท็บ ไม่ต้องเลื่อนแผงเครื่องมือหา (DECISIONS ข้อ 76) */
+function CanvasBar({ zoom, ready, before, onBefore, drawing, problem }: CanvasBarProps) {
+  const button = 'flex h-8 items-center justify-center text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent';
+  const hold = (holding: boolean) => () => onBefore?.(holding);
+  return (
+    <div className="flex h-[51px] shrink-0 items-center gap-3 border-t border-white/10 px-3" data-testid="editor-canvas-bar">
+      <button
+        type="button"
+        onPointerDown={hold(true)}
+        onPointerUp={hold(false)}
+        onPointerLeave={hold(false)}
+        onPointerCancel={hold(false)}
+        onKeyDown={(e) => e.key === ' ' && onBefore?.(true)}
+        onKeyUp={hold(false)}
+        onBlur={hold(false)}
+        disabled={!ready || !onBefore}
+        title={onBefore ? 'เทียบกับภาพก่อนปรับแสง สี และรีทัช (หรือกด \\ ค้าง)' : 'ยังไม่ได้ปรับแสง สี หรือรีทัช'}
+        className={cn(button, 'gap-1.5 rounded-lg border border-white/20 px-3', before && 'bg-white/20')}
+        data-testid="editor-before"
+      >
+        <Eye className="size-4" aria-hidden /> กดค้างดูก่อนปรับ
+      </button>
+      <div className="min-w-0 flex-1 text-right text-[12.5px] text-white/70" role="status">
+        {problem ? (
+          <span className="block truncate" title={problem} data-testid="editor-sharp-failed">
+            ภาพยังไม่คม เปิดไฟล์เต็มขนาดไม่ได้
+          </span>
+        ) : drawing ? (
+          <span className="inline-flex items-center gap-1.5" data-testid="editor-sharp-drawing">
+            <Spinner className="size-3.5" /> กำลังทำให้คม…
+          </span>
+        ) : null}
+      </div>
+      {zoom && (
+        <div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-white/20" role="group" aria-label="ขยายภาพ">
+          <button type="button" aria-label="ย่อ" title="ย่อ (−)" className={cn(button, 'w-9')} disabled={!ready || !zoom.zoomed} onClick={() => zoom.zoomBy(1 / ZOOM_STEP)} data-testid="editor-zoom-out">
+            <Minus className="size-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            title="พอดีหน้าต่าง (0)"
+            className={cn(button, 'min-w-[104px] border-x border-white/20 px-2 tabular-nums')}
+            disabled={!ready}
+            onClick={zoom.fit}
+            data-testid="editor-fit"
+          >
+            {zoom.zoomed ? `${Math.round((zoom.actual ? zoom.zoom / zoom.actual : zoom.zoom) * 100)}%` : 'พอดีหน้าต่าง'}
+          </button>
+          <button type="button" aria-label="ขยาย" title="ขยาย (+)" className={cn(button, 'w-9')} disabled={!ready || !zoom.canZoomIn} onClick={() => zoom.zoomBy(ZOOM_STEP)} data-testid="editor-zoom-in">
+            <Plus className="size-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-pressed={zoom.atActual}
+            title={
+              !zoom.canActual
+                ? 'รูปนี้เล็กกว่าพื้นที่ แสดงเกิน 100% อยู่แล้ว'
+                : zoom.atActual
+                  ? 'กลับไปพอดีหน้าต่าง (Z)'
+                  : 'ดูขนาดจริง 100% ของไฟล์ (Z หรือดับเบิลคลิกบนภาพ)'
+            }
+            className={cn(button, 'border-l border-white/20 px-3', zoom.atActual && 'bg-white/20')}
+            disabled={!ready || !zoom.canActual}
+            onClick={() => zoom.toggleActual(null)}
+            data-testid="editor-actual"
+          >
+            100%
+          </button>
         </div>
-      )}
-      {mode === 'crop' && leveling && state === 'ready' && (
-        <p className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
-          ลากตามเส้นที่ควรตรง (ขอบฟ้า ขอบอาคาร เสา) แล้วปล่อย · Esc ยกเลิก
-        </p>
-      )}
-      {mode === 'crop' && faces.length > 0 && state === 'ready' && (
-        <p className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-1.5 rounded-md bg-black/65 px-2 py-1 text-[12.5px] text-white">
-          <ScanFace className="size-3.5" aria-hidden /> กรอบประ = ใบหน้าในรูป · กรอบแดง = จะอยู่นอกกรอบตัด
-        </p>
-      )}
-      {before && (
-        <p className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-[13px] font-semibold text-white">ภาพก่อนปรับ</p>
-      )}
-      {picking && mode !== 'crop' && (
-        <p className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
-          {pickFor === 'loupe' ? 'คลิกจุดที่จะดูที่ 100%' : 'คลิกจุดที่ควรเป็นสีขาวหรือสีเทา'} · Esc เพื่อยกเลิก
-        </p>
-      )}
-      {drawing && mode !== 'crop' && state === 'ready' && (
-        <p className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
-          {tool === 'brush' ? 'ระบายทับสิ่งที่จะลบแล้วปล่อย · ระบายได้หลายเส้น · Esc เลิกระบาย' : 'ลากกรอบรอบคนหรือสิ่งของที่จะลบ · Esc ยกเลิก'}
-        </p>
       )}
     </div>
   );

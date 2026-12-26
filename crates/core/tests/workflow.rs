@@ -2305,7 +2305,7 @@ fn edit_loupe_shows_the_pixels_of_the_exported_file_at_full_size() {
     bad["width"] = json!(0);
     assert_eq!(loupe_of(&lib, bad).unwrap_err().code, "INVALID_INPUT");
     let mut bad = ask(0.5, 0.5, true);
-    bad["height"] = json!(5000);
+    bad["height"] = json!(8193);
     assert_eq!(loupe_of(&lib, bad).unwrap_err().code, "INVALID_INPUT");
     let mut bad = ask(0.5, 0.5, true);
     bad["settings"]["adjust"]["denoise"]["color"] = json!(500.0);

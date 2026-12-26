@@ -981,6 +981,54 @@
     await rpc('close_loupe', { photoId: 'e2e' });
     await stage('editor-loupe', { size: loupeSize, mean: [Math.round(loupeDark), Math.round(loupeBright)] });
 
+    // ── ขยายภาพใหญ่ และดูก่อนปรับจากแถบใต้ภาพ (DECISIONS ข้อ 76) · ภาพทดสอบกว้าง 1200 px จึงไม่ถึงชั้นภาพเต็มขนาด (เริ่มเมื่อขยายเกิน 2400 px)
+    {
+      const press = (code, key, kind = 'keydown') => window.dispatchEvent(new KeyboardEvent(kind, { code, key, bubbles: true, cancelable: true }));
+      const box = () => tid('editor-preview').getBoundingClientRect();
+      const area = tid('editor-stage').getBoundingClientRect();
+      const fitBox = box();
+      const isFit = () => text(tid('editor-fit')) === 'พอดีหน้าต่าง' && Math.abs(box().width - fitBox.width) < 1;
+      expect(isFit() && tid('editor-zoom-out').disabled, 'เปิดมาพอดีหน้าต่าง');
+      press('Equal', '=');
+      await waitFor(() => box().width > fitBox.width * 1.3 && text(tid('editor-fit')).endsWith('%'), 'แป้น + ขยายภาพ');
+      press('Digit0', 'จ'); // แป้นไทย: ตำแหน่ง 0 คือ จ
+      await waitFor(isFit, '0 = พอดีหน้าต่าง');
+      // ล้อเมาส์ขยายรอบตัวชี้: จุดของภาพใต้ตัวชี้อยู่ที่เดิม
+      const at = { x: area.left + area.width * 0.45, y: area.top + area.height * 0.55 };
+      const under = () => [(at.x - box().left) / box().width, (at.y - box().top) / box().height];
+      const spot0 = under();
+      tid('editor-stage').dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, deltaY: -400 }));
+      await waitFor(() => box().width > fitBox.width * 1.5, 'ล้อเมาส์ขยายภาพ');
+      const spot1 = under();
+      expect(spot1.every((v, k) => Math.abs(v - spot0[k]) < 0.004), `จุดใต้ตัวชี้อยู่ที่เดิม ${spot0} → ${spot1}`);
+      await waitFor(() => canvasMean() > dark + 10, 'ภาพที่ขยายยังเป็นภาพที่ปรับแล้ว');
+      await click(tid('editor-fit'), 'พอดีหน้าต่าง');
+      await waitFor(isFit, 'ปุ่มกลับพอดีหน้าต่าง');
+      const dpr = window.devicePixelRatio || 1;
+      const can100 = 1200 > fitBox.width * dpr * 1.01;
+      expect(tid('editor-actual').disabled === !can100, `ปุ่ม 100% (พอดีหน้าต่างแสดง ${Math.round(fitBox.width * dpr)} จาก 1200 px)`);
+      press('KeyZ', 'ผ');
+      if (can100) {
+        await waitFor(() => Math.abs(box().width * dpr - 1200) < 2 && tid('editor-actual').getAttribute('aria-pressed') === 'true', 'Z = 100%');
+        tid('editor-stage').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y }));
+        await waitFor(isFit, 'ดับเบิลคลิกกลับพอดีหน้าต่าง');
+      } else {
+        await sleep(200);
+        expect(isFit(), 'Z ไม่ขยายรูปที่แสดงเกิน 100% อยู่แล้ว');
+      }
+      // กดค้างดูก่อนปรับ: ปุ่มใต้ภาพ และแป้น \\ — ปล่อยแล้วกลับเป็นภาพที่ปรับ
+      const hold = (kind) => tid('editor-before').dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 5, button: 0, pointerType: 'mouse' }));
+      hold('pointerdown');
+      await waitFor(() => Math.abs(canvasMean() - dark) < 1, 'กดค้างที่ปุ่ม = ภาพก่อนปรับ');
+      hold('pointerup');
+      await waitFor(() => canvasMean() > dark + 10, 'ปล่อยปุ่ม = ภาพที่ปรับ');
+      press('Backslash', 'ฃ');
+      await waitFor(() => Math.abs(canvasMean() - dark) < 1, 'กด \\ ค้าง = ภาพก่อนปรับ');
+      press('Backslash', 'ฃ', 'keyup');
+      await waitFor(() => canvasMean() > dark + 10, 'ปล่อย \\ = ภาพที่ปรับ');
+      await stage('editor-zoom', { dpr, fitPx: Math.round(fitBox.width * dpr), can100 });
+    }
+
     const canvasAt = (fx, fy) => {
       const c = tid('editor-preview');
       const d = c.getContext('2d').getImageData(Math.round(c.width * fx) - 2, Math.round(c.height * fy) - 2, 5, 5).data;
