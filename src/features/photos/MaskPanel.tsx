@@ -612,7 +612,7 @@ function BrushSection({
         </Button>
       </div>
       <p className="text-[12px] text-muted" data-testid="mask-brush-hint">
-        ระบายบนภาพแล้วปล่อย · กด {alt} ค้างตอนเริ่มเส้น = สลับระบาย/ลบ · [ ] ย่อ/ขยายแปรง · {MOD_KEY}Z ย้อนเส้น · Esc เสร็จ
+        ระบายบนภาพแล้วปล่อย · กด {alt} ค้างตอนเริ่มเส้น = สลับระบาย/ลบ · [ ] ย่อ/ขยายแปรง · {MOD_KEY}Z เลิกทำ · Esc เสร็จ
         {count > 0 && ` · ${formatCount(count)} เส้น`}
       </p>
     </div>
