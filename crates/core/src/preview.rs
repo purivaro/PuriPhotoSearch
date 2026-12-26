@@ -612,13 +612,37 @@ pub fn white_balance(app: &App, req: &PointRequest) -> Result<serde_json::Value>
     Ok(serde_json::json!({ "temperature": js_round(temperature), "tint": js_round(tint) }))
 }
 
-/// ปรับอัตโนมัติจากส่วนที่ตัดแล้ว (ภาพด้านยาว 320): ค่าแสง จุดขาว จุดดำ — แบบระมัดระวัง "ช่วยให้ดีขึ้น" ไม่ใช่เปลี่ยนอารมณ์ภาพ
-pub fn auto(app: &App, req: &PointRequest) -> Result<serde_json::Value> {
+/// ค่าที่ปรับอัตโนมัติเสนอ
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct AutoLight {
+    pub exposure: f64,
+    pub shadows: f64,
+    pub whites: f64,
+    pub blacks: f64,
+}
+
+/// ปรับอัตโนมัติจากส่วนที่ตัดแล้ว (DECISIONS ข้อ 74) · `settings.adjust` คือจุดตั้งต้น — ค่าทั้งสี่เปลี่ยนจากจุดตั้งต้นเฉพาะที่จำเป็น
+/// แถบอื่นที่ปรับไว้นับรวมด้วย
+pub fn auto(app: &App, req: &PointRequest) -> Result<AutoLight> {
     req.settings.validate()?;
     let src = source(app, &req.photo_id, req.source)?;
-    let (px, _, _) = plain(&src, &req.settings, 320);
-    let (exposure, whites, blacks) = auto_light(&px, src.profile);
-    Ok(serde_json::json!({ "exposure": exposure, "whites": whites, "blacks": blacks }))
+    // ด้านยาว 640: ใบหน้าของรูปหมู่ยังมีพิกเซลพอให้วัด
+    let (px, w, h) = plain(&src, &req.settings, 640);
+    let g = view_geometry(src.size(), &req.settings, req.settings.crop.unwrap_or(FULL));
+    let boxes: Vec<_> = face_boxes(app, &req.photo_id)?.into_iter().filter_map(|b| g.map_box(b)).collect();
+    Ok(auto_light(&px, &face_pixels(&px, w, h, &boxes), &req.settings.adjust, src.profile))
+}
+
+/// กรอบใบหน้าของรูปบนภาพเดิม (ก่อนตัด/หมุน)
+fn face_boxes(app: &App, photo_id: &str) -> Result<Vec<crate::faces::BBox>> {
+    let conn = app.db();
+    let mut stmt = conn.prepare(
+        "SELECT f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h FROM faces f JOIN photos p ON p.current_revision_id = f.photo_revision_id
+         WHERE p.id = ?1 AND f.status = 'active'",
+    )?;
+    let rows = stmt
+        .query_map([photo_id], |r| Ok(crate::faces::BBox { x: r.get(0)?, y: r.get(1)?, w: r.get(2)?, h: r.get(3)? }))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// AI ช่วยจัดองค์ประกอบ (DECISIONS ข้อ 38): ความเอียงจากภาพต้นทาง + กรอบตัดที่เสนอบนภาพที่หมุน/ปรับเอียงตาม `settings`
@@ -656,66 +680,158 @@ pub fn composition(app: &App, req: &CompositionRequest) -> Result<Composition> {
     let frame =
         crate::edit::render_geometry(image::DynamicImage::ImageRgb8((*small).clone()), &frame_settings).into_rgb8();
     let g = Geometry::new(small.width(), small.height(), &frame_settings);
-    let boxes: Vec<crate::faces::BBox> = {
-        let conn = app.db();
-        let mut stmt = conn.prepare(
-            "SELECT f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h FROM faces f JOIN photos p ON p.current_revision_id = f.photo_revision_id
-             WHERE p.id = ?1 AND f.status = 'active'",
-        )?;
-        let rows = stmt.query_map([&req.photo_id], |r| {
-            Ok(crate::faces::BBox { x: r.get(0)?, y: r.get(1)?, w: r.get(2)?, h: r.get(3)? })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let faces: Vec<[f64; 4]> = boxes.into_iter().filter_map(|b| g.map_box(b)).map(|b| [b.x, b.y, b.w, b.h]).collect();
+    let faces: Vec<[f64; 4]> = face_boxes(app, &req.photo_id)?
+        .into_iter()
+        .filter_map(|b| g.map_box(b))
+        .map(|b| [b.x, b.y, b.w, b.h])
+        .collect();
     let crops = crate::compose::suggest_crops(&frame, &faces, req.ratio.filter(|r| r.is_finite() && *r > 0.0));
     let straighten = tilt.map(|t| (-t.degrees).clamp(-crate::edit::MAX_STRAIGHTEN, crate::edit::MAX_STRAIGHTEN));
     Ok(Composition { straighten, tilt, crops })
 }
 
-/// ค่าแสง — แตะเฉพาะภาพที่ค่ากลางความสว่างมืดกว่า 30% หรือสว่างกว่า 62% และไม่เกิน ±1 EV · จุดดำ/จุดขาว — ยืดช่วงให้เต็ม
-/// (0.5% และ 99.5% หลังปรับค่าแสง) ไม่เกิน ±60 · นับทุกพิกเซลที่สี่ของภาพ RGBA
-fn auto_light(rgba: &[u8], profile: Profile) -> (f64, f64, f64) {
-    let mut hist = [0f64; 256];
-    let mut count = 0f64;
-    for p in rgba.as_chunks::<4>().0.iter().step_by(4) {
-        let luma = 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;
-        hist[js_round(luma) as usize] += 1.0;
-        count += 1.0;
-    }
-    if count == 0.0 {
-        return (0.0, 0.0, 0.0);
-    }
-    let percentile = |h: &[f64; 256], p: f64| {
-        let mut seen = 0.0;
-        for (v, n) in h.iter().enumerate() {
-            seen += n;
-            if seen >= count * p {
-                return v as f64 / 255.0;
-            }
+/// พิกเซลของใบหน้าหลักในภาพ (ช่วงกลางของกรอบ ไม่เอาผมกับฉากหลัง) — ใบหน้าที่เล็กกว่าใบใหญ่สุดมาก (คนข้างหลัง) ไม่นับ
+/// และใบใหญ่สุดที่เล็กเกินจะวัดได้ = เหมือนไม่มีใบหน้า
+fn face_pixels(rgba: &[u8], w: usize, h: usize, boxes: &[crate::faces::BBox]) -> Vec<Vec<[u8; 3]>> {
+    let largest = boxes.iter().map(|b| b.w * b.h).fold(0.0, f64::max);
+    let span = |start: f64, size: f64, n: usize| {
+        let at = |v: f64| ((v * n as f64) as usize).min(n);
+        at(start + size * 0.2)..at(start + size * 0.8)
+    };
+    boxes
+        .iter()
+        .filter(|b| b.w * b.h >= largest * 0.35)
+        .map(|b| {
+            let (xs, ys) = (span(b.x, b.w, w), span(b.y, b.h, h));
+            ys.flat_map(|y| xs.clone().map(move |x| (y * w + x) * 4))
+                .map(|i| [rgba[i], rgba[i + 1], rgba[i + 2]])
+                .collect()
+        })
+        .filter(|px: &Vec<_>| px.len() >= 24)
+        .collect()
+}
+
+/// ปรับอัตโนมัติ (DECISIONS ข้อ 74) — ตัวเลขมาจากการเทียบไฟล์จากกล้องกับฉบับที่เจ้าของผลิตภัณฑ์แต่งเสร็จ: แสงของใบหน้าเป็นตัวกำหนด
+/// และช่วงที่พอดีแล้วไม่แตะ
+///
+/// - **จุดดำ** ลงเฉพาะภาพที่จืด (ส่วนมืดสุดยังสว่างกว่า 22%)
+/// - **ค่าแสงและเงา** หน้ามืดกว่า 53% เพิ่มไปทาง 60% · สว่างกว่า 80% ลดไปทาง 75% · ระหว่างนั้นไม่แตะ แม้ทั้งภาพจะสว่างเพราะชุดขาว
+///   หรือฉากขาว · ไม่มีใบหน้า: เพิ่มเฉพาะภาพที่มืด (ค่ากลางต่ำกว่า 30%) ไม่ลดเลย · ค่าแสงหยุดก่อนที่ส่วนขาวจะไหม้เพิ่ม ที่เหลือใช้แถบเงา
+///   ซึ่งไม่ขยับส่วนขาว
+/// - **จุดขาว** เพิ่มเฉพาะภาพที่ส่วนสว่างสุดยังหม่น
+fn auto_light(rgba: &[u8], faces: &[Vec<[u8; 3]>], start: &Adjust, profile: Profile) -> AutoLight {
+    let all: Vec<[u8; 3]> = rgba.as_chunks::<4>().0.iter().step_by(16).map(|p| [p[0], p[1], p[2]]).collect();
+    let look = |a: &Adjust| Look::new(&all, faces, a, profile);
+    let mut a = start.clone();
+    if !all.is_empty() {
+        if look(&a).at(0.005) > 0.22 {
+            a = until(&a, 12, |a, i| a.blacks = (start.blacks - 5.0 * i).max(-100.0), |a| look(a).at(0.005) <= 0.16);
         }
-        1.0
-    };
-    let round = |v: f64, step: f64| js_round(v / step) * step;
-    let median = percentile(&hist, 0.5).clamp(0.02, 0.98);
-    let target = if median < 0.3 {
-        0.36
-    } else if median > 0.62 {
-        0.56
-    } else {
-        median
-    };
-    // ค่าแสงทำในแสงเชิงเส้น: RAW ถอดกลับด้วยเส้นโค้งโทนตั้งต้น
-    let decode = |v: f64| crate::adjust::decode_for(profile, v);
-    let exposure = round((decode(target) / decode(median)).log2(), 0.05).clamp(-1.0, 1.0);
-    // ฮิสโตแกรมหลังปรับค่าแสง แล้วจึงหาจุดดำ/จุดขาว
-    let table = Adjust { exposure, ..Default::default() }.curves_for(profile)[0];
-    let mut shifted = [0f64; 256];
-    for (v, n) in hist.iter().enumerate() {
-        shifted[js_round(table[v] * 255.0) as usize] += n;
+
+        let now = look(&a);
+        // ความสว่างที่ใช้ตัดสิน: ใบหน้า หรือค่ากลางของทั้งภาพเมื่อไม่มีใบหน้า
+        let level = |l: &Look| l.face.unwrap_or_else(|| l.at(0.5));
+        let (low, goal) = if now.face.is_some() { (0.53, 0.60) } else { (0.30, 0.36) };
+        if level(&now) < low {
+            // ทั้งภาพสว่างพออยู่แล้ว (หน้าผิวเข้ม หรือยืนในร่ม): เพิ่มได้ครึ่งเดียว
+            let (stops, shadows) = if now.at(0.5) >= 0.5 { (10, 3) } else { (20, 6) };
+            let base = a.clone();
+            for i in 1..=stops {
+                let next = Adjust { exposure: ev(start.exposure + 0.05 * f64::from(i)), ..base.clone() };
+                let seen = look(&next);
+                if seen.blown > now.blown + 0.01 {
+                    break;
+                }
+                a = next;
+                if level(&seen) >= goal {
+                    break;
+                }
+            }
+            if level(&look(&a)) < goal {
+                a = until(
+                    &a,
+                    shadows,
+                    |a, i| a.shadows = (start.shadows + 5.0 * i).min(100.0),
+                    |a| level(&look(a)) >= goal,
+                );
+            }
+        } else if now.face.is_some_and(|f| f > 0.80) {
+            a = until(&a, 20, |a, i| a.exposure = ev(start.exposure - 0.05 * i), |a| level(&look(a)) <= 0.75);
+        }
+
+        // ลดค่าแสงแล้วส่วนขาวเป็นสีเทา = คืนส่วนขาว
+        let (dull, white) = if a.exposure < start.exposure { (0.95, 0.95) } else { (0.85, 0.92) };
+        if look(&a).at(0.995) < dull {
+            a = until(&a, 12, |a, i| a.whites = (start.whites + 5.0 * i).min(100.0), |a| look(a).at(0.995) >= white);
+        }
     }
-    let (low, high) = (percentile(&shifted, 0.005), percentile(&shifted, 0.995));
-    (exposure, round((1.0 - high) * 1000.0, 1.0).min(60.0), round(-low * 1000.0, 1.0).max(-60.0))
+    AutoLight { exposure: a.exposure, shadows: a.shadows, whites: a.whites, blacks: a.blacks }
+}
+
+/// เลื่อนแถบหนึ่งทีละขั้นจนถึงเป้า (ไม่เกิน `steps` ขั้น)
+fn until(from: &Adjust, steps: u32, set: impl Fn(&mut Adjust, f64), done: impl Fn(&Adjust) -> bool) -> Adjust {
+    let mut a = from.clone();
+    for i in 1..=steps {
+        set(&mut a, f64::from(i));
+        if done(&a) {
+            break;
+        }
+    }
+    a
+}
+
+/// ค่าแสงทศนิยมสองตำแหน่งในช่วงที่แถบรับได้
+fn ev(v: f64) -> f64 {
+    ((v * 100.0).round() / 100.0).clamp(-crate::adjust::MAX_EXPOSURE, crate::adjust::MAX_EXPOSURE)
+}
+
+/// ความสว่างของภาพเมื่อปรับแสงด้วยค่าชุดหนึ่ง (0–1)
+struct Look {
+    hist: [u32; 256],
+    count: u32,
+    /// ค่ากลางของใบหน้าหลัก (หลายหน้า = หน้าที่อยู่กลาง)
+    face: Option<f64>,
+    /// สัดส่วนของภาพที่ขาวจนไม่เหลือรายละเอียด
+    blown: f64,
+}
+
+impl Look {
+    fn new(all: &[[u8; 3]], faces: &[Vec<[u8; 3]>], a: &Adjust, profile: Profile) -> Self {
+        let t = a.curves_for(profile);
+        let hist = |px: &[[u8; 3]]| {
+            let mut h = [0u32; 256];
+            for &[r, g, b] in px {
+                let luma = 0.2126 * t[0][r as usize] + 0.7152 * t[1][g as usize] + 0.0722 * t[2][b as usize];
+                h[(luma * 255.0).round().clamp(0.0, 255.0) as usize] += 1;
+            }
+            h
+        };
+        let mut medians: Vec<f64> = faces.iter().map(|px| percentile(&hist(px), px.len() as u32, 0.5)).collect();
+        medians.sort_by(f64::total_cmp);
+        let whole = hist(all);
+        let count = all.len() as u32;
+        Look {
+            face: medians.get(medians.len() / 2).copied(),
+            blown: f64::from(whole[251..].iter().sum::<u32>()) / f64::from(count),
+            hist: whole,
+            count,
+        }
+    }
+
+    fn at(&self, p: f64) -> f64 {
+        percentile(&self.hist, self.count, p)
+    }
+}
+
+fn percentile(hist: &[u32; 256], count: u32, p: f64) -> f64 {
+    let mut seen = 0;
+    for (v, n) in hist.iter().enumerate() {
+        seen += n;
+        if f64::from(seen) >= f64::from(count) * p {
+            return v as f64 / 255.0;
+        }
+    }
+    1.0
 }
 
 #[cfg(test)]
@@ -993,28 +1109,94 @@ mod tests {
         assert!(shown.as_chunks::<4>().0.iter().all(|p| (120..=136).contains(&p[0])), "{:?}", &shown[..8]);
     }
 
+    /// ภาพทดสอบของปรับอัตโนมัติ: เฉดเทาตามสัดส่วนที่ให้ (ค่า 0–255, สัดส่วน)
+    fn greys(parts: &[(u8, f64)]) -> Vec<u8> {
+        parts.iter().flat_map(|&(v, share)| [v, v, v, 255].repeat((share * 16000.0) as usize)).collect()
+    }
+    fn face(v: u8) -> Vec<Vec<[u8; 3]>> {
+        vec![vec![[v, v, v]; 200]]
+    }
+    /// ค่าที่ออกมาของเฉด `v` เมื่อใช้ค่าที่เสนอ
+    fn lit(v: u8, a: AutoLight, profile: Profile) -> f64 {
+        let AutoLight { exposure, shadows, whites, blacks } = a;
+        Adjust { exposure, shadows, whites, blacks, ..Default::default() }.curves_for(profile)[0][v as usize]
+    }
+    const UNTOUCHED: AutoLight = AutoLight { exposure: 0.0, shadows: 0.0, whites: 0.0, blacks: 0.0 };
+
     #[test]
-    fn auto_and_white_balance_give_the_values_the_editor_gave_before() {
-        // ค่าเดียวกับ autoAdjust / neutralize ของหน้าเว็บก่อนย้ายมา Rust (คิดด้วย adjust.ts เดิมบนภาพเดียวกัน)
-        let n = 80 * 60;
-        let img = |f: &dyn Fn(f64) -> f64| -> Vec<u8> {
-            (0..n)
-                .flat_map(|i| {
-                    let v = (255.0 * f(((i * 37) % n) as f64 / (n - 1) as f64)).floor() as u8;
-                    [v, v, v, 255]
-                })
-                .collect()
-        };
-        type Case<'a> = (&'a dyn Fn(f64) -> f64, Profile, (f64, f64, f64));
-        let cases: [Case; 4] = [
-            (&|t| t * t, Profile::Display, (1.0, 0.0, 0.0)),
-            (&|t| t * t, Profile::Raw, (0.75, 0.0, 0.0)),
-            (&|t: f64| t.sqrt(), Profile::Display, (-0.75, 60.0, -39.0)),
-            (&|t| 0.1 + 0.8 * t, Profile::Display, (0.0, 60.0, -60.0)),
-        ];
-        for (f, profile, want) in cases {
-            assert_eq!(auto_light(&img(f), profile), want, "{profile:?}");
+    fn auto_light_leaves_bright_pictures_of_people_in_white_alone() {
+        // ชุดขาวและฉากสว่างเต็มภาพ หน้าสว่างพอดี — สูตรเดิมลดแสงราว 0.8 EV
+        let white = greys(&[(20, 0.02), (150, 0.18), (190, 0.4), (235, 0.38), (250, 0.02)]);
+        for faces in [face(160), vec![]] {
+            for profile in [Profile::Display, Profile::Raw] {
+                assert_eq!(auto_light(&white, &faces, &Adjust::default(), profile), UNTOUCHED, "{profile:?}");
+            }
         }
+    }
+
+    #[test]
+    fn auto_light_follows_the_face_not_the_whole_picture() {
+        let scene = greys(&[(20, 0.02), (90, 0.5), (140, 0.4), (200, 0.07), (250, 0.01)]);
+        for profile in [Profile::Display, Profile::Raw] {
+            let auto = |v| auto_light(&scene, &face(v), &Adjust::default(), profile);
+            // หน้ามืด: สว่างขึ้นถึงเป้า
+            let up = auto(112);
+            assert!(up.exposure > 0.0 && (0.59..0.64).contains(&lit(112, up, profile)), "{profile:?} {up:?}");
+            // หน้าสว่างเกิน: ลดลง แต่ไม่ลดจนหม่น
+            let down = auto(220);
+            assert!(down.exposure < 0.0 && (0.71..0.80).contains(&lit(220, down, profile)), "{profile:?} {down:?}");
+            assert_eq!(auto(160), UNTOUCHED, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn auto_light_brightens_dark_pictures_without_blowing_out_the_whites() {
+        let auto = |px: &[u8], faces: &[Vec<[u8; 3]>]| auto_light(px, faces, &Adjust::default(), Profile::Display);
+        let dark = greys(&[(5, 0.1), (45, 0.6), (120, 0.28), (170, 0.02)]);
+        assert!(auto(&dark, &[]).exposure >= 0.5);
+        // หน้ามืดหน้าฉากขาวสว่าง (ย้อนแสง): ค่าแสงหยุดก่อนที่ฉากขาวจะไหม้ ที่เหลือยกด้วยแถบเงา
+        let backlit = greys(&[(5, 0.1), (60, 0.5), (225, 0.4)]);
+        let a = auto(&backlit, &face(80));
+        assert!(a.exposure > 0.0 && a.shadows > 0.0 && lit(225, a, Profile::Display) < 251.0 / 255.0, "{a:?}");
+        assert!(lit(80, a, Profile::Display) > 80.0 / 255.0 + 0.08, "{a:?}");
+        // ทั้งภาพสว่างพออยู่แล้ว หน้ามืด (ผิวเข้ม หรืออยู่ในร่ม): เพิ่มได้ครึ่งเดียว
+        let fine = greys(&[(5, 0.1), (140, 0.7), (170, 0.2)]);
+        let a = auto(&fine, &face(60));
+        assert_eq!((a.exposure, a.shadows), (0.5, 15.0));
+    }
+
+    #[test]
+    fn auto_light_stretches_flat_pictures_and_starts_from_the_values_it_is_given() {
+        // ภาพจืด: ส่วนสว่างสุด 0.8 ส่วนมืดสุด 0.24
+        let flat = greys(&[(62, 0.1), (130, 0.8), (205, 0.1)]);
+        let a = auto_light(&flat, &[], &Adjust::default(), Profile::Display);
+        assert!(a.exposure == 0.0 && a.shadows == 0.0, "{a:?}");
+        assert!(a.whites > 0.0 && a.whites <= 60.0 && a.blacks < 0.0 && a.blacks >= -60.0, "{a:?}");
+        // จุดตั้งต้นของไฟล์ RAW คู่ (ค่าจาก Lightroom): ภาพพอดีแล้วจึงคงค่าเดิมไว้ ไม่ใช่กลับเป็นศูนย์
+        let good = greys(&[(20, 0.02), (90, 0.5), (140, 0.4), (235, 0.08)]);
+        let lightroom = Adjust { exposure: 0.35, shadows: 20.0, whites: 12.0, blacks: -8.0, ..Default::default() };
+        let kept = AutoLight { exposure: 0.35, shadows: 20.0, whites: 12.0, blacks: -8.0 };
+        assert_eq!(auto_light(&good, &face(140), &lightroom, Profile::Raw), kept);
+        assert_eq!(auto_light(&[], &[], &lightroom, Profile::Raw), kept);
+    }
+
+    #[test]
+    fn face_pixels_take_the_middle_of_the_main_faces_only() {
+        // ภาพ 100×50: ซ้ายดำ ขวาขาว
+        let px: Vec<u8> =
+            (0..5000).flat_map(|i| if i % 100 < 50 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }).collect();
+        let at = |x, y, w, h| crate::faces::BBox { x, y, w, h };
+        let main = at(0.5, 0.2, 0.2, 0.4);
+        let got = face_pixels(&px, 100, 50, &[main, at(0.1, 0.2, 0.05, 0.1)]);
+        assert_eq!(got.len(), 1, "ใบเล็กข้างหลังไม่นับ");
+        assert!(got[0].len() == 12 * 12 && got[0].iter().all(|p| *p == [255; 3]), "{}", got[0].len());
+        assert!(face_pixels(&px, 100, 50, &[at(0.1, 0.2, 0.03, 0.06)]).is_empty(), "ใบหน้าเล็กเกินจะวัด");
+        assert!(face_pixels(&px, 100, 50, &[at(0.95, 0.9, 0.05, 0.1), main]).iter().all(|f| !f.is_empty()));
+    }
+
+    #[test]
+    fn white_balance_gives_the_values_the_editor_gave_before() {
+        // ค่าเดียวกับ neutralize ของหน้าเว็บก่อนย้ายมา Rust (คิดด้วย adjust.ts เดิม)
         let wb = |rgb: [f64; 3], profile| {
             let (t, ti) = crate::adjust::neutral_white_balance(rgb, profile);
             (js_round(t), js_round(ti))

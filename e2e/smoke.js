@@ -925,6 +925,19 @@
     };
     await click(tid('editor-tab-light'), 'แท็บแสงและสี');
     const dark = await waitFor(() => canvasMean() || null, 'ตัวอย่างภาพบน canvas (อ่านพิกเซลได้)', 30000);
+    // ปรับอัตโนมัติ (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ · กดซ้ำได้ค่าเดิมและบอกว่าพอดีแล้ว
+    const lightValues = () => ['exposure', 'shadows', 'whites', 'blacks'].map((k) => Number(tid(`editor-${k}`).value));
+    await type(tid('editor-exposure'), '-2');
+    await click(tid('editor-auto'), 'ปรับอัตโนมัติ');
+    await waitFor(() => lightValues()[0] >= -1, 'ปรับอัตโนมัติแทนค่าแสงที่ลากไว้');
+    const suggested = lightValues();
+    await click(tid('editor-auto'), 'ปรับอัตโนมัติซ้ำ');
+    await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('แสงของรูปนี้พอดีแล้ว')), 'บอกว่าไม่ได้ปรับเพิ่ม');
+    expect(String(lightValues()) === String(suggested), `กดซ้ำได้ค่าเดิม (ได้ ${lightValues()} จาก ${suggested})`);
+    if (!tid('editor-reset-light').disabled) await click(tid('editor-reset-light'), 'รีเซ็ตแสงและสี');
+    await waitFor(() => lightValues().every((v) => v === 0) && Math.abs(canvasMean() - dark) < 1, 'กลับเป็นภาพก่อนปรับ');
+    await stage('editor-auto', { suggested });
+
     await type(tid('editor-exposure'), '1');
     const bright = await waitFor(() => (canvasMean() > dark + 10 ? canvasMean() : null), 'ตัวอย่างสว่างขึ้นเมื่อเพิ่มค่าแสง');
     await stage('editor-light', { mean: [Math.round(dark), Math.round(bright)] });

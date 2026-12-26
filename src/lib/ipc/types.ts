@@ -1630,8 +1630,8 @@ export interface Commands {
   save_photo_edit: [{ photoId: Id; settings: EditSettings }, PhotoDetails];
   /** หลอดดูดสี: อุณหภูมิสีและโทนสีที่ทำให้จุดนั้นเป็นสีเทา (คิดจากภาพต้นทางใน Rust) */
   preview_white_balance: [PreviewPointArgs, { temperature: number; tint: number }];
-  /** ปรับอัตโนมัติ: ค่าแสง จุดขาว จุดดำ ที่เสนอจากส่วนที่ตัดแล้ว */
-  preview_auto_light: [PreviewPointArgs, { exposure: number; whites: number; blacks: number }];
+  /** ปรับอัตโนมัติ: ค่าแสง เงา จุดขาว จุดดำ ที่เสนอจากส่วนที่ตัดแล้ว — `settings.adjust` คือจุดตั้งต้น */
+  preview_auto_light: [PreviewPointArgs, Pick<EditAdjust, 'exposure' | 'shadows' | 'whites' | 'blacks'>];
   /** ปิดช่องขยาย 100%: คืนหน่วยความจำของภาพเต็มขนาด */
   close_loupe: [{ photoId: Id }, null];
   reset_photo_edit: [{ photoId: Id }, PhotoDetails];
