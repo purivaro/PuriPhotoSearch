@@ -570,6 +570,59 @@ fn legacy_people_import_is_read_only_idempotent_and_only_suggests() {
 }
 
 #[test]
+fn person_cover_is_the_first_confirmed_face_still_in_the_library() {
+    // ภาพตัวแทน (เมื่อผู้ใช้ไม่ได้เลือกเอง) = ใบหน้ายืนยันรหัสแรกที่ยังนับอยู่ ตรงกับ v_confirmed ทุกหน้าที่แสดงบุคคล
+    let lib = Lib::with_ai();
+    party(&lib);
+    let root = lib.photos().join("2026-11-20 งานที่สอง");
+    write_jpeg(&root.join("x1.jpg"), 40);
+    write_jpeg(&root.join("x2.jpg"), 40);
+    lib.import(&root, "single_event", |_| true);
+    lib.install_model();
+    let events = lib.call("list_events", json!({}));
+    let event = |title: &str| arr(&events).iter().find(|e| e["title"] == title).expect("มีกิจกรรม")["id"].clone();
+    let (party_id, second_id) = (event("งานเลี้ยง"), event("งานที่สอง"));
+    let files = ["a1.jpg", "a2.jpg", "a3.jpg", "x1.jpg", "x2.jpg"];
+    let ids: Vec<Value> = files.iter().map(|f| faces_of(&lib, f)[0]["id"].clone()).collect();
+    let named = lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": ids, "newPersonName": "คุณกานต์" }));
+    let kan = named["createdPerson"]["id"].as_str().unwrap().to_string();
+
+    let cover = || lib.call("get_person", json!({ "personId": kan }))["coverAsset"].as_str().map(str::to_string);
+    let is_first_confirmed = |asset: &str| {
+        let first = format!("SELECT MIN(face_id) FROM v_confirmed WHERE person_id = '{kan}'");
+        lib.count(&format!("SELECT COALESCE('face/' || ({first}) = '{asset}', 0)")) == 1
+    };
+    let check = |when: &str| {
+        let asset = cover().unwrap_or_else(|| panic!("{when}: ต้องมีภาพตัวแทน"));
+        assert!(is_first_confirmed(&asset), "{when}: {asset}");
+        for photo in arr(&lib.query(json!({ "personIds": [kan] }))["items"]) {
+            assert_eq!(photo["confirmedPeople"][0]["coverAsset"], asset.as_str(), "{when}: ในตารางรูปต้องเป็นภาพเดียวกัน");
+        }
+        asset
+    };
+    let archive = |event: &Value, archived: bool| {
+        lib.call("set_event_archived", json!({ "eventId": event, "archived": archived }))
+    };
+
+    let all = check("ทุกใบอยู่ในคลัง");
+    // กิจกรรมที่นำออกแล้วไม่ให้ภาพตัวแทน ไม่ว่าใบหน้ารหัสแรกจะอยู่กิจกรรมไหน
+    archive(&party_id, true);
+    let only_second = check("เหลือกิจกรรมที่สอง");
+    archive(&party_id, false);
+    archive(&second_id, true);
+    let only_first = check("เหลือกิจกรรมแรก");
+    assert_ne!(only_first, only_second);
+    archive(&party_id, true);
+    assert_eq!(cover(), None, "ไม่เหลือใบหน้าที่นับอยู่");
+    archive(&party_id, false);
+    archive(&second_id, false);
+    assert_eq!(check("นำกลับครบ"), all);
+    // เอาชื่อออกจากใบที่เป็นภาพตัวแทน: ใบถัดไปขึ้นมาแทน
+    lib.call("unassign_faces", json!({ "faceIds": [all.strip_prefix("face/").unwrap()] }));
+    assert_ne!(check("เอาชื่อใบแรกออก"), all);
+}
+
+#[test]
 fn library_from_v1_upgrades_in_place() {
     // คลังของรุ่น 2.0.0-alpha.1 (schema v1) ที่มีข้อมูลอยู่ ต้องเปิดได้และข้อมูลครบหลังอัปเกรด
     let tmp = tempfile::TempDir::new().unwrap();

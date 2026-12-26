@@ -30,12 +30,21 @@ impl PersonRef {
 }
 
 /// ภาพตัวแทนของบุคคลเป็น path ของ asset: ใบหน้าที่ผู้ใช้เลือก → ใบหน้ายืนยันใบแรก → ใบหน้าตัวอย่างที่นำเข้า
+///
+/// คิดซ้ำทุกแถวของรูป จึงเดินตาม `ix_assignment_person` แล้วหยุดที่ใบแรกที่ยังนับอยู่ — `MIN` บน view ต้องอ่านใบหน้าทุกใบของคนนั้น
+/// ทุกแถว (คนที่มี 5,000 รูป = 0.7 วินาทีต่อหน้า) · ใบหน้าหนึ่งมีคำยืนยันที่มีผลได้แถวเดียว จึงเทียบ view ด้วยรหัสใบหน้าพอ
 pub const PERSON_COVER_SQL: &str = "COALESCE(\
-    'face/' || COALESCE(pe.cover_face_id, (SELECT MIN(v.face_id) FROM v_confirmed v WHERE v.person_id = pe.id)), \
+    'face/' || COALESCE(pe.cover_face_id, (SELECT a.face_id FROM face_assignments a \
+        WHERE a.person_id = pe.id AND a.revoked_at IS NULL \
+          AND EXISTS (SELECT 1 FROM v_confirmed v WHERE v.face_id = a.face_id) ORDER BY a.face_id LIMIT 1)), \
     'sample/' || (SELECT MIN(s.id) FROM person_reference_samples s WHERE s.person_id = pe.id))";
 
 /// เงื่อนไข "รูปนี้มีใบหน้าที่ยืนยันแล้วของ …" เมื่อมองจากแถวรูป (ความหมายเดียวกับ view v_confirmed)
-const CONFIRMED_ON_PHOTO: &str = "FROM faces f JOIN face_assignments a ON a.face_id = f.id AND a.revoked_at IS NULL \
+///
+/// `CROSS JOIN` = บังคับให้อ่านใบหน้าของรูปก่อน: ถ้าให้ SQLite เลือกเอง มันไล่ใบหน้าทุกใบของคนนั้นซ้ำกับทุกรูปในคลัง
+/// (20,000 รูป คนที่ยืนยันแล้ว 200 ใบ = 1.3 วินาทีต่อคำสั่ง · อ่านจากรูปก่อน = 0.016 วินาที)
+const CONFIRMED_ON_PHOTO: &str =
+    "FROM faces f CROSS JOIN face_assignments a ON a.face_id = f.id AND a.revoked_at IS NULL \
                                   WHERE f.photo_revision_id = r.id AND f.status = 'active'";
 /// ใบหน้าที่แจ้งว่าไม่ใช่ใคร "ยังค้างอยู่" เมื่อยังไม่มีคำยืนยันว่าเป็นคนอื่น: ใบที่ยืนยันเป็นคนอื่นแล้ว (เช่นย้ายไปให้เขา — S17)
 /// ไม่มีอะไรให้คืน จึงไม่อยู่ในรายการ "ที่แจ้งว่าไม่ใช่" ของคนเดิม (คำแจ้งยังอยู่ AI ไม่จัดกลับ) — ใช้กับ alias `f` ของ faces
@@ -1408,4 +1417,45 @@ pub fn suggestions(conn: &Connection, text: &str, limit: Option<i64>) -> Result<
         .query_map(params![util::like_pattern(text), n as i64], photo_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(SearchSuggestions { people, events, files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// อ่านผิดลำดับแล้วผลยังถูก แค่ช้าลงตามจำนวนใบหน้าของคนนั้น เทสต์อื่นจึงจับไม่ได้ — นับขั้นที่ SQLite ทำจริง ไม่ใช่เวลา
+    #[test]
+    fn person_lookups_do_not_read_every_face_of_the_person_for_each_photo() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../migrations/0001_init.sql")).unwrap();
+        conn.execute_batch(include_str!("../migrations/0002_faces.sql")).unwrap();
+        // คนเดียวอยู่ในรูปทั้ง 2,000 รูป รูปละหนึ่งใบหน้า ยืนยันแล้วทุกใบ
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TEMP TABLE n AS WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 2000) SELECT i FROM c;
+             INSERT INTO events(id, title, title_key, created_at) VALUES ('e', 'e', 'e', 'x');
+             INSERT INTO persons(id, display_name, name_key, created_at) VALUES ('x', 'x', 'x', 'x');
+             INSERT INTO photos(id, current_revision_id, created_at) SELECT 'p' || i, 'r' || i, 'x' FROM n;
+             INSERT INTO photo_revisions(id, photo_id, size, mtime_ns, created_at) SELECT 'r' || i, 'p' || i, 1, 1, 'x' FROM n;
+             INSERT INTO event_photos(event_id, photo_id) SELECT 'e', 'p' || i FROM n;
+             INSERT INTO faces(id, photo_revision_id, bbox_x, bbox_y, bbox_w, bbox_h, origin, created_at)
+               SELECT 'f' || i, 'r' || i, 0, 0, 1, 1, 'manual', 'x' FROM n;
+             INSERT INTO face_assignments(id, face_id, person_id, decision_origin, operation_id, confirmed_at)
+               SELECT 'a' || i, 'f' || i, 'x', 'user', 'o', 'x' FROM n;",
+        )
+        .unwrap();
+        let steps_per_photo = |sql: &str| {
+            let mut stmt = conn.prepare(sql).unwrap();
+            assert_eq!(stmt.query_map([], |_| Ok(())).unwrap().count(), 2000);
+            stmt.get_status(rusqlite::StatementStatus::VmStep) / 2000
+        };
+        let filter = steps_per_photo(&format!(
+            "SELECT r.id FROM photo_revisions r WHERE EXISTS (SELECT 1 {CONFIRMED_ON_PHOTO} AND a.person_id IN ('x'))"
+        ));
+        assert!(filter < 200, "กรองตามบุคคล: {filter} ขั้นต่อรูป");
+        let cover = steps_per_photo(&format!(
+            "SELECT {PERSON_COVER_SQL} FROM photo_revisions r JOIN persons pe ON pe.id = 'x'"
+        ));
+        assert!(cover < 200, "ภาพตัวแทน: {cover} ขั้นต่อรูป");
+    }
 }
