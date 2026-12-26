@@ -700,7 +700,7 @@ pub(crate) struct Edit {
 
 impl Edit {
     fn load(conn: &Connection, photo_id: &str) -> Result<Option<Edit>> {
-        let Some(stored) = crate::edit::load(conn, photo_id)? else { return Ok(None) };
+        let Some(mut stored) = crate::edit::load(conn, photo_id)? else { return Ok(None) };
         let raw = if stored.settings.from_raw {
             match crate::pair::raw_edit(conn, photo_id)? {
                 crate::pair::RawEdit::Ready(base) => Some(base),
@@ -712,6 +712,10 @@ impl Edit {
         } else {
             None
         };
+        if raw.is_some() {
+            // ค่าเริ่มต้นเพิ่งคิดใหม่ = ค่าแสงที่แต่งไว้เลื่อนตามแล้ว (pair::store_start)
+            stored = crate::edit::load(conn, photo_id)?.unwrap_or(stored);
+        }
         Ok(Some(Edit { settings: stored.settings, raw }))
     }
 }

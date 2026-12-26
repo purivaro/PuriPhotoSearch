@@ -1,260 +1,233 @@
-//! หาค่าสีพื้นฐานของ RAW ที่ทำให้ภาพของแอปใกล้ JPEG ที่ส่งออกจาก Lightroom (DECISIONS ข้อ 35)
+//! หาตารางสีพื้นฐานของ RAW ต่อรุ่นกล้อง ([`puri_core::base_look`] · DECISIONS ข้อ 77) จากรูปที่ส่งออกจาก Lightroom
 //!
 //! ```text
-//! cargo run --release -p puri-core --example lightroom_fit -- <โฟลเดอร์ RAW> <โฟลเดอร์ JPEG จาก Lightroom>
+//! cargo run --release -p puri-core --example lightroom_fit -- <ตารางเริ่มต้น.txt> <รุ่นกล้อง> <ตารางผล.txt> \
+//!     <โฟลเดอร์ RAW> <โฟลเดอร์ JPEG จาก Lightroom> [<โฟลเดอร์ RAW ของงานที่สอง> <โฟลเดอร์ JPEG> …]
 //! ```
 //!
-//! รูปที่ Lightroom ส่งออกพร้อมค่าที่แต่ง (XMP) — ภาพของเราใช้ค่าเดียวกับใน XMP แล้วหา "หน้าตาพื้นฐาน" ที่ใส่บนภาพเชิงเส้นก่อนการแต่ง:
-//! หมุนสีและปรับความอิ่มตามช่วงสี (Oklab ทุก 30°) + คอนทราสต์ของโทน · วัดหลังหักค่าเฉลี่ยของแต่ละรูปออก เพราะแอปปรับค่าแสง/แสงขาว
-//! ของรูปคู่ให้เท่ากับ JPEG อยู่แล้ว (ปรับจริงทุกครั้งที่ลองค่าช้าเกินไป) — ผลจริงทั้งระบบวัดต่อด้วย `lightroom_compare`
-//! · ใช้รูปลำดับคู่หาค่า รูปลำดับคี่ตรวจ (ค่าที่ได้ต้องดีขึ้นกับรูปที่ไม่ได้ใช้หาด้วย) · อ่านไฟล์อย่างเดียว
+//! ภาพของเราใช้ค่าแต่งเดียวกับที่ Lightroom เขียนใน JPEG แล้วหาว่าโทนตั้งต้นต้องเลื่อนสีเท่าไรจึงได้ภาพเดียวกัน (ทำซ้ำ: ล้างด้วยตาราง
+//! ปัจจุบัน → วัดส่วนต่างรายพิกเซล → เฉลี่ยลงช่องของตาราง → เกลี่ยกับช่องข้างเคียง) เริ่มจากตารางที่ให้มา ช่องที่ไม่มีข้อมูลจึงคงค่าเดิม ·
+//! ใช้เฉพาะรูปที่แสงขาวตามกล้องและไม่มี Mask ที่เปลี่ยนแสงหรือสี · ใช้ภาพที่ผู้ใช้ส่งออกเองอย่างเดียว ไม่อ่านไฟล์โปรไฟล์ของ Adobe
+//!
+//! ตรวจก่อนเขียนผล: หาจากครึ่งหนึ่งแล้ววัดกับอีกครึ่ง (แบ่งเป็นช่วงของวัน ไม่ใช่รูปสลับกัน — รูปที่ถ่ายรัวเหมือนกันเกินไป) และหาจากงานอื่น
+//! แล้ววัดกับงานที่ไม่เคยเห็น · อ่านไฟล์ของผู้ใช้อย่างเดียว เขียนเฉพาะตารางผล
 
 use std::path::{Path, PathBuf};
 
 use image::{imageops, RgbImage};
+use puri_core::adjust::{apply_linear, Adjust};
+use puri_core::base_look::{shown, to_lab, Look, Table, CHROMAS, HUES, LIGHTS, NODES};
+use puri_core::masks::Mask;
 use puri_core::pair::{self, Lightroom, RawBase};
 use puri_core::raw::Linear;
 use rayon::prelude::*;
 
-const ANCHORS: usize = 12;
-const EDGE: u32 = 320;
-
-#[derive(Clone)]
-struct Params {
-    hue: [f64; ANCHORS],
-    sat: [f64; ANCHORS],
-    contrast: f64,
-}
-
-impl Params {
-    fn identity() -> Params {
-        Params { hue: [0.0; ANCHORS], sat: [1.0; ANCHORS], contrast: 0.0 }
-    }
-
-    /// ค่าตามมุมสี (องศา) แบบเส้นตรงเป็นช่วงรอบวง
-    fn at(&self, h: f64) -> (f64, f64) {
-        let step = 360.0 / ANCHORS as f64;
-        let x = h.rem_euclid(360.0) / step;
-        let i = x.floor() as usize % ANCHORS;
-        let j = (i + 1) % ANCHORS;
-        let t = x - x.floor();
-        (self.hue[i] * (1.0 - t) + self.hue[j] * t, self.sat[i] * (1.0 - t) + self.sat[j] * t)
-    }
-}
-
-fn to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
-    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-    [
-        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
-    ]
-}
-
-fn from_oklab([ll, a, b]: [f64; 3]) -> [f64; 3] {
-    let l = (ll + 0.3963377774 * a + 0.2158037573 * b).powi(3);
-    let m = (ll - 0.1055613458 * a - 0.0638541728 * b).powi(3);
-    let s = (ll - 0.0894841775 * a - 1.2914855480 * b).powi(3);
-    [
-        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
-    ]
-}
-
-/// หน้าตาพื้นฐานบนภาพเชิงเส้น: หมุนสีและปรับความอิ่มตามมุมสี (ความสว่างเท่าเดิม)
-fn look(img: &Linear, p: &Params) -> Linear {
-    let mut out = img.clone();
-    for px in out.pixels_mut() {
-        let [l, a, b] = to_oklab(px.0.map(f64::from));
-        let c = (a * a + b * b).sqrt();
-        if c < 1e-6 {
-            continue;
-        }
-        let (dh, s) = p.at(b.atan2(a).to_degrees());
-        let h = b.atan2(a) + dh.to_radians();
-        let rgb = from_oklab([l, c * s * h.cos(), c * s * h.sin()]);
-        px.0 = rgb.map(|v| v.clamp(0.0, f64::from(puri_core::raw::HEADROOM)) as f32);
-    }
-    out
-}
-
-/// คอนทราสต์ของโทนบนภาพที่แสดง (สูตรเดียวกับแถบคอนทราสต์ ค่าบวก)
-fn tone(img: &mut RgbImage, k: f64) {
-    if k == 0.0 {
-        return;
-    }
-    for px in img.pixels_mut() {
-        for v in px.0.iter_mut() {
-            let x = f64::from(*v) / 255.0;
-            let y = x + k * (x * x * (3.0 - 2.0 * x) - x);
-            *v = (y.clamp(0.0, 1.0) * 255.0).round() as u8;
-        }
-    }
-}
+/// ด้านยาวของภาพที่ใช้หา (สีของพื้นที่ ไม่ใช่รายละเอียด)
+const EDGE: u32 = 120;
+const ROUNDS: usize = 12;
+/// เกลี่ยส่วนที่เลื่อนจากตารางเริ่มต้นกับช่องข้างเคียงต่อรอบ (รอบท้าย ๆ เกลี่ยน้อยลง)
+const SMOOTH: f64 = 0.3;
+/// น้ำหนักที่ดึงแต่ละช่องให้อยู่กับที่ ต่อรูป — ช่องที่มีพิกเซลน้อยขยับช้า
+const PRIOR: f64 = 30.0;
+/// ส่วนต่างเกินนี้ (ΔE) นับน้ำหนักลดลง: ส่วนที่ Lightroom ลบของหรือขอบภาพที่ไม่ตรงกัน ไม่ใช่เรื่องสี
+const OUTLIER: f64 = 12.0;
 
 struct Photo {
     name: String,
-    /// ภาพเชิงเส้นในกรอบของ JPEG แบบไม่มีหน้าตาพื้นฐาน
+    /// ช่วงของงาน (ใช้แบ่งครึ่ง)
+    index: usize,
     linear: Linear,
-    /// ค่าของ Lightroom ก่อนปรับค่าแสง/แสงขาวให้เท่ากับ JPEG
-    adjust: puri_core::adjust::Adjust,
-    /// L* a* b* ของ JPEG บนภาพย่อครึ่งหนึ่ง (ใช้วัด)
+    adjust: Adjust,
     target: Vec<[f64; 3]>,
 }
 
-fn srgb_lab(lut: &[f64; 256], p: [u8; 3]) -> [f64; 3] {
-    let (r, g, b) = (lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]);
-    let x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
-    let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
-    let z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
-    let f = |t: f64| if t > 216.0 / 24389.0 { t.cbrt() } else { (24389.0 / 27.0 * t + 16.0) / 116.0 };
-    let (fx, fy, fz) = (f(x), f(y), f(z));
-    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+fn labs(img: &RgbImage) -> Vec<[f64; 3]> {
+    img.pixels().map(|p| to_lab(p.0.map(|v| f64::from(v) / 255.0))).collect()
 }
 
-fn lut() -> [f64; 256] {
-    let mut t = [0.0; 256];
-    for (i, v) in t.iter_mut().enumerate() {
-        let c = i as f64 / 255.0;
-        *v = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+fn load(index: usize, raw_dir: &Path, jpeg: &Path, model: &str) -> Option<Photo> {
+    let bytes = std::fs::read(jpeg).ok()?;
+    let xmp = pair::jpeg_xmp(&bytes)?;
+    let lr = Lightroom::from_xmp(&xmp)?;
+    // Mask ที่ปรับแค่พื้นผิว (Texture/Clarity) ไม่เปลี่ยนสีของพื้นที่
+    let recolors = |m: &Mask| Adjust { texture: 0.0, clarity: 0.0, ..m.adjust.clone() } != Adjust::default();
+    let masked = lr.masks.iter().any(recolors) || lr.unsupported.iter().any(|u| u.starts_with("Mask"));
+    if lr.white_balance.is_some() || masked {
+        return None;
     }
-    t
-}
-
-/// ΔE76 เฉลี่ยบนภาพย่อครึ่งหนึ่ง (ลดผลของรายละเอียด/ความคมที่เราทำตามไม่ได้) หลังหักค่าเฉลี่ย L* a* b* ของแต่ละภาพออก
-fn error(photo: &Photo, p: &Params, lut: &[f64; 256]) -> f64 {
-    let lin = look(&photo.linear, p);
-    // แสงสีอย่างเดียว (ไม่คิด Texture/Clarity — มีผลกับรายละเอียด ไม่ใช่สี และช้ามาก)
-    let mut out = puri_core::adjust::apply_linear(&lin, &photo.adjust);
-    tone(&mut out, p.contrast);
-    let (w, h) = (out.width() / 2, out.height() / 2);
-    let small = imageops::resize(&out, w, h, imageops::FilterType::Triangle);
-    let ours: Vec<[f64; 3]> = small.pixels().map(|o| srgb_lab(lut, o.0)).collect();
-    let n = ours.len() as f64;
-    let mean = |v: &[[f64; 3]]| {
-        let mut s = [0.0; 3];
-        for p in v {
-            for c in 0..3 {
-                s[c] += p[c];
-            }
-        }
-        s.map(|x| x / n)
-    };
-    let (mo, mt) = (mean(&ours), mean(&photo.target));
-    ours.iter()
-        .zip(&photo.target)
-        .map(|(o, t)| {
-            let d = [(o[0] - mo[0]) - (t[0] - mt[0]), (o[1] - mo[1]) - (t[1] - mt[1]), (o[2] - mo[2]) - (t[2] - mt[2])];
-            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
-        })
-        .sum::<f64>()
-        / n
-}
-
-fn mean_error(photos: &[&Photo], p: &Params, lut: &[f64; 256]) -> f64 {
-    photos.par_iter().map(|ph| error(ph, p, lut)).sum::<f64>() / photos.len() as f64
-}
-
-fn load(raw_dir: &Path, jpeg: &Path) -> Result<Photo, String> {
-    let bytes = std::fs::read(jpeg).map_err(|e| e.to_string())?;
-    let xmp = pair::jpeg_xmp(&bytes).ok_or("ไม่มี XMP")?;
-    let lr = Lightroom::from_xmp(&xmp).ok_or("ไม่มีค่าของ Lightroom")?;
-    let raw =
-        std::fs::read(raw_dir.join(pair::raw_file_name(&xmp).ok_or("ไม่มีชื่อไฟล์ RAW")?)).map_err(|e| e.to_string())?;
-    let reference = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgb8();
-    let size = reference.dimensions();
-    // ค่าของ Lightroom ล้วน (แสงขาวแปลงเทียบกล้องแล้ว) — ส่วนต่างของค่าเฉลี่ยทั้งภาพหักออกตอนวัด (ดู `error`)
-    let same = pair::start_settings(&raw, Some(&lr), size, None)?;
+    let raw = std::fs::read(raw_dir.join(pair::raw_file_name(&xmp)?)).ok()?;
+    if puri_core::raw::info(&raw).ok()?.model != model {
+        return None;
+    }
+    let reference = image::load_from_memory(&bytes).ok()?.to_rgb8();
+    let same = pair::start_settings(&raw, Some(&lr), reference.dimensions(), None).ok()?;
     let base = RawBase {
         raw_path: PathBuf::new(),
         frame: lr.frame,
-        jpeg: size,
+        jpeg: reference.dimensions(),
         start: same.clone(),
         lens: lr.lens,
         unsupported: vec![],
     };
-    let linear = pair::framed_linear(&raw, &base, &same, EDGE).map_err(|e| e.message)?;
-    let lut = lut();
-    let (w, h) = (linear.width() / 2, linear.height() / 2);
-    let target = imageops::resize(&reference, w, h, imageops::FilterType::Triangle)
-        .pixels()
-        .map(|p| srgb_lab(&lut, p.0))
-        .collect();
-    Ok(Photo {
-        name: jpeg.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-        linear,
-        adjust: same.adjust,
-        target,
-    })
+    let linear = pair::framed_linear(&raw, &base, &Default::default(), EDGE).ok()?;
+    let target = imageops::resize(&reference, linear.width(), linear.height(), imageops::FilterType::Triangle);
+    // แสงสีอย่างเดียว: ความคมและลดนอยส์ไม่เปลี่ยนสีของพื้นที่
+    let adjust = Adjust { sharpen: Default::default(), denoise: Default::default(), ..same.adjust };
+    let name = jpeg.file_stem()?.to_string_lossy().into_owned();
+    Some(Photo { name, index, linear, adjust, target: labs(&target) })
+}
+
+fn render(photo: &Photo, look: &Look) -> Vec<[f64; 3]> {
+    let mut img = photo.linear.clone();
+    look.apply(&mut img);
+    labs(&apply_linear(&img, &photo.adjust))
+}
+
+fn delta(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// ΔE เฉลี่ยรายรูป
+fn errors(photos: &[&Photo], table: &Table) -> Vec<f64> {
+    let look = Look::new(table);
+    photos
+        .par_iter()
+        .map(|p| {
+            let sum: f64 = render(p, &look).iter().zip(&p.target).map(|(a, b)| delta(*a, *b)).sum();
+            sum / p.target.len() as f64
+        })
+        .collect()
+}
+
+fn fit(start: &Table, events: &[Vec<&Photo>]) -> Table {
+    let events: Vec<&Vec<&Photo>> = events.iter().filter(|e| !e.is_empty()).collect();
+    let total = events.iter().map(|e| e.len()).sum::<usize>() as f64;
+    let mut table = start.clone();
+    for round in 0..ROUNDS {
+        let look = Look::new(&table);
+        let mut sum = vec![([0.0f64; 3], 0.0f64); NODES];
+        for event in &events {
+            // งานที่มีรูปน้อยไม่ถูกงานใหญ่กลบ
+            let share = (total / events.len() as f64 / event.len() as f64).sqrt();
+            let parts: Vec<Vec<([f64; 3], f64)>> = event
+                .par_iter()
+                .map(|p| {
+                    let mut acc = vec![([0.0f64; 3], 0.0f64); NODES];
+                    for ((ours, theirs), px) in render(p, &look).iter().zip(&p.target).zip(p.linear.pixels()) {
+                        let trust = OUTLIER / delta(*ours, *theirs).max(OUTLIER);
+                        for (i, w) in Table::weights(to_lab(shown(px.0))) {
+                            for c in 0..3 {
+                                acc[i].0[c] += w * trust * (theirs[c] - ours[c]);
+                            }
+                            acc[i].1 += w * trust;
+                        }
+                    }
+                    acc
+                })
+                .collect();
+            for (s, (e, w)) in parts.iter().flat_map(|p| p.iter().enumerate()) {
+                for c in 0..3 {
+                    sum[s].0[c] += share * e[c];
+                }
+                sum[s].1 += share * w;
+            }
+        }
+        for (d, (e, w)) in table.0.iter_mut().zip(&sum) {
+            for c in 0..3 {
+                d[c] += 0.7 * e[c] / (w + PRIOR * total);
+            }
+        }
+        smooth(&mut table, start, if round + 4 < ROUNDS { SMOOTH } else { SMOOTH / 3.0 });
+    }
+    table
+}
+
+/// เกลี่ยเฉพาะส่วนที่เลื่อนจากตารางเริ่มต้น · สีเทา (ความอิ่ม 0) ทุกเฉดค่าเดียวกันและไม่ติดสี · ดำสนิทคงเดิม
+fn smooth(table: &mut Table, start: &Table, k: f64) {
+    let moved: Vec<[f64; 3]> =
+        table.0.iter().zip(&start.0).map(|(a, b)| std::array::from_fn(|c| a[c] - b[c])).collect();
+    let at = |l: usize, h: usize, c: usize| (l * HUES + h % HUES) * CHROMAS + c;
+    for l in 0..LIGHTS {
+        for h in 0..HUES {
+            for c in 0..CHROMAS {
+                let mut near = vec![at(l, h + 1, c), at(l, h + HUES - 1, c)];
+                near.extend(l.checked_sub(1).map(|l| at(l, h, c)));
+                near.extend((l + 1 < LIGHTS).then(|| at(l + 1, h, c)));
+                near.extend(c.checked_sub(1).map(|c| at(l, h, c)));
+                near.extend((c + 1 < CHROMAS).then(|| at(l, h, c + 1)));
+                for x in 0..3 {
+                    let mean = near.iter().map(|n| moved[*n][x]).sum::<f64>() / near.len() as f64;
+                    table.0[at(l, h, c)][x] = start.0[at(l, h, c)][x] + moved[at(l, h, c)][x] * (1.0 - k) + mean * k;
+                }
+            }
+        }
+        let gray = (0..HUES).map(|h| table.0[at(l, h, 0)][0]).sum::<f64>() / HUES as f64;
+        for h in 0..HUES {
+            table.0[at(l, h, 0)] = [gray, 0.0, 0.0];
+        }
+    }
+    table.0[..HUES * CHROMAS].fill([0.0; 3]);
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (raw_dir, jpeg_dir) = (Path::new(&args[0]), Path::new(&args[1]));
-    let mut jpegs: Vec<PathBuf> = std::fs::read_dir(jpeg_dir)
-        .expect("อ่านโฟลเดอร์ไม่ได้")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("jpg")))
-        .collect();
-    jpegs.sort();
-    // หาค่าจากภาพที่ยังไม่มีหน้าตาพื้นฐาน
+    if args.len() < 5 || args.len().is_multiple_of(2) {
+        eprintln!("ใช้: lightroom_fit <ตารางเริ่มต้น.txt> <รุ่นกล้อง> <ตารางผล.txt> <โฟลเดอร์ RAW> <โฟลเดอร์ JPEG> …");
+        std::process::exit(2);
+    }
+    let start =
+        Table::parse(&std::fs::read_to_string(&args[0]).expect("อ่านตารางเริ่มต้นไม่ได้")).expect("ตารางเริ่มต้นผิดรูปแบบ");
     puri_core::raw::BASE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
-    let photos: Vec<Photo> =
-        jpegs.par_iter().filter_map(|j| load(raw_dir, j).map_err(|e| eprintln!("{}: {e}", j.display())).ok()).collect();
-    let train: Vec<&Photo> = photos.iter().step_by(2).collect();
-    let test: Vec<&Photo> = photos.iter().skip(1).step_by(2).collect();
-    let lut = lut();
-    println!("รูป {} (หาค่า {} · ตรวจ {})", photos.len(), train.len(), test.len());
-
-    let mut p = Params::identity();
-    let regular = |p: &Params| {
-        // กันค่าที่เกินจริงจากรูปชุดเดียว: หมุนสีเกิน ±15° หรือความอิ่มเกิน ±30% ถูกลงโทษ
-        p.hue.iter().map(|h| (h / 15.0).powi(2)).sum::<f64>() * 0.02
-            + p.sat.iter().map(|s| ((s - 1.0) / 0.3).powi(2)).sum::<f64>() * 0.02
-    };
-    let objective = |p: &Params| mean_error(&train, p, &lut) + regular(p);
-    let mut best = objective(&p);
-    println!("ก่อนหา: ชุดหาค่า ΔE {:.3} · ชุดตรวจ ΔE {:.3}", mean_error(&train, &p, &lut), mean_error(&test, &p, &lut));
-    let mut steps = (4.0, 0.08, 0.06);
-    for round in 0..4 {
-        let mut improved = true;
-        while improved {
-            improved = false;
-            for k in 0..(ANCHORS * 2 + 1) {
-                for dir in [-1.0, 1.0] {
-                    let mut q = p.clone();
-                    match k {
-                        k if k < ANCHORS => q.hue[k] += dir * steps.0,
-                        k if k < ANCHORS * 2 => q.sat[k - ANCHORS] = (q.sat[k - ANCHORS] + dir * steps.1).max(0.3),
-                        _ => q.contrast = (q.contrast + dir * steps.2).clamp(-0.5, 0.8),
-                    }
-                    let e = objective(&q);
-                    if e < best - 1e-5 {
-                        (p, best, improved) = (q, e, true);
-                    }
-                }
-            }
-        }
-        println!(
-            "รอบ {round}: ชุดหาค่า ΔE {:.3} · ชุดตรวจ ΔE {:.3}",
-            mean_error(&train, &p, &lut),
-            mean_error(&test, &p, &lut)
-        );
-        steps = (steps.0 / 2.0, steps.1 / 2.0, steps.2 / 2.0);
-    }
-    println!("\nมุมสี (Oklab องศา) | หมุนสี | ความอิ่ม");
-    for i in 0..ANCHORS {
-        println!("{:>3}° | {:+.1}° | ×{:.3}", i * 360 / ANCHORS, p.hue[i], p.sat[i]);
-    }
-    println!("คอนทราสต์ของโทน {:+.3}", p.contrast);
-    let per: Vec<(String, f64, f64)> = photos
-        .par_iter()
-        .map(|ph| (ph.name.clone(), error(ph, &Params::identity(), &lut), error(ph, &p, &lut)))
+    let events: Vec<Vec<Photo>> = args[3..]
+        .chunks(2)
+        .map(|dirs| {
+            let mut jpegs: Vec<PathBuf> = std::fs::read_dir(&dirs[1])
+                .expect("อ่านโฟลเดอร์ JPEG ไม่ได้")
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("jpg")))
+                .collect();
+            jpegs.sort();
+            jpegs.par_iter().enumerate().filter_map(|(i, j)| load(i, Path::new(&dirs[0]), j, &args[1])).collect()
+        })
         .collect();
-    let worse = per.iter().filter(|(_, a, b)| b > a).count();
-    println!("รูปที่แย่ลง {worse} จาก {}", per.len());
-    println!("HUE = {:?}\nSAT = {:?}\nCONTRAST = {}", p.hue, p.sat, p.contrast);
+    let report = |name: &str, photos: &[&Photo], table: &Table| {
+        let (a, b) = (errors(photos, &start), errors(photos, table));
+        let mean = |e: &[f64]| e.iter().sum::<f64>() / e.len().max(1) as f64;
+        let mut worst: Vec<usize> = (0..photos.len()).collect();
+        worst.sort_by(|x, y| b[*y].total_cmp(&b[*x]));
+        let worst: Vec<String> =
+            worst.iter().take(4).map(|i| format!("{} {:.1} → {:.1}", photos[*i].name, a[*i], b[*i])).collect();
+        println!("{name}: {} รูป · ΔE {:.2} → {:.2} · แย่สุด {}", photos.len(), mean(&a), mean(&b), worst.join(", "));
+    };
+    // แบ่งเป็น 12 ช่วงของงาน สลับช่วงหา/ช่วงตรวจ
+    let half = |event: &'_ [Photo], side: usize| -> Vec<usize> {
+        let block = (event.last().map_or(0, |p| p.index) / 12).max(1);
+        (0..event.len()).filter(|i| event[*i].index / block % 2 == side).collect()
+    };
+    let pick = |side: usize| -> Vec<Vec<&Photo>> {
+        events.iter().map(|e| half(e, side).into_iter().map(|i| &e[i]).collect()).collect()
+    };
+    let (train, test) = (pick(0), pick(1));
+    let table = fit(&start, &train);
+    for (n, photos) in test.iter().enumerate() {
+        report(&format!("หาจากครึ่งหนึ่ง วัดอีกครึ่งของงาน {}", n + 1), photos, &table);
+    }
+    if events.len() > 1 {
+        for (n, event) in events.iter().enumerate() {
+            let others =
+                events.iter().enumerate().filter(|(m, _)| *m != n).map(|(_, e)| e.iter().collect()).collect::<Vec<_>>();
+            report(&format!("หาจากงานอื่น วัดงาน {}", n + 1), &event.iter().collect::<Vec<_>>(), &fit(&start, &others));
+        }
+    }
+    let all: Vec<Vec<&Photo>> = events.iter().map(|e| e.iter().collect()).collect();
+    let table = fit(&start, &all);
+    let count: usize = all.iter().map(|e| e.len()).sum();
+    let header = format!(
+        "# สีพื้นฐานของ RAW: {} — หาด้วย examples/lightroom_fit.rs จากรูป RAW + ภาพส่งออกจาก Lightroom {count} รูป {} งาน (DECISIONS ข้อ 77)\n\
+         # บรรทัดละช่อง: ส่วนต่าง L* a* b* x100 · ลำดับ ความสว่าง {LIGHTS} x เฉด {HUES} x ความอิ่ม {CHROMAS}\n",
+        args[1],
+        events.len()
+    );
+    std::fs::write(&args[2], header + &table.format()).expect("เขียนตารางผลไม่ได้");
+    println!("เขียน {} จากทั้งหมด {count} รูป", args[2]);
 }

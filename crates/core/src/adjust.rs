@@ -806,7 +806,7 @@ pub fn neutral_white_balance(rgb: [f64; 3], profile: Profile) -> (f64, f64) {
     (t * 100.0, ti * 100.0)
 }
 
-fn to_linear(v: f64) -> f64 {
+pub(crate) fn to_linear(v: f64) -> f64 {
     if v <= 0.04045 {
         v / 12.92
     } else {
@@ -814,7 +814,7 @@ fn to_linear(v: f64) -> f64 {
     }
 }
 
-fn to_srgb(v: f64) -> f64 {
+pub(crate) fn to_srgb(v: f64) -> f64 {
     if v <= 0.003_130_8 {
         v * 12.92
     } else {

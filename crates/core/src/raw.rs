@@ -32,56 +32,9 @@ pub const HEADROOM: f32 = 2.0;
 /// 1.1 เท่าได้ความอิ่มสีเท่ากล้อง (วัดได้ 0.99 เท่า — Sony ILCE-7CM2 30 ไฟล์ + Panasonic DC-S5 49 ไฟล์)
 const SATURATION: f32 = 1.1;
 
-/// หน้าตาพื้นฐานแบบ Adobe Portrait ของ Lumix DC-S5 (DECISIONS ข้อ 35): หมุนสีและปรับความอิ่มตามมุมสี Oklab ทุก 30°
-/// (0°, 30°, … 330°) ความสว่างเท่าเดิม · หาค่าด้วย `examples/lightroom_fit.rs` จากรูปที่ Lightroom ส่งออก 61 รูป (Adobe Portrait +
-/// preset "Bright and Nature 85" · ใช้รูปครึ่งหนึ่งหาค่า อีกครึ่งตรวจ) · เทียบทั้งระบบด้วย `examples/lightroom_compare.rs`:
-/// ΔE 4.9 → 3.8 ไม่มีรูปที่แย่ลง — ผิวและจีวรของเราเหลืองกว่า Lightroom จึงหมุนช่วงส้ม/เหลืองไปทางแดง · เขียวและฟ้าของเราอิ่มกว่า จึงลดลง
-const LOOK_HUE: [f64; 12] = [2.0, -0.5, -8.0, -7.5, 4.5, 0.5, -1.0, -1.5, -4.0, -4.0, -1.0, 2.0];
-const LOOK_SAT: [f64; 12] = [0.93, 0.78, 1.0, 0.82, 0.74, 0.87, 0.93, 0.91, 0.75, 0.74, 0.82, 0.89];
-
-/// รุ่นกล้องที่ใช้หน้าตาพื้นฐานข้างบน — ค่าหาจากกล้องรุ่นนี้รุ่นเดียว (ชื่อตาม rawler) · Sony ILCE-7CM2 ลองแล้วห่างจาก Lightroom มากขึ้น
-pub(crate) fn has_portrait_look(make: &str, model: &str) -> bool {
-    make == "Panasonic" && model == "DC-S5"
-}
-
-/// ปิดหน้าตาพื้นฐาน — สำหรับเครื่องมือหาค่า (`examples/lightroom_fit.rs`) เท่านั้น
+/// ปิดสีพื้นฐานของกล้อง ([`crate::base_look`]) — สำหรับเครื่องมือหาค่า (`examples/lightroom_fit.rs`) เท่านั้น
 #[doc(hidden)]
 pub static BASE_LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-fn portrait_look(rgb: &mut [f32]) {
-    use rayon::prelude::*;
-    rgb.par_chunks_exact_mut(3).for_each(|px| {
-        let [r, g, b] = [px[0], px[1], px[2]].map(f64::from);
-        let l_ = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-        let m_ = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-        let s_ = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-        let ll = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
-        let a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
-        let bb = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
-        let chroma = (a * a + bb * bb).sqrt();
-        if chroma < 1e-6 {
-            return;
-        }
-        let hue = bb.atan2(a);
-        let x = hue.to_degrees().rem_euclid(360.0) / 30.0;
-        let (i, t) = (x.floor() as usize % 12, x - x.floor());
-        let j = (i + 1) % 12;
-        let turn = (LOOK_HUE[i] * (1.0 - t) + LOOK_HUE[j] * t).to_radians();
-        let c = chroma * (LOOK_SAT[i] * (1.0 - t) + LOOK_SAT[j] * t);
-        let (a, bb) = (c * (hue + turn).cos(), c * (hue + turn).sin());
-        let l3 = (ll + 0.3963377774 * a + 0.2158037573 * bb).powi(3);
-        let m3 = (ll - 0.1055613458 * a - 0.0638541728 * bb).powi(3);
-        let s3 = (ll - 0.0894841775 * a - 1.2914855480 * bb).powi(3);
-        let out = [
-            4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
-            -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
-            -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3,
-        ];
-        for (p, v) in px.iter_mut().zip(out) {
-            *p = (v as f32).clamp(0.0, HEADROOM);
-        }
-    });
-}
 
 pub fn is_raw_ext(ext: &str) -> bool {
     EXTS.contains(&ext.to_ascii_lowercase().as_str())
@@ -157,12 +110,12 @@ fn shot_of(md: &RawMetadata) -> Shot {
 }
 
 impl RawInfo {
-    fn new(raw: &RawImage, md: RawMetadata) -> RawInfo {
+    fn new(raw: &RawImage, md: RawMetadata, sensor: &Sensor) -> RawInfo {
         let exif = exif_of(&md, orientation_of(raw));
         let (w, h) = cropped_dims(raw);
         let (w, h) = if exif.orientation >= 5 { (h, w) } else { (w, h) };
         let shot = shot_of(&md);
-        let white_xy = white_of(raw);
+        let white_xy = white_of(raw, sensor.white);
         RawInfo { width: w as u32, height: h as u32, exif, make: md.make, model: md.model, shot, white_xy, lens: None }
     }
 
@@ -285,11 +238,10 @@ fn orientation_of(raw: &RawImage) -> u8 {
 
 /// จุดขาวของแสงตามกล้อง: สีที่เซนเซอร์เห็นของวัตถุสีเทาใต้แสงนั้น (ส่วนกลับของตัวคูณสมดุลแสงขาว) แปลงเป็น XYZ
 /// ด้วยเมทริกซ์สีของกล้อง (แบบเดียวกับ AsShotNeutral ของ DNG — ใช้เมทริกซ์ของแสง D65 ตัวเดียว จึงเป็นค่าโดยประมาณ)
-fn white_of(raw: &RawImage) -> Option<[f64; 2]> {
-    let c = raw.wb_coeffs;
-    // ตัวคูณ 1 ทุกช่อง = กล้องปรับสมดุลแสงขาวมาในข้อมูลแล้ว (เช่น RAW ขนาด M ของ Sony) — ไม่รู้แสงจริง
-    let unit = c[..3].iter().all(|v| (v - 1.0).abs() < 1e-6);
-    if unit || !c[..3].iter().all(|v| v.is_finite() && *v > 0.0) {
+fn white_of(raw: &RawImage, c: [f32; 3]) -> Option<[f64; 2]> {
+    // ตัวคูณ 1 ทุกช่อง = กล้องปรับสมดุลแสงขาวมาในข้อมูลแล้ว — ไม่รู้แสงจริง
+    let unit = c.iter().all(|v| (v - 1.0).abs() < 1e-6);
+    if unit || !c.iter().all(|v| v.is_finite() && *v > 0.0) {
         return None;
     }
     let neutral = [c[1] / c[0], 1.0, c[1] / c[2]];
@@ -316,7 +268,8 @@ pub fn info(bytes: &[u8]) -> Result<RawInfo> {
     let params = RawDecodeParams::default();
     let raw = decoder.raw_image(&src, &params, true).map_err(raw_error)?;
     let md = decoder.raw_metadata(&src, &params).map_err(raw_error)?;
-    Ok(RawInfo::new(&raw, md).with_lens(bytes))
+    let sensor = Sensor::of(&raw, &md, bytes);
+    Ok(RawInfo::new(&raw, md, &sensor).with_lens(bytes))
 }
 
 /// ล้างภาพ RAW ให้ด้านยาวอย่างน้อย `min_edge` (หรือเต็มขนาดถ้าภาพเล็กกว่า) — คืนภาพเชิงเส้นที่ตั้งตรงแล้ว และข้อมูลของไฟล์
@@ -327,12 +280,12 @@ pub fn develop(bytes: &[u8], min_edge: u32) -> Result<(Linear, RawInfo)> {
     let params = RawDecodeParams::default();
     let raw = decoder.raw_image(&src, &params, false).map_err(raw_error)?;
     let md = decoder.raw_metadata(&src, &params).map_err(raw_error)?;
-    let info = RawInfo::new(&raw, md).with_lens(bytes);
+    let sensor = Sensor::of(&raw, &md, bytes);
+    let info = RawInfo::new(&raw, md, &sensor).with_lens(bytes);
     let (cw, ch) = cropped_dims(&raw);
     let half = (min_edge as usize) * 2 <= cw.max(ch);
-    let to_rgb = CameraToRgb::new(&raw);
-    let linear_raw = matches!(raw.photometric, RawPhotometricInterpretation::LinearRaw) && raw.cpp == 3;
-    let (camera, w, h) = match (half, is_bayer_rgb(&raw), linear_raw) {
+    let to_rgb = CameraToRgb::new(&raw, &sensor);
+    let (camera, w, h) = match (half, is_bayer_rgb(&raw), is_linear_rgb(&raw)) {
         (true, true, _) => superpixel(raw)?,
         (true, _, true) => binned_linear(raw)?,
         _ => full(&raw)?,
@@ -341,8 +294,10 @@ pub fn develop(bytes: &[u8], min_edge: u32) -> Result<(Linear, RawInfo)> {
     for c in &camera {
         out.extend_from_slice(&to_rgb.apply(*c));
     }
-    if BASE_LOOK.load(std::sync::atomic::Ordering::Relaxed) && has_portrait_look(&info.make, &info.model) {
-        portrait_look(&mut out);
+    if BASE_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(look) = crate::base_look::Look::of(&info.make, &info.model) {
+            look.apply(&mut out);
+        }
     }
     let mut img = DynamicImage::ImageRgb32F(
         Linear::from_raw(w as u32, h as u32, out).ok_or_else(|| AppError::internal("ขนาดภาพ RAW ไม่ตรงกับข้อมูล"))?,
@@ -351,6 +306,10 @@ pub fn develop(bytes: &[u8], min_edge: u32) -> Result<(Linear, RawInfo)> {
         img.apply_orientation(o);
     }
     Ok((img.into_rgb32f(), info))
+}
+
+fn is_linear_rgb(raw: &RawImage) -> bool {
+    matches!(raw.photometric, RawPhotometricInterpretation::LinearRaw) && raw.cpp == 3
 }
 
 fn is_bayer_rgb(raw: &RawImage) -> bool {
@@ -407,24 +366,55 @@ fn superpixel(mut raw: RawImage) -> Result<(Vec<[f32; 3]>, usize, usize)> {
     Ok((out, w2, h2))
 }
 
+/// วิธีอ่านค่าจากเซนเซอร์ของไฟล์หนึ่ง — กล้องที่ข้อมูลในไฟล์บอกไม่ครบใช้ค่าที่วัดจากไฟล์จริง (DECISIONS ข้อ 77)
+#[derive(Debug, PartialEq)]
+struct Sensor {
+    /// ตัวคูณสมดุลแสงขาวที่ต้องใช้กับข้อมูลในไฟล์ (เทียบกับเขียว)
+    wb: [f32; 3],
+    /// ตัวคูณของแสงตามที่กล้องบันทึก (เท่ากับ `wb` ยกเว้นกล้องคูณมาในข้อมูลบางส่วนแล้ว)
+    white: [f32; 3],
+    /// ค่าของช่องเขียวเมื่อเต็มเซนเซอร์จริง เทียบกับระดับขาวของ rawler
+    clip: f32,
+    /// ตัวคูณความสว่าง
+    gain: f32,
+}
+
+impl Sensor {
+    fn of(raw: &RawImage, md: &RawMetadata, bytes: &[u8]) -> Sensor {
+        let [r, g, b, _] = raw.wb_coeffs;
+        let known = r.is_finite() && g.is_finite() && b.is_finite() && g > 0.0;
+        let wb = if known { [r / g, 1.0, b / g] } else { [1.0; 3] };
+        let sensor = Sensor { wb, white: wb, clip: 1.0, gain: 1.0 };
+        if (md.make.as_str(), md.model.as_str()) != ("Sony", "ILCE-7CM2") {
+            return sensor;
+        }
+        // ISO ต่ำกว่า 100: เซนเซอร์รับแสงแบบ ISO 100 แล้วกล้องลดความสว่างทีหลัง ข้อมูลในไฟล์จึงสว่างเกินตามอัตราส่วน
+        let gain = md.exif.iso_speed_ratings.map_or(1.0, |iso| (f32::from(iso) / 100.0).clamp(0.5, 1.0));
+        if !is_linear_rgb(raw) {
+            return Sensor { clip: 1.069, gain, ..sensor };
+        }
+        // ไฟล์แบบลดขนาด: กล้องคูณสมดุลแสงขาวอัตโนมัติมาแล้ว ([`crate::sony`]) · ส่วนที่ขาวล้น แดงกับน้ำเงินค้างที่ 1.25 เขียว 1.13–1.25
+        // · หลังแก้แสงขาวแล้วทุกไฟล์มืดกว่าภาพของ Lightroom เท่ากันราว 7%
+        let (wb, white) = crate::sony::white_balance(bytes)
+            .map_or((wb, wb), |w| (std::array::from_fn(|c| w.shot[c] / w.auto[c]), w.shot));
+        Sensor { wb, white, clip: 1.15, gain: gain * 1.07 }
+    }
+}
+
 /// สมดุลแสงขาวตามกล้อง + เมทริกซ์สีของกล้อง → sRGB เชิงเส้น พร้อมจัดการส่วนที่เต็มเซนเซอร์
 struct CameraToRgb {
     wb: [f32; 3],
     cam2rgb: [[f32; 3]; 3],
+    clip: f32,
+    gain: f32,
 }
 
 impl CameraToRgb {
-    fn new(raw: &RawImage) -> CameraToRgb {
-        let coeffs = raw.wb_coeffs;
-        let wb = if coeffs[0].is_finite() && coeffs[1].is_finite() && coeffs[2].is_finite() && coeffs[1] > 0.0 {
-            [coeffs[0] / coeffs[1], 1.0, coeffs[2] / coeffs[1]]
-        } else {
-            [1.0; 3]
-        };
+    fn new(raw: &RawImage, sensor: &Sensor) -> CameraToRgb {
         let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let xyz2cam = Self::xyz_to_camera(raw).unwrap_or(identity);
         let rgb2cam = matrix::normalize(matrix::multiply(&xyz2cam, &SRGB_TO_XYZ_D65));
-        CameraToRgb { wb, cam2rgb: matrix::pseudo_inverse(rgb2cam) }
+        CameraToRgb { wb: sensor.wb, cam2rgb: matrix::pseudo_inverse(rgb2cam), clip: sensor.clip, gain: sensor.gain }
     }
 
     /// เมทริกซ์ XYZ → กล้อง ของแสง D65 (แปลงจากแสงอื่นด้วย Bradford ถ้ากล้องมีแต่แสงอื่น) — ไม่มีเลย = None
@@ -446,7 +436,7 @@ impl CameraToRgb {
     fn apply(&self, c: [f32; 3]) -> [f32; 3] {
         let u = [c[0] * self.wb[0], c[1] * self.wb[1], c[2] * self.wb[2]];
         // ช่องเขียว (ตัวคูณต่ำสุด) เต็มเซนเซอร์: สีจริงไม่รู้แล้ว — ค่อย ๆ เปลี่ยนเป็นสีกลางที่ความสว่างของช่องที่สว่างที่สุด
-        let t = ((c[1] - 0.95) / (0.995 - 0.95)).clamp(0.0, 1.0);
+        let t = ((c[1] / self.clip - 0.95) / (0.995 - 0.95)).clamp(0.0, 1.0);
         let t = t * t * (3.0 - 2.0 * t);
         let u = if t > 0.0 {
             let l = u[0].max(u[1]).max(u[2]);
@@ -461,7 +451,7 @@ impl CameraToRgb {
             m[2][0] * u[0] + m[2][1] * u[1] + m[2][2] * u[2],
         ];
         let y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-        rgb.map(|v| (y + (v - y) * SATURATION).clamp(0.0, HEADROOM))
+        rgb.map(|v| (y + (v - y) * SATURATION).clamp(0.0, HEADROOM) * self.gain)
     }
 }
 
@@ -667,8 +657,7 @@ mod tests {
         let i = info(&dng).unwrap();
         assert_eq!((i.width, i.height, i.make.as_str()), (96, 64, "Puri"));
         assert_eq!(i.exif.taken_at_local.as_deref(), Some("2026-11-21T10:20:30"));
-        // เต็มขนาด (demosaic): สีเทากลางเป็นกลางและสว่างเท่าเดิม · สีส้มยังเป็นส้ม
-        // (หน้าตาแบบ Adobe Portrait หมุนส้มไปทางแดงและลดความอิ่มเล็กน้อย — DECISIONS ข้อ 35)
+        // เต็มขนาด (demosaic): สีเทากลางเป็นกลางและสว่างเท่าเดิม · สีส้มยังเป็นส้ม (กล้องทดสอบไม่มีสีพื้นฐานของรุ่น)
         let (full, _) = develop(&dng, u32::MAX).unwrap();
         assert_eq!(full.dimensions(), (96, 64));
         let gray = full.get_pixel(80, 48).0;
@@ -706,35 +695,6 @@ mod tests {
     }
 
     #[test]
-    fn the_portrait_look_turns_orange_toward_red_and_only_for_the_camera_it_was_fitted_on() {
-        assert!(has_portrait_look("Panasonic", "DC-S5"));
-        assert!(!has_portrait_look("Panasonic", "DC-S5M2") && !has_portrait_look("Sony", "ILCE-7CM2"));
-        assert!(!has_portrait_look("Puri", "Test"), "DNG ทดสอบไม่โดน");
-        let oklab = |p: &[f32]| {
-            let [r, g, b] = [p[0], p[1], p[2]].map(f64::from);
-            let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-            let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-            let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-            let (a, bb) = (
-                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
-            );
-            (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, bb.atan2(a).to_degrees())
-        };
-        let before = [0.6f32, 0.3, 0.1, 0.3, 0.3, 0.3];
-        let mut after = before;
-        portrait_look(&mut after);
-        let ((l0, h0), (l1, h1)) = (oklab(&before[..3]), oklab(&after[..3]));
-        assert!((l0 - l1).abs() < 1e-5, "ความสว่างเท่าเดิม {l0} {l1}");
-        assert!(h1 < h0 - 5.0, "ส้มหมุนไปทางแดง {h0:.1}° → {h1:.1}°");
-        assert!(
-            after[3..].iter().zip(&before[3..]).all(|(a, b)| (a - b).abs() < 1e-6),
-            "สีเทาไม่เปลี่ยน {:?}",
-            &after[3..]
-        );
-    }
-
-    #[test]
     fn exported_jpeg_keeps_the_date_and_camera_and_stands_upright() {
         let dng = test_dng(&scene(), 6, "2026:11:21 10:20:30");
         let out = crate::media::export_jpeg(&dng, crate::media::Fit::Original, None, None).unwrap();
@@ -746,5 +706,33 @@ mod tests {
         let fields = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(&out)).unwrap();
         let make = fields.get_field(exif::Tag::Make, exif::In::PRIMARY).unwrap();
         assert_eq!(make.display_value().to_string(), "\"Puri\"");
+    }
+
+    /// ค่าที่วัดจากไฟล์จริงของ Sony ILCE-7CM2 ใช้กับรุ่นนั้นเท่านั้น (DECISIONS ข้อ 77)
+    #[test]
+    fn sony_a7c2_low_iso_and_real_saturation() {
+        let file = test_dng(&Linear::from_pixel(16, 16, Rgb([0.2, 0.2, 0.2])), 1, "2026:12:27 10:00:00");
+        let src = RawSource::new_from_slice(&file);
+        let decoder = rawler::get_decoder(&src).unwrap();
+        let params = RawDecodeParams::default();
+        let raw = decoder.raw_image(&src, &params, true).unwrap();
+        let mut md = decoder.raw_metadata(&src, &params).unwrap();
+        md.exif.iso_speed_ratings = Some(50);
+        let other = Sensor::of(&raw, &md, &file);
+        assert_eq!((other.clip, other.gain), (1.0, 1.0));
+        assert!((other.wb[0] - 2.0).abs() < 0.01 && other.wb == other.white, "{other:?}");
+        (md.make, md.model) = ("Sony".into(), "ILCE-7CM2".into());
+        for (iso, gain) in [(Some(50), 0.5), (Some(80), 0.8), (Some(100), 1.0), (Some(6400), 1.0), (None, 1.0)] {
+            md.exif.iso_speed_ratings = iso;
+            assert_eq!(Sensor::of(&raw, &md, &file), Sensor { clip: 1.069, gain, ..Sensor::of(&raw, &md, &file) });
+        }
+        // เขียวที่ระดับขาวของ rawler ยังไม่เต็มเซนเซอร์: สีสดยังเป็นสี · เต็มจริงแล้วเป็นสีกลาง
+        md.exif.iso_speed_ratings = Some(100);
+        let to_rgb = CameraToRgb::new(&raw, &Sensor::of(&raw, &md, &file));
+        let spread = |c: [f32; 3]| {
+            let v = to_rgb.apply(c);
+            v[0].max(v[1]).max(v[2]) - v[0].min(v[1]).min(v[2])
+        };
+        assert!(spread([0.2, 1.0, 0.2]) > 0.5 && spread([0.2, 1.07, 0.2]) < 0.05);
     }
 }

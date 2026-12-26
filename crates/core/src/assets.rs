@@ -69,6 +69,42 @@ pub fn resolve(app: &App, request_path: &str) -> Result<Asset> {
     }
 }
 
+/// รุ่นของสีที่ล้างจาก RAW — เปลี่ยนวิธีล้างจนสีของภาพเปลี่ยนเมื่อไร เพิ่มเลขนี้ (คู่กับ `START_VERSION` ของ pair.rs)
+/// · 2 = สีพื้นฐานต่อรุ่นกล้อง (DECISIONS ข้อ 77)
+const RAW_COLORS: &str = "raw-colors-2";
+
+/// ภาพใน cache ที่สร้างจาก RAW ด้วยสีรุ่นก่อน (DECISIONS ข้อ 77) — เรียกครั้งเดียวตอนเปิดคลัง ก่อนเสิร์ฟภาพใด ๆ
+/// · ภาพที่ใช้แต่งต่อ (ภาพตั้งต้นของ RAW คู่ ฉากหลังและส่วนที่เติมไว้) ลบทิ้ง: ปะลงบนภาพสีใหม่แล้วเห็นรอยต่อ
+/// · ภาพที่แสดง (ภาพย่อ ตัวดูภาพ ภาพที่แต่งแล้ว) ยังเก็บไว้: ไฟล์ที่เก่ากว่าไฟล์ [`RAW_COLORS`] ถูกสร้างใหม่ตอนขอดู ([`outdated`])
+///   ถ้าสร้างไม่ได้ (ไดรฟ์ไม่ได้ต่อ) ยังแสดงภาพเดิม
+pub(crate) fn refresh_raw_colors(conn: &rusqlite::Connection, cache_dir: &Path) -> Result<()> {
+    let marker = cache_dir.join(RAW_COLORS);
+    if marker.exists() {
+        return Ok(());
+    }
+    let mut stmt = conn
+        .prepare("SELECT r.id, l.filename FROM photo_revisions r JOIN photo_locations l ON l.photo_id = r.photo_id")?;
+    let raw: std::collections::HashSet<String> = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .filter_map(|row| row.ok().filter(|(_, name)| crate::raw::is_raw_path(Path::new(name))).map(|(id, _)| id))
+        .collect();
+    let files = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    for path in files(cache_dir.join("raw")).chain(files(cache_dir.join("subject")).flat_map(files)) {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let filled = name.find("-fill").or(name.find("-rm-")).is_some_and(|at| raw.contains(&name[..at]));
+        if name.ends_with("-frame") || name.ends_with("-raw") || filled {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    media::write_cache_file(&marker, b"")
+}
+
+/// ไฟล์ใน cache สร้างก่อนสีของ RAW เปลี่ยน (ดูจากเวลาของไฟล์ — ใช้กับภาพที่มาจาก RAW เท่านั้น)
+fn outdated(cache_dir: &Path, file: &Path) -> bool {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((time(&cache_dir.join(RAW_COLORS)), time(file)), (Some(since), Some(made)) if made < since)
+}
+
 fn original(app: &App, photo_id: &str) -> Result<Asset> {
     file_or_raw(app, photo_id, RawView::Base)
 }
@@ -106,22 +142,26 @@ fn raw_view(app: &App, photo_id: &str, path: &Path, view: RawView) -> Result<Ass
         let name = if view == RawView::Base { "view" } else { "start" };
         app.cache_dir.join("raw").join(format!("{revision_id}-{name}.jpg"))
     };
-    if let Ok(bytes) = std::fs::read(file(view)) {
-        return Ok(jpeg(bytes));
+    let current = |view: RawView| file(view).is_file() && !outdated(&app.cache_dir, &file(view));
+    if current(view) {
+        if let Ok(bytes) = std::fs::read(file(view)) {
+            return Ok(jpeg(bytes));
+        }
     }
     let original = match media::read_file(path) {
         Ok(bytes) => bytes,
-        // ต้นฉบับไม่พร้อม (ไดรฟ์ไม่ได้ต่อ): รูปที่เคยเปิดดูก่อนมีค่าตั้งต้น (ข้อ 50) มีแต่ภาพตั้งต้นใน cache —
-        // แสดงภาพนั้นแทนเหมือนที่เคยแสดง (ไม่เก็บเป็นภาพที่ค่าตั้งต้น ต่อไดรฟ์แล้วจึงสร้างของจริง)
+        // ต้นฉบับไม่พร้อม (ไดรฟ์ไม่ได้ต่อ): แสดงภาพที่สร้างด้วยสีรุ่นก่อน · รูปที่เคยเปิดดูก่อนมีค่าตั้งต้น (ข้อ 50)
+        // มีแต่ภาพตั้งต้นใน cache — แสดงภาพนั้นแทนเหมือนที่เคยแสดง (ไม่เก็บเป็นภาพที่ค่าตั้งต้น ต่อไดรฟ์แล้วจึงสร้างของจริง)
         Err(_) => {
-            return std::fs::read(file(RawView::Base)).map(jpeg).map_err(|_| AppError::source_unavailable());
+            let kept = std::fs::read(file(view)).or_else(|_| std::fs::read(file(RawView::Base)));
+            return kept.map(jpeg).map_err(|_| AppError::source_unavailable());
         }
     };
     let (base, start) = crate::raw::start_views(&original, crate::edit::VIEW_EDGE)?;
     let mut wanted = None;
     for (kind, img) in [(RawView::Base, base), (RawView::Start, start)] {
         // ภาพตั้งต้นที่เก็บไว้แล้วไม่เขียนทับ (ตัวอย่างสดของหน้าแต่งภาพที่เปิดอยู่ใช้ไฟล์นั้น)
-        if kind != view && file(kind).is_file() {
+        if kind != view && current(kind) {
             continue;
         }
         let bytes = media::encode_jpeg(&image::DynamicImage::ImageRgb8(img), 92)?;
@@ -178,9 +218,24 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
     let full = kind == "full";
     let cached = crate::edit::cache_path(&app.cache_dir, photo_id, &stored.edit_id, kind);
     let key = format!("{photo_id}-{}", stored.edit_id);
+    let source = || crate::catalog::photo_path(&app.db(), photo_id).map(PathBuf::from);
     let hit = if full { recall(&key) } else { std::fs::read(&cached).ok() };
-    if let Some(bytes) = hit {
-        return Ok(jpeg(bytes));
+    // ภาพที่แต่งจาก RAW ด้วยสีรุ่นก่อน: สร้างใหม่ — สร้างได้ไม่ครบ (ไดรฟ์ไม่ได้ต่อ ยังไม่ได้เติมส่วนที่ลบ) แสดงภาพเดิมไปก่อน
+    let recolor = hit.is_some()
+        && !full
+        && outdated(&app.cache_dir, &cached)
+        && (stored.settings.from_raw || crate::raw::is_raw_path(&source()?));
+    let earlier = match hit {
+        Some(bytes) if !recolor => return Ok(jpeg(bytes)),
+        earlier => earlier,
+    };
+    let mut settings = stored.settings.clone();
+    if settings.from_raw {
+        // ค่าเริ่มต้นของรูปคู่เพิ่งคิดใหม่ = ค่าแสงที่แต่งไว้เลื่อนตามแล้ว ([`crate::pair::ensure_start`]) จึงอ่านใหม่
+        crate::pair::ensure_start(app, photo_id)?;
+        if let Some(now) = crate::edit::load(&app.db(), photo_id)?.filter(|now| now.edit_id == stored.edit_id) {
+            settings = now.settings;
+        }
     }
     // ภาพเต็มขนาดวาดทีละภาพ ([`FULL_TURN`]) · ได้คิวแล้วดูอีกครั้ง เผื่อคำขอก่อนหน้าวาดรูปเดียวกันให้แล้ว
     let _turn = full.then(full_turn);
@@ -194,8 +249,11 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
     };
     // Mask ตัวคน (DECISIONS ข้อ 40): ภาพสำหรับตัวดูภาพคิดภาพน้ำหนักเลยถ้ายังไม่มี (ราว 7 วินาที ครั้งเดียวต่อรูป)
     // ภาพย่อใช้เฉพาะที่คิดไว้แล้ว (ตารางรูปไม่ต้องรอ) — ยังไม่มีภาพน้ำหนัก = ภาพที่ได้ยังไม่มีผลของ Mask นั้น ไม่เก็บลง cache
-    let mut settings = stored.settings.clone();
     let complete = crate::subject::prepare(app, photo_id, &mut settings, kind != "thumb");
+    let earlier = match earlier {
+        Some(bytes) if !complete => return Ok(jpeg(bytes)),
+        earlier => earlier,
+    };
     let store = |bytes: &[u8]| {
         if complete && full {
             remember(&key, bytes);
@@ -206,7 +264,6 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
     let stored = crate::edit::Stored { edit_id: stored.edit_id.clone(), settings };
     let stored = &stored;
     if stored.settings.from_raw {
-        crate::pair::ensure_start(app, photo_id)?;
         let raw = { crate::pair::raw_edit(&app.db(), photo_id)? };
         if let crate::pair::RawEdit::Ready(base) = raw {
             if let Ok(raw_bytes) = media::read_file(&base.raw_path) {
@@ -223,15 +280,19 @@ fn edited(app: &App, photo_id: &str, stored: &crate::edit::Stored, kind: &str) -
                 return Ok(jpeg(bytes));
             }
         }
+        if let Some(bytes) = earlier {
+            return Ok(jpeg(bytes));
+        }
         // ไฟล์ RAW คู่ไม่พร้อม: แสดง JPEG ตามเดิม (ค่าที่แต่งเป็นของ RAW ใช้กับ JPEG ไม่ได้) — ไม่เก็บลง cache
         return if kind == "thumb" { plain_thumb(app, photo_id) } else { original(app, photo_id) };
     }
-    let source = PathBuf::from(crate::catalog::photo_path(&app.db(), photo_id)?);
+    let source = source()?;
     let profile = profile_of(&source);
     let bytes = match media::read_file(&source) {
         Ok(original) => crate::edit::preview_jpeg(&original, &stored.settings, edge, quality, profile)?,
         // ภาพเต็มขนาดต้องเป็นพิกเซลจริง: ต้นฉบับไม่พร้อม = บอกตามจริง ไม่ส่งภาพที่ขยายจากภาพย่อมาแทน
         Err(_) if full => return Err(AppError::source_unavailable()),
+        Err(_) if earlier.is_some() => return Ok(jpeg(earlier.unwrap_or_default())),
         // ต้นฉบับไม่พร้อม (ไดรฟ์ไม่ได้ต่อ): แต่งจากภาพย่อของแอปแทน ภาพเล็กลงแต่ตัด/หมุนถูก — ไม่เก็บลง cache
         Err(_) => {
             let thumb = plain_thumb(app, photo_id)?;
@@ -344,11 +405,14 @@ fn plain_thumb(app: &App, photo_id: &str) -> Result<Asset> {
         .optional()?
         .ok_or_else(|| AppError::not_found("รูป"))?;
     let cached = app.thumb_path(&revision_id);
-    if let Ok(bytes) = std::fs::read(&cached) {
+    let source = Path::new(&source);
+    // ภาพย่อของรูป RAW ที่สร้างด้วยสีรุ่นก่อน: สร้างใหม่เมื่อต้นทางพร้อม ไม่พร้อม = ภาพเดิม
+    let recolor = crate::raw::is_raw_path(source) && outdated(&app.cache_dir, &cached) && source.is_file();
+    if let Some(bytes) = std::fs::read(&cached).ok().filter(|_| !recolor) {
         return Ok(jpeg(bytes));
     }
     // cache ถูกล้าง: สร้างใหม่ได้เมื่อต้นทางพร้อม (ภาพย่อเป็นข้อมูลที่สร้างใหม่ได้เสมอ)
-    let bytes = media::thumbnail_only(&media::read_file(Path::new(&source))?, media::THUMB_EDGE)?;
+    let bytes = media::thumbnail_only(&media::read_file(source)?, media::THUMB_EDGE)?;
     let _ = media::write_cache_file(&cached, &bytes);
     Ok(jpeg(bytes))
 }

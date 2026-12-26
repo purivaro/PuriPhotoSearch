@@ -429,7 +429,8 @@ pub struct Pair {
 /// · 7 = รวม Mask ท้องฟ้า (Select Sky) ของ Lightroom (DECISIONS ข้อ 44)
 /// · 8 = รวม Linear/Radial Gradient ของ Lightroom (DECISIONS ข้อ 45)
 /// · 9 = คู่ที่จับจากชื่อเริ่มที่ความคม/ลดนอยส์ตั้งต้นของ RAW · Denoise แบบ AI ของ Lightroom แทนด้วยแถบลดนอยส์ (DECISIONS ข้อ 51)
-const START_VERSION: u32 = 9;
+/// · 10 = สีพื้นฐานของ RAW ต่อรุ่นกล้องหาจากภาพที่ส่งออกจาก Lightroom (DECISIONS ข้อ 77)
+const START_VERSION: u32 = 10;
 
 /// ค่าเริ่มต้นเมื่อแต่งจาก RAW (คิดจากไฟล์ RAW ครั้งแรกที่ต้องใช้ แล้วเก็บไว้)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -443,7 +444,7 @@ struct Start {
     /// แก้เลนส์ด้วยข้อมูลในไฟล์ RAW ได้ (ไม่ต้องบอกว่าแก้เลนส์ของ Lightroom ทำตามไม่ได้)
     #[serde(default)]
     lens: bool,
-    /// กล้องรุ่นนี้มีหน้าตาพื้นฐานแบบ Adobe Portrait (ไม่ต้องบอกว่า Profile “Adobe Portrait” ทำตามไม่ได้)
+    /// กล้องรุ่นนี้มีสีพื้นฐานที่หาจากภาพแบบ Adobe Portrait (ไม่ต้องบอกว่า Profile “Adobe Portrait” ทำตามไม่ได้)
     #[serde(default)]
     portrait: bool,
 }
@@ -545,17 +546,53 @@ pub fn ensure_start(app: &crate::App, photo_id: &str) -> Result<()> {
     let jpeg = jpeg_path.and_then(|p| crate::media::read_file(Path::new(&p)).ok());
     let lightroom = fresh_lightroom(pair.lightroom.as_ref(), jpeg.as_deref());
     let start = compute_start(&raw, lightroom.as_ref(), dims, jpeg.as_deref());
-    // คู่เปลี่ยนระหว่างคิด (ตรวจรูปใหม่พร้อมกัน): ไม่เก็บ
-    app.db().execute(
-        "UPDATE photo_raw_pairs SET start = ?2, lightroom = ?4 WHERE photo_id = ?1 AND path_key = ?3",
-        params![
-            photo_id,
-            serde_json::to_string(&start)?,
-            crate::util::path_key(&pair.raw_path),
-            lightroom.map(|l| serde_json::to_string(&l)).transpose()?
-        ],
-    )?;
-    Ok(())
+    store_start(&app.db(), photo_id, &pair.raw_path, &start, lightroom.as_ref())
+}
+
+/// เก็บค่าเริ่มต้นที่คิดแล้ว · คิดใหม่เพราะวิธีคิดเปลี่ยนรุ่น ([`START_VERSION`]): ค่าแสงและสมดุลแสงขาวของการแต่งที่บันทึกไว้
+/// เลื่อนตามค่าเริ่มต้นเท่ากัน — ค่าสามตัวนี้คิดมาชดเชยสีของ RAW รุ่นก่อน ใช้ค่าเดิมกับสีใหม่แล้วรูปที่แต่งไว้จะมืดหรือเพี้ยนไปเอง
+/// (DECISIONS ข้อ 77) · ค่าอื่นที่ผู้ใช้แต่งคงเดิมทุกตัว
+fn store_start(
+    conn: &Connection,
+    photo_id: &str,
+    raw_path: &Path,
+    start: &Start,
+    lightroom: Option<&Lightroom>,
+) -> Result<()> {
+    // สองตารางเปลี่ยนพร้อมกัน (เลื่อนครั้งเดียวเท่านั้น) — ผู้เรียกบางที่อยู่ใน transaction แล้ว จึงใช้ savepoint
+    conn.execute_batch("SAVEPOINT raw_start")?;
+    let stored = (|| -> Result<()> {
+        let key = crate::util::path_key(raw_path);
+        let before: Option<Option<String>> = conn
+            .query_row(
+                "SELECT start FROM photo_raw_pairs WHERE photo_id = ?1 AND path_key = ?2",
+                params![photo_id, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        // คู่เปลี่ยนระหว่างคิด (ตรวจรูปใหม่พร้อมกัน): ไม่เก็บ
+        let Some(before) = before else { return Ok(()) };
+        let edit = crate::edit::load(conn, photo_id)?.filter(|e| e.settings.from_raw);
+        let before = json::<Start>(before).and_then(|s| s.settings);
+        if let (Some(mut edit), Some(before), Some(now)) = (edit, before, &start.settings) {
+            let a = &mut edit.settings.adjust;
+            let moved = |v: f64, was: f64, is: f64, max: f64| (v + is - was).clamp(-max, max);
+            a.exposure = moved(a.exposure, before.adjust.exposure, now.adjust.exposure, crate::adjust::MAX_EXPOSURE);
+            a.temperature = moved(a.temperature, before.adjust.temperature, now.adjust.temperature, 100.0);
+            a.tint = moved(a.tint, before.adjust.tint, now.adjust.tint, 100.0);
+            conn.execute(
+                "UPDATE photo_edits SET settings = ?2 WHERE photo_id = ?1",
+                params![photo_id, serde_json::to_string(&edit.settings)?],
+            )?;
+        }
+        conn.execute(
+            "UPDATE photo_raw_pairs SET start = ?2, lightroom = ?3 WHERE photo_id = ?1",
+            params![photo_id, serde_json::to_string(start)?, lightroom.map(serde_json::to_string).transpose()?],
+        )?;
+        Ok(())
+    })();
+    conn.execute_batch(if stored.is_ok() { "RELEASE raw_start" } else { "ROLLBACK TO raw_start; RELEASE raw_start" })?;
+    stored
 }
 
 /// ค่าของ Lightroom อ่านใหม่จาก XMP ของ JPEG (ตัวอ่านรุ่นใหม่ทำตามได้มากขึ้น เช่น Texture) — อ่านไม่ได้ใช้ค่าที่เก็บไว้ ·
@@ -590,14 +627,7 @@ pub fn raw_edit(conn: &Connection, photo_id: &str) -> Result<RawEdit> {
                 .and_then(|p| crate::media::read_file(Path::new(&p)).ok());
             let lightroom = fresh_lightroom(pair.lightroom.as_ref(), jpeg.as_deref());
             let start = compute_start(&bytes, lightroom.as_ref(), (w, h), jpeg.as_deref());
-            conn.execute(
-                "UPDATE photo_raw_pairs SET start = ?2, lightroom = ?3 WHERE photo_id = ?1",
-                params![
-                    photo_id,
-                    serde_json::to_string(&start)?,
-                    lightroom.as_ref().map(serde_json::to_string).transpose()?
-                ],
-            )?;
+            store_start(conn, photo_id, &pair.raw_path, &start, lightroom.as_ref())?;
             pair.lightroom = lightroom;
             start
         }
@@ -614,7 +644,7 @@ pub fn raw_edit(conn: &Connection, photo_id: &str) -> Result<RawEdit> {
                 .map(|l| l.unsupported)
                 .unwrap_or_default()
                 .into_iter()
-                // แก้เลนส์ด้วยข้อมูลของกล้องได้ · Adobe Portrait = หน้าตาพื้นฐานของ RAW รุ่นนี้ในแอป (DECISIONS ข้อ 34–35)
+                // แก้เลนส์ด้วยข้อมูลของกล้องได้ · Adobe Portrait = สีพื้นฐานของกล้องรุ่นนี้ในแอป (DECISIONS ข้อ 34, 77)
                 .filter(|u| {
                     !(start.lens && u.starts_with("แก้เลนส์")) && !(start.portrait && u == "Profile “Adobe Portrait”")
                 })
@@ -681,7 +711,7 @@ fn compute_start(
             problem: None,
             version: START_VERSION,
             lens: info.lens.is_some() && lens_wanted(lightroom),
-            portrait: raw::has_portrait_look(&info.make, &info.model),
+            portrait: crate::base_look::Look::of(&info.make, &info.model).is_some(),
         },
         Err(e) => problem(e.message),
     }

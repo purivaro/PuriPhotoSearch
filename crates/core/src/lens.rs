@@ -156,16 +156,16 @@ fn bilinear(src: &[f32], w: usize, h: usize, x: f64, y: f64) -> [f32; 3] {
 
 // ───────────────────────── อ่าน TIFF ─────────────────────────
 
-struct Tiff<'a> {
-    bytes: &'a [u8],
-    le: bool,
+pub(crate) struct Tiff<'a> {
+    pub bytes: &'a [u8],
+    pub le: bool,
 }
 
 /// ค่าของแท็กหนึ่งใน IFD: (ชนิด, จำนวน, ตำแหน่งข้อมูล)
 type Entry = (u16, u32, usize);
 
 impl<'a> Tiff<'a> {
-    fn new(bytes: &'a [u8]) -> Option<(Tiff<'a>, u16)> {
+    pub fn new(bytes: &'a [u8]) -> Option<(Tiff<'a>, u16)> {
         let le = match bytes.get(0..2)? {
             b"II" => true,
             b"MM" => false,
@@ -176,12 +176,12 @@ impl<'a> Tiff<'a> {
         Some((t, magic))
     }
 
-    fn u16(&self, p: usize) -> Option<u16> {
+    pub fn u16(&self, p: usize) -> Option<u16> {
         let b = self.bytes.get(p..p + 2)?;
         Some(if self.le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) })
     }
 
-    fn u32(&self, p: usize) -> Option<u32> {
+    pub fn u32(&self, p: usize) -> Option<u32> {
         let b = self.bytes.get(p..p + 4)?;
         Some(if self.le {
             u32::from_le_bytes([b[0], b[1], b[2], b[3]])
@@ -190,11 +190,11 @@ impl<'a> Tiff<'a> {
         })
     }
 
-    fn first_ifd(&self) -> Option<usize> {
+    pub fn first_ifd(&self) -> Option<usize> {
         Some(self.u32(4)? as usize)
     }
 
-    fn entry(&self, ifd: usize, tag: u16) -> Option<Entry> {
+    pub fn entry(&self, ifd: usize, tag: u16) -> Option<Entry> {
         let count = self.u16(ifd)? as usize;
         for i in 0..count.min(1024) {
             let e = ifd + 2 + i * 12;
