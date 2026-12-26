@@ -946,14 +946,18 @@
     await click(tid('editor-auto'), 'ปรับอัตโนมัติซ้ำ');
     await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('แสงของรูปนี้พอดีแล้ว')), 'บอกว่าไม่ได้ปรับเพิ่ม');
     expect(String(lightValues()) === String(suggested), `กดซ้ำได้ค่าเดิม (ได้ ${lightValues()} จาก ${suggested})`);
-    // ผลที่มาช้าไม่ทับสิ่งที่ทำทีหลัง (DECISIONS ข้อ 78): กดปรับอัตโนมัติแล้วรีเซ็ตทั้งหมดก่อนผลมาถึง = ค่าที่รีเซ็ตต้องอยู่
-    await type(tid('editor-exposure'), '-2');
-    tid('editor-auto').click();
-    tid('editor-reset').click();
-    const lateUntil = Date.now() + 1500;
-    while (Date.now() < lateUntil) {
-      await sleep(50);
-      expect(lightValues().every((v) => v === 0), `ผลที่มาหลังรีเซ็ตไม่ทับค่าที่รีเซ็ต (ได้ ${lightValues()})`);
+    // ผลที่มาช้าไม่ทับสิ่งที่ทำทีหลัง (DECISIONS ข้อ 78): กดปรับอัตโนมัติแล้วรีเซ็ตก่อนผลมาถึง = ค่าที่รีเซ็ตต้องอยู่
+    // (คอนทราสต์ + รีเซ็ตแสงและสี: แถบที่ปรับอัตโนมัติเปลี่ยนมีค่าเท่าเดิมก่อนและหลังรีเซ็ต)
+    for (const [slider, value, resetId] of [['editor-exposure', '-2', 'editor-reset'], ['editor-contrast', '20', 'editor-reset-light']]) {
+      await click(tid('editor-reset'), 'เริ่มจากค่าตั้งต้น');
+      await type(tid(slider), value);
+      tid('editor-auto').click();
+      tid(resetId).click();
+      const lateUntil = Date.now() + 1500;
+      while (Date.now() < lateUntil) {
+        await sleep(50);
+        expect(lightValues().every((v) => v === 0), `ผลที่มาหลัง ${resetId} ไม่ทับค่าที่รีเซ็ต (ได้ ${lightValues()})`);
+      }
     }
     if (!tid('editor-reset-light').disabled) await click(tid('editor-reset-light'), 'รีเซ็ตแสงและสี');
     await waitFor(() => lightValues().every((v) => v === 0) && Math.abs(canvasMean() - dark) < 1, 'กลับเป็นภาพก่อนปรับ');

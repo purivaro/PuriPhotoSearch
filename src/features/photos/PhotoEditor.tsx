@@ -321,11 +321,13 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
     setSettings((s) => ({ ...s, rotate: turn(s.rotate, direction), crop: rotateCrop(s.crop, direction) }), { frame: { portrait: flips ? !portrait : portrait } });
   };
 
+  /** จำนวนครั้งที่แทนแสงและสีทั้งชุด (รีเซ็ตแสงและสี · ใช้ preset): ผลที่ขอไว้ก่อนหน้านั้นใช้ไม่ได้แล้ว แม้ค่าของแถบจะบังเอิญเท่าเดิม */
+  const relit = useRef(0);
   const setAdjust = (patch: Partial<Adjust>, step?: { step: boolean }) => setSettings((s) => ({ ...s, adjust: { ...s.adjust, ...patch } }), step);
 
   // ปรับอัตโนมัติจากภาพที่ตัดแล้ว (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ กดซ้ำจึงได้ค่าเดิม · แถบอื่นที่ปรับไว้นับรวมด้วย
   const auto = async () => {
-    const usable = ask(({ adjust: a }) => [a.exposure, a.shadows, a.whites, a.blacks]);
+    const usable = ask(({ adjust: a }) => [relit.current, a.exposure, a.shadows, a.whites, a.blacks]);
     try {
       const { exposure, shadows, whites, blacks } = unedited.adjust;
       const start = { ...settings, adjust: { ...settings.adjust, exposure, shadows, whites, blacks } };
@@ -637,7 +639,7 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
               return;
             }
             setPicking(false);
-            const usable = ask(({ adjust: a }) => [a.temperature, a.tint]);
+            const usable = ask(({ adjust: a }) => [relit.current, a.temperature, a.tint]);
             // สีของจุดนั้นก่อนปรับแสงสี (Rust เฉลี่ยรอบจุดบนส่วนที่ตัดแล้ว)
             try {
               const wb = await call('preview_white_balance', { photoId: details.id, source: sourceKind, settings, x: fx, y: fy });
@@ -856,7 +858,16 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                   <Button size="sm" icon={<Wand2 className="size-4" aria-hidden />} onClick={() => void auto()} disabled={!ready} className="flex-1" data-testid="editor-auto">
                     ปรับอัตโนมัติ
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={lightAtStart} onClick={() => setAdjust(hasStart ? unedited.adjust : NEUTRAL)} data-testid="editor-reset-light">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={lightAtStart}
+                    onClick={() => {
+                      relit.current += 1;
+                      setAdjust(hasStart ? unedited.adjust : NEUTRAL);
+                    }}
+                    data-testid="editor-reset-light"
+                  >
                     รีเซ็ต
                   </Button>
                 </div>
@@ -954,7 +965,10 @@ export function PhotoEditor({ details, onClose, onSaved, sequence, initialTab = 
                 <EditPresets
                   adjust={settings.adjust}
                   masks={settings.masks ?? []}
-                  onApply={(preset) => setSettings((s) => ({ ...s, adjust: preset.adjust, masks: addMasks(s.masks ?? [], preset.masks) }))}
+                  onApply={(preset) => {
+                    relit.current += 1;
+                    setSettings((s) => ({ ...s, adjust: preset.adjust, masks: addMasks(s.masks ?? [], preset.masks) }));
+                  }}
                   onPreview={setPreviewAdjust}
                 />
               </>
