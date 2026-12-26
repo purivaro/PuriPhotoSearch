@@ -114,8 +114,8 @@ pub fn measure(img: &RgbImage, faces: &[[f64; 4]]) -> Quality {
         face_weight += area;
         used += 1;
     }
-    let face_sharpness = (face_weight > 0.0).then(|| (face_sum / face_weight) as f32);
-    let face_detail = (face_weight > 0.0).then(|| (detail_sum / face_weight) as f32);
+    let face_sharpness = (face_weight > 0.0).then_some((face_sum / face_weight) as f32);
+    let face_detail = (face_weight > 0.0).then_some((detail_sum / face_weight) as f32);
 
     let brightness = luma.iter().sum::<f32>() / luma.len().max(1) as f32;
     let clipped = img.pixels().filter(|p| p.0.iter().all(|&c| c >= 250) || p.0.iter().all(|&c| c <= 5)).count() as f32

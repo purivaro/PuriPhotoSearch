@@ -95,8 +95,12 @@ impl PartsMap {
             }
         }
         let bounds = b.map(|(x0, y0, x1, y1)| {
-            (x1 > x0 && y1 > y0)
-                .then(|| [x0 as f64 / w as f64, y0 as f64 / h as f64, x1 as f64 / w as f64, y1 as f64 / h as f64])
+            (x1 > x0 && y1 > y0).then_some([
+                x0 as f64 / w as f64,
+                y0 as f64 / h as f64,
+                x1 as f64 / w as f64,
+                y1 as f64 / h as f64,
+            ])
         });
         PartsMap { image: Arc::new(image), bounds }
     }
