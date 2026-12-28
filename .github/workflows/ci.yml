@@ -91,11 +91,11 @@ jobs:
         run: |
           mkdir -p face-check/models face-check/photos
           if [ ! -f face-check/models/w600k_r50.onnx ]; then
-            curl --fail -sSL -o face-check/buffalo_l.zip https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip
+            curl --fail --retry 5 -sSL -o face-check/buffalo_l.zip https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip
             "$SYSTEMROOT/System32/tar.exe" -xf face-check/buffalo_l.zip -C face-check/models det_10g.onnx w600k_r50.onnx
             rm face-check/buffalo_l.zip
           fi
-          curl --fail -sSL -o face-check/photos/a.jpg https://raw.githubusercontent.com/deepinsight/insightface/master/python-package/insightface/data/images/t1.jpg
+          curl --fail --retry 5 -sSL -o face-check/photos/a.jpg https://raw.githubusercontent.com/deepinsight/insightface/master/python-package/insightface/data/images/t1.jpg
           cp face-check/photos/a.jpg face-check/photos/b.jpg
           out=$(cargo run -q -p puri-faces --example bench -- face-check/models face-check/photos 2 2)
           echo "$out"
