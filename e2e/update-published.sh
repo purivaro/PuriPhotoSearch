@@ -28,7 +28,8 @@ REAL="$HOME/Library/Application Support/com.purivaro.puriphotosearch2/library/li
 state() { if [ -f "$REAL" ]; then stat -f '%m %z' "$REAL"; else echo none; fi; }
 BEFORE=$(state)
 # แอปที่ผู้ใช้ติดตั้งและเปิดใช้อยู่เขียนคลังจริงของมันเองได้ตลอดเวลา: เทียบสถานะไฟล์คลังจริงได้เฉพาะเมื่อไม่มีแอปตัวอื่นเปิดอยู่
-others() { pgrep -fl "puri-photo-search" | grep -v "$WORK/" | grep -q "MacOS/puri-photo-search"; }
+# [p] กัน pgrep นับคำสั่ง grep ของบรรทัดนี้เองเป็นแอปที่เปิดอยู่
+others() { pgrep -fl "puri-photo-search" | grep -v "$WORK/" | grep -q "MacOS/[p]uri-photo-search"; }
 app="$WORK/Applications/Puri Photo Search.app"
 bin="$app/Contents/MacOS/puri-photo-search"
 version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"; }
