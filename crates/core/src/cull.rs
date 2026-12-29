@@ -6,6 +6,7 @@
 use image::{imageops, GrayImage, RgbImage};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::error::{AppError, Result};
@@ -765,15 +766,36 @@ pub struct CullApplied {
 }
 
 /// ใช้ผลการคัดที่ระดับ `level`: ตั้ง/แก้การคัดของ AI · ไม่แตะรูปที่ผู้ใช้คัดเอง (ตรวจซ้ำใน SQL ด้วย)
-pub fn apply(app: &App, event_id: &str, level: u8) -> Result<CullApplied> {
+/// · `keep` / `drop` = รูปที่ผู้ใช้กดเปลี่ยนเองในหน้าต่างก่อนใช้ผล — บันทึกเป็นการคัดของผู้ใช้ (AI ไม่แตะอีก)
+pub fn apply(app: &App, event_id: &str, level: u8, keep: &[String], drop: &[String]) -> Result<CullApplied> {
     let level = level.clamp(1, LEVELS);
     let mut out = CullApplied { picked: 0, rejected: 0, updated: 0 };
     {
         let conn = app.db();
         let decisions = plan(&load_shots(&conn, event_id)?, level);
+        let known: HashSet<&str> = decisions.iter().map(|d| d.photo_id.as_str()).collect();
+        let dropped: HashSet<&str> = drop.iter().map(String::as_str).collect();
+        if keep.iter().any(|id| dropped.contains(id.as_str())) {
+            return Err(AppError::invalid("รูปเดียวกันเก็บและไม่เอาพร้อมกันไม่ได้"));
+        }
+        // รูปที่คัดเองไปแล้วหรือไม่อยู่ในงานนี้แล้วตั้งแต่เปิดหน้าต่าง ไม่ถูกแตะ
+        let changed: HashMap<&str, Flag> = keep
+            .iter()
+            .map(|id| (id.as_str(), Flag::Pick))
+            .chain(drop.iter().map(|id| (id.as_str(), Flag::Reject)))
+            .filter(|(id, _)| known.contains(id))
+            .collect();
         let tx = conn.unchecked_transaction()?;
         let now = util::now();
         for d in &decisions {
+            if let Some(&flag) = changed.get(d.photo_id.as_str()) {
+                out.updated += crate::picks::set_user(&tx, &d.photo_id, flag, &now)?;
+                match flag {
+                    Flag::Pick => out.picked += 1,
+                    Flag::Reject => out.rejected += 1,
+                }
+                continue;
+            }
             let (reason, of) = match &d.reason {
                 Reason::Best => ("best", None),
                 Reason::Blur => ("blur", None),
