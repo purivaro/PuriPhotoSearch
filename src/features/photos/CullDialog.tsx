@@ -8,6 +8,7 @@ import { ErrorState, InlineNotice, LoadingBlock, ProgressBar } from '@/component
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
+import { toggled, withChanges } from './cullLogic';
 import type { CullDecision, CullPreview, Id } from '@/lib/ipc/types';
 import { isJobActive, qk } from '@/lib/queries';
 
@@ -22,6 +23,8 @@ export const CULL_LEVELS = [
 export const DEFAULT_CULL_LEVEL = 2;
 
 const MAX_GROUPS = 24;
+/** ค่าว่างตัวเดียวกันเสมอ — ล้างซ้ำตอนหน้าต่างปิดอยู่ต้องไม่ทำให้วาดใหม่ */
+const NO_CHANGES: ReadonlyMap<Id, boolean> = new Map();
 
 interface CullDialogProps {
   eventId: Id;
@@ -34,6 +37,8 @@ interface CullDialogProps {
 export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDialogProps) {
   const qc = useQueryClient();
   const [level, setLevel] = useState(DEFAULT_CULL_LEVEL);
+  // รูปที่กดเปลี่ยนเองในหน้าต่างนี้ (จริง = เก็บ) — อยู่ข้ามการเลื่อนระดับ บันทึกเป็นการคัดของผู้ใช้เมื่อกดใช้ผล
+  const [changes, setChanges] = useState(NO_CHANGES);
   const [confirmClear, setConfirmClear] = useState(false);
   const status = useQuery({
     queryKey: ['cull-status', eventId],
@@ -59,6 +64,7 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
   useEffect(() => {
     if (!open) {
       asked.current = false;
+      setChanges(NO_CHANGES);
       setRun(null);
       return;
     }
@@ -81,13 +87,16 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
   });
 
   const apply = useMutation({
-    mutationFn: () => call('apply_cull', { eventId, level }),
+    mutationFn: () => {
+      const ids = (keep: boolean) => [...changes].filter(([, k]) => k === keep).map(([id]) => id);
+      return call('apply_cull', { eventId, level, keep: ids(true), drop: ids(false) });
+    },
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['photos'] });
       void qc.invalidateQueries({ queryKey: ['photo'] });
       void qc.invalidateQueries({ queryKey: ['cull-status', eventId] });
       onOpenChange(false);
-      toast.success(`AI คัดแล้ว: เลือกไว้ ${formatCount(r.picked)} รูป · ไม่เอา ${formatCount(r.rejected)} รูป`, {
+      toast.success(`คัดแล้ว: เลือกไว้ ${formatCount(r.picked)} รูป · ไม่เอา ${formatCount(r.rejected)} รูป`, {
         description: 'รูปที่ไม่เอายังอยู่ครบ ไฟล์ไม่ถูกลบ · กด P / X / U ในตัวดูภาพเพื่อเปลี่ยนเองได้',
         action: onShowPicked ? { label: 'ดูรูปที่เลือก', onClick: onShowPicked } : undefined,
       });
@@ -171,7 +180,14 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
             <LoadingBlock label="กำลังคิดผลการคัด…" />
           )
         ) : (
-          <CullResult preview={p} level={level} onLevel={setLevel} userFlagged={s.userFlagged} />
+          <CullResult
+            preview={p}
+            level={level}
+            onLevel={setLevel}
+            userFlagged={s.userFlagged}
+            changes={changes}
+            onToggle={(id, keep) => setChanges((prev) => toggled(prev, id, keep))}
+          />
         )}
       </Dialog>
       <ConfirmDialog
@@ -188,10 +204,23 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
   );
 }
 
-function CullResult({ preview, level, onLevel, userFlagged }: { preview: CullPreview; level: number; onLevel: (l: number) => void; userFlagged: number }) {
+interface CullResultProps {
+  preview: CullPreview;
+  level: number;
+  onLevel: (l: number) => void;
+  userFlagged: number;
+  changes: ReadonlyMap<Id, boolean>;
+  /** `keep` = สถานะที่ AI เสนอไว้ของรูปที่กด */
+  onToggle: (id: Id, keep: boolean) => void;
+}
+
+function CullResult({ preview, level, onLevel, userFlagged, changes, onToggle }: CullResultProps) {
+  const [shown, setShown] = useState(MAX_GROUPS);
   const counts = preview.levels.find((l) => l.level === preview.level);
   const total = preview.decisions.length;
-  const rejected = total - (counts?.keep ?? 0);
+  // ตัวเลขสรุปรวมที่กดเปลี่ยนเอง · เลขบนปุ่มระดับเป็นของ AI ล้วน
+  const { keep, changed } = useMemo(() => withChanges(preview.decisions, changes), [preview.decisions, changes]);
+  const rejected = total - keep;
   const { groups, blurry } = useMemo(() => grouped(preview.decisions), [preview.decisions]);
   const current = CULL_LEVELS.find((l) => l.level === level);
 
@@ -237,33 +266,43 @@ function CullResult({ preview, level, onLevel, userFlagged }: { preview: CullPre
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-sunken px-4 py-3 text-[14px]" data-testid="cull-summary" aria-live="polite">
         <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
           <Flag className="size-4 text-ok" fill="currentColor" aria-hidden />
-          เก็บ {formatCount(counts?.keep ?? 0)} รูป
+          เก็บ {formatCount(keep)} รูป
         </span>
         <span className="inline-flex items-center gap-1.5 text-ink">
           <Ban className="size-4" aria-hidden />
           ไม่เอา {formatCount(rejected)} รูป
           <span className="text-muted">
-            (ซ้ำ {formatCount(counts?.duplicates ?? 0)} · เบลอ {formatCount(counts?.blurry ?? 0)})
+            (AI: ซ้ำ {formatCount(counts?.duplicates ?? 0)} · เบลอ {formatCount(counts?.blurry ?? 0)})
           </span>
         </span>
+        {changed > 0 && (
+          <span className="text-action" data-testid="cull-changed">
+            เปลี่ยนเอง {formatCount(changed)} รูป
+          </span>
+        )}
         {userFlagged > 0 && <span className="text-muted">รูปที่คัดเองแล้ว {formatCount(userFlagged)} รูป AI ไม่แตะ</span>}
         {preview.unmeasured > 0 && <span className="text-warn">ยังดูไม่ได้ {formatCount(preview.unmeasured)} รูป (ไม่ถูกคัด)</span>}
       </div>
 
       {groups.length > 0 && (
         <section>
-          <h3 className="mb-2 text-sm font-semibold text-ink">รูปที่ถ่ายซ้ำ — เก็บใบที่มีเครื่องหมายถูก</h3>
+          <h3 className="text-sm font-semibold text-ink">รูปที่ถ่ายซ้ำ — เก็บใบที่มีเครื่องหมายถูก</h3>
+          <p className="mb-2 text-[13px] text-muted">กดที่รูปเพื่อเปลี่ยนได้ เก็บหลายใบก็ได้</p>
           <ul className="flex flex-col gap-2" data-testid="cull-groups">
-            {groups.slice(0, MAX_GROUPS).map((g) => (
+            {groups.slice(0, shown).map((g) => (
               <li key={g.keep} className="flex gap-1.5 overflow-x-auto scroll-thin pb-1">
-                <Thumb id={g.keep} keep />
+                <Thumb id={g.keep} ai changes={changes} onToggle={onToggle} />
                 {g.dupes.map((d) => (
-                  <Thumb key={d} id={d} />
+                  <Thumb key={d} id={d} ai={false} changes={changes} onToggle={onToggle} />
                 ))}
               </li>
             ))}
           </ul>
-          {groups.length > MAX_GROUPS && <p className="mt-2 text-[13px] text-muted">และอีก {formatCount(groups.length - MAX_GROUPS)} ช่วง</p>}
+          {groups.length > shown && (
+            <Button className="mt-2" onClick={() => setShown((n) => n + MAX_GROUPS)} data-testid="cull-more">
+              ดูอีก {formatCount(Math.min(MAX_GROUPS, groups.length - shown))} ช่วง (เหลือ {formatCount(groups.length - shown)})
+            </Button>
+          )}
         </section>
       )}
       {blurry.length > 0 && (
@@ -271,7 +310,7 @@ function CullResult({ preview, level, onLevel, userFlagged }: { preview: CullPre
           <h3 className="mb-2 text-sm font-semibold text-ink">รูปที่เบลอกว่ารูปอื่นในงานนี้มาก</h3>
           <div className="flex flex-wrap gap-1.5" data-testid="cull-blurry">
             {blurry.map((id) => (
-              <Thumb key={id} id={id} />
+              <Thumb key={id} id={id} ai={false} changes={changes} onToggle={onToggle} />
             ))}
           </div>
         </section>
@@ -298,25 +337,48 @@ function grouped(decisions: CullDecision[]) {
   return { groups, blurry };
 }
 
-function Thumb({ id, keep }: { id: Id; keep?: boolean }) {
+interface ThumbProps {
+  id: Id;
+  /** AI เสนอให้เก็บ */
+  ai: boolean;
+  changes: ReadonlyMap<Id, boolean>;
+  onToggle: (id: Id, keep: boolean) => void;
+}
+
+function Thumb({ id, ai, changes, onToggle }: ThumbProps) {
+  const keep = changes.get(id) ?? ai;
   return (
-    <span
-      className={cn('relative size-[84px] shrink-0 overflow-hidden rounded-lg bg-sunken', keep ? 'ring-2 ring-ok' : 'opacity-60')}
+    <button
+      type="button"
+      aria-pressed={keep}
+      aria-label={keep ? 'เก็บรูปนี้' : 'ไม่เอารูปนี้'}
+      title={keep ? 'กดเพื่อไม่เอารูปนี้' : 'กดเพื่อเก็บรูปนี้'}
+      onClick={() => onToggle(id, ai)}
+      className={cn(
+        'group relative h-[164px] min-w-[100px] shrink-0 overflow-hidden rounded-lg border-2 bg-sunken focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-action',
+        keep ? 'border-ok' : 'border-transparent',
+      )}
       data-testid={keep ? 'cull-keep' : 'cull-drop'}
       data-photo-id={id}
     >
-      <img src={assetUrl('thumb', id)} alt="" loading="lazy" className="size-full object-cover" />
-      {keep ? (
-        <span className="absolute top-1 left-1 inline-flex size-5 items-center justify-center rounded-full bg-ok text-white">
-          <Check className="size-3.5" aria-hidden />
-          <span className="sr-only">เก็บ</span>
-        </span>
-      ) : (
-        <span className="absolute top-1 left-1 inline-flex size-5 items-center justify-center rounded-full bg-black/65 text-white">
-          <Ban className="size-3" aria-hidden />
-          <span className="sr-only">ไม่เอา</span>
-        </span>
+      <img
+        src={assetUrl('thumb', id)}
+        alt=""
+        loading="lazy"
+        className={cn('h-full w-auto max-w-none transition-opacity', !keep && 'opacity-75 group-hover:opacity-100')}
+      />
+      <span
+        className={cn(
+          'absolute top-1 left-1 inline-flex size-6 items-center justify-center rounded-full text-white',
+          keep ? 'bg-ok' : 'bg-black/65',
+        )}
+        aria-hidden
+      >
+        {keep ? <Check className="size-4" /> : <Ban className="size-3.5" />}
+      </span>
+      {changes.has(id) && (
+        <span className="absolute right-1 bottom-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[11.5px] font-semibold text-white">เปลี่ยนเอง</span>
       )}
-    </span>
+    </button>
   );
 }

@@ -1346,6 +1346,19 @@
     await click(tid('cull-level-2'), 'กลับมาระดับเบา');
     await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[1]} รูป`), 'สรุประดับเบา');
     expect(text(tid('cull-summary')).includes('คัดเองแล้ว 1 รูป'), `บอกว่ารูปที่คัดเองไม่ถูกแตะ (ได้ "${text(tid('cull-summary'))}")`);
+    // กดที่รูปเพื่อเปลี่ยนเอง แล้วกดซ้ำเพื่อกลับ (ระดับเข้มมากมีรูปซ้ำหรือเบลอให้กดเสมอเมื่อไม่ได้เก็บครบ)
+    if (keeps[4] < keeps[0] || tids('cull-drop').length) {
+      await click(tid('cull-level-5'), 'ระดับเข้มมาก (ลองเปลี่ยนเอง)');
+      await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[4]} รูป`), 'สรุประดับเข้มมาก');
+      const dropId = (await see('cull-drop')).dataset.photoId;
+      const dropped = () => all('[data-photo-id]').find((b) => b.dataset.photoId === dropId && b.dataset.testid.startsWith('cull-'));
+      await click(dropped(), 'กดเก็บรูปที่ AI ไม่เอา');
+      await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[4] + 1} รูป`) && tid('cull-changed'), 'สรุปนับรูปที่เปลี่ยนเอง');
+      await click(dropped(), 'กดซ้ำเพื่อกลับ');
+      await waitFor(() => !tid('cull-changed'), 'กลับเป็นที่ AI เสนอ');
+      await click(tid('cull-level-2'), 'กลับมาระดับเบาอีกครั้ง');
+      await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[1]} รูป`), 'สรุประดับเบาอีกครั้ง');
+    }
     const cullStatus = await rpc('get_cull_status', { eventId: ai.id });
     await click(tid('cull-apply'), 'ใช้ผลการคัดนี้');
     await waitFor(() => !tid('cull-levels'), 'ปิดหน้าต่างหลังใช้ผล');

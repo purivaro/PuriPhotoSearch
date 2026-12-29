@@ -1899,6 +1899,22 @@ fn ai_cull_keeps_the_best_of_each_burst_and_never_touches_the_users_own_picks() 
     assert_eq!(cleared["cleared"].as_i64(), Some(6));
     assert_eq!(names("picked"), ["a1.jpg", "e1.jpg"]);
     assert!(names("rejected").is_empty());
+
+    // ผู้ใช้กดเปลี่ยนในหน้าต่างก่อนใช้ผล: เก็บ a3 เพิ่ม ไม่เอา b → เป็นของผู้ใช้ ปรับระดับใหม่หรือล้างของ AI ก็ยังอยู่
+    let applied = lib.call(
+        "apply_cull",
+        json!({ "eventId": event, "level": 2, "keep": [id("a3.jpg"), "ไม่มีรูปนี้"], "drop": [id("b.jpg")] }),
+    );
+    assert_eq!((applied["picked"].as_i64(), applied["rejected"].as_i64()), (Some(2), Some(4)), "{applied}");
+    assert_eq!(names("picked"), ["a1.jpg", "a3.jpg", "d.jpg", "e1.jpg"]);
+    assert_eq!(names("rejected"), ["a2.jpg", "b.jpg", "c.jpg", "e2.jpg"]);
+    lib.call("apply_cull", json!({ "eventId": event, "level": 5 }));
+    lib.call("clear_ai_picks", json!({ "eventId": event }));
+    assert_eq!(names("picked"), ["a1.jpg", "a3.jpg", "e1.jpg"]);
+    assert_eq!(names("rejected"), ["b.jpg"]);
+    let both = json!({ "eventId": event, "level": 2, "keep": [id("d.jpg")], "drop": [id("d.jpg")] });
+    assert_eq!(lib.try_call("apply_cull", both).unwrap_err().code, "INVALID_INPUT");
+    assert_eq!(names("rejected"), ["b.jpg"], "คำสั่งที่ผิดไม่บันทึกอะไร");
     assert_eq!(tree_state(&root), before, "ไฟล์ต้นฉบับไม่ถูกแตะ");
 
     // ค่าที่ผิด

@@ -1693,7 +1693,8 @@ export interface Commands {
   /** null = วัดครบแล้ว */
   start_cull_analysis: [{ eventId: Id }, JobSnapshot | null];
   preview_cull: [{ eventId: Id; level: number }, CullPreview];
-  apply_cull: [{ eventId: Id; level: number }, { picked: number; rejected: number; updated: number }];
+  /** keep / drop = รูปที่ผู้ใช้กดเปลี่ยนเองก่อนใช้ผล (เป็นการคัดของผู้ใช้) */
+  apply_cull: [{ eventId: Id; level: number; keep?: Id[]; drop?: Id[] }, { picked: number; rejected: number; updated: number }];
   clear_ai_picks: [{ eventId: Id }, { cleared: number }];
   suggest_composition: [{ photoId: Id; source: PreviewSource; settings: EditSettings; ratio?: number | null }, Composition];
   /** Mask ตัวคน (DECISIONS ข้อ 40): สถานะของตัวแยกตัวคน */

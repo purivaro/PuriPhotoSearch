@@ -460,6 +460,11 @@ enum Command {
     ApplyCull {
         event_id: String,
         level: u8,
+        /// รูปที่ผู้ใช้กดเปลี่ยนเองก่อนใช้ผล (เก็บ / ไม่เอา) — เป็นการคัดของผู้ใช้
+        #[serde(default)]
+        keep: Vec<String>,
+        #[serde(default)]
+        drop: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     ClearAiPicks {
@@ -887,7 +892,7 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         GetCullStatus { event_id } => ok(crate::cull::status(app, &event_id)?),
         StartCullAnalysis { event_id } => ok(crate::cull::analyze(app, &event_id)?),
         PreviewCull { event_id, level } => ok(crate::cull::preview(app, &event_id, level)?),
-        ApplyCull { event_id, level } => ok(crate::cull::apply(app, &event_id, level)?),
+        ApplyCull { event_id, level, keep, drop } => ok(crate::cull::apply(app, &event_id, level, &keep, &drop)?),
         ClearAiPicks { event_id } => ok(serde_json::json!({ "cleared": crate::cull::clear(app, &event_id)? })),
         SuggestComposition(r) => ok(crate::preview::composition(app, &r)?),
         GetSubjectStatus {} => ok(crate::subject::status(app)?),
