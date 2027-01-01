@@ -1353,9 +1353,11 @@
     expect(delayed === 1, `หน่วงผลการบันทึกได้จริง (${delayed} ครั้ง)`);
     expect((await rpc('get_photo_details', { photoId: savedId })).edit?.settings.rotate === 90, 'รูปแรกถูกบันทึกก่อนไปต่อ');
     // แป้นลูกศรขวาไปต่อได้แม้โฟกัสอยู่ที่แถบเลื่อน
+    const editorLayer = tid('photo-editor').parentElement;
     tid('editor-straighten').focus();
     tid('editor-straighten').dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight', bubbles: true, cancelable: true }));
     await waitFor(() => editing() === 'DSC_0101.jpg', 'ลูกศรขวา = ไปรูปถัดไป หน้าแต่งภาพยังเปิดอยู่');
+    expect(tid('photo-editor').parentElement === editorLayer && !tid('photo-editor').getAnimations().length, 'ไปรูปถัดไปแล้วหน้าแต่งภาพไม่จางเข้าใหม่ (เคยเห็นหน้าดูภาพแวบขึ้นมาทุกครั้ง)');
     expect((await rpc('get_photo_details', { photoId: skippedId })).edit === null, 'รูปที่ข้ามไม่ถูกแต่ง');
     await stage('edit-in-order');
     await click(tid('editor-save'), 'เสร็จ');

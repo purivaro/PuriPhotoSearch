@@ -578,25 +578,28 @@ export function PhotoViewer() {
       )}
       {editable && (
         <WithoutHelpLinks>
-          <PhotoEditor
-            key={editorData.id}
-            details={editorData}
-            originLabel={viewer.session.current.originLabel}
-            position={index >= 0 && total > 1 ? { index, total } : null}
-            hasPrevious={Boolean(previousId)}
-            hasNext={Boolean(nextId)}
-            onStep={step}
-            onGoTo={goTo}
-            onFlag={applyFlag}
-            onSaved={applyEdited}
-            onDone={() => setEditing(false)}
-            onExit={close}
-            filmstrip={filmstrip}
-            initialPanel={editorPanel.current}
-            onPanelChange={(panel) => (editorPanel.current = panel)}
-            history={editorHistory.current.get(editorData.id)}
-            onKeepHistory={(h) => editorHistory.current.set(editorData.id, h)}
-          />
+          {/* จางเข้าครั้งเดียวตอนเปิดโหมด: หน้าแต่งภาพสร้างใหม่ทุกรูป (key) ถ้าจางที่ตัวมันเองจะเห็นหน้าดูภาพแวบขึ้นมาทุกครั้งที่กดถัดไป */}
+          <div className="anim-fade absolute inset-0 z-40">
+            <PhotoEditor
+              key={editorData.id}
+              details={editorData}
+              originLabel={viewer.session.current.originLabel}
+              position={index >= 0 && total > 1 ? { index, total } : null}
+              hasPrevious={Boolean(previousId)}
+              hasNext={Boolean(nextId)}
+              onStep={step}
+              onGoTo={goTo}
+              onFlag={applyFlag}
+              onSaved={applyEdited}
+              onDone={() => setEditing(false)}
+              onExit={close}
+              filmstrip={filmstrip}
+              initialPanel={editorPanel.current}
+              onPanelChange={(panel) => (editorPanel.current = panel)}
+              history={editorHistory.current.get(editorData.id)}
+              onKeepHistory={(h) => editorHistory.current.set(editorData.id, h)}
+            />
+          </div>
         </WithoutHelpLinks>
       )}
       <PasteEditDialog open={pasting} onOpenChange={setPasting} selection={{ kind: 'explicit', photoIds: [photoId] }} count={1} />

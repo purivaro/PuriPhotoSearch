@@ -625,7 +625,7 @@ export function PhotoEditor({
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="แต่งภาพ" data-state="open" data-testid="photo-editor" className="anim-fade absolute inset-0 z-40 flex flex-col bg-canvas">
+    <div role="dialog" aria-modal="true" aria-label="แต่งภาพ" data-state="open" data-testid="photo-editor" className="absolute inset-0 flex flex-col bg-canvas">
       <div data-tauri-drag-region="deep" className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2">
         <h2 className="sr-only">แต่งภาพ</h2>
         {/* ชื่อไฟล์ยาวถูกตัดท้ายก่อน ไม่ดันปุ่มตกไปบรรทัดที่สอง */}
