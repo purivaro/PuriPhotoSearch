@@ -748,6 +748,7 @@
     await click(tid('photo-large-next'), 'รูปถัดไป');
     await waitFor(() => text(tid('photo-large-position')).startsWith('2'), `รูปที่สอง (เริ่มจาก ${largeName})`);
     await click(tid('photo-large-open'), 'เปิดตัวดูภาพ');
+    await waitFor(() => tids('film-thumb').length === 2, 'แถวภาพย่อมีทุกรูปของชุด');
     await click(await see('viewer-toggle-faces'), 'ปิดการแสดงใบหน้า');
     await waitFor(() => tid('viewer-toggle-faces').getAttribute('aria-checked') === 'false' && !tid('face-box'), 'ไม่แสดงใบหน้า');
     await click(tid('viewer-close'), 'ปิดตัวดูภาพ');

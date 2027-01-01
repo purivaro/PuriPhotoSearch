@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentIndex } from './largeLogic';
+import { FILM_PITCH, currentIndex, filmRange } from './largeLogic';
 
 describe('รูปที่ดูอยู่ในมุมมองรูปใหญ่', () => {
   it('ตามรูปเดิมแม้ลำดับเปลี่ยน', () => {
@@ -9,5 +9,14 @@ describe('รูปที่ดูอยู่ในมุมมองรูป�
   it('รูปหลุดจากรายการ: อยู่ที่รูปถัดไปของรูปนั้น และไม่เกินรูปสุดท้าย', () => {
     expect(currentIndex(['a', 'c'], 'b', 1)).toBe(1);
     expect(currentIndex(['a', 'b'], 'c', 2)).toBe(1);
+  });
+});
+
+describe('แถวภาพย่อใต้ภาพใหญ่', () => {
+  it('สร้างเฉพาะช่องที่เห็นและข้างเคียง ไม่เกินจำนวนรูป', () => {
+    expect(filmRange(0, FILM_PITCH * 10, 164)).toEqual([0, 16]);
+    expect(filmRange(FILM_PITCH * 100, FILM_PITCH * 10, 164)).toEqual([94, 116]);
+    expect(filmRange(FILM_PITCH * 154, FILM_PITCH * 10, 164)).toEqual([148, 164]);
+    expect(filmRange(0, FILM_PITCH * 20, 8)).toEqual([0, 8]);
   });
 });

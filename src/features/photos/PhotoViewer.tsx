@@ -23,28 +23,12 @@ import { GenerateDialog } from '@/features/assistant/GenerateDialog';
 import { useAssistant } from '@/stores/assistant';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
+import { Filmstrip, type FilmMemory } from './Filmstrip';
 import { PhotoEditor, type EditorHistory, type EditorPanel } from './PhotoEditor';
 import { isTypingTarget, overlayOpen } from './viewerKeys';
 import { ViewerInspector } from './ViewerInspector';
 import { ViewerStage, type ViewerStageHandle } from './ViewerStage';
 import { FILE_MANAGER } from '@/lib/platform';
-
-const FILMSTRIP_RADIUS = 7;
-
-/**
- * ภาพย่อในแถวรูปใกล้เคียง: รูปที่เพิ่งแต่งใช้ภาพเดิมไปก่อนจนภาพย่อใหม่มาถึง (RAW ใช้เวลาเตรียมครู่หนึ่ง) ช่องจึงไม่ว่าง
- * `loaded` = ภาพล่าสุดที่โหลดได้ของแต่ละรูป เก็บที่ตัวดูภาพ เพราะทั้งแถวถูกสร้างใหม่ทุกครั้งที่หน้าแต่งภาพไปรูปอื่น
- */
-function FilmThumb({ id, src, loaded }: { id: Id; src: string; loaded: Map<Id, string> }) {
-  const [shown, setShown] = useState(loaded.get(id) ?? src);
-  const [failed, setFailed] = useState<string | null>(null);
-  return (
-    <>
-      {failed !== shown && <img src={shown} alt="" loading="lazy" draggable={false} className="size-full object-cover" onLoad={() => loaded.set(id, shown)} onError={() => setFailed(shown)} />}
-      {shown !== src && <img src={src} alt="" className="hidden" onLoad={() => setShown(src)} />}
-    </>
-  );
-}
 
 /**
  * S15 — ตัวดูภาพ วางทับพื้นที่เนื้อหาโดยหน้าที่มายังอยู่ข้างหลัง
@@ -273,36 +257,27 @@ export function PhotoViewer() {
     onError: (error) => toast.error(errorMessage(error)),
   });
 
-  const filmStart = Math.max(0, index - FILMSTRIP_RADIUS);
-  const film = index >= 0 ? ids.slice(filmStart, index + FILMSTRIP_RADIUS + 1) : [];
-  const filmLoaded = useRef(new Map<Id, string>());
+  const filmMemory = useRef<FilmMemory>({ loaded: new Map(), left: null });
   const filmstrip = (onPick: (id: Id) => void) =>
-    film.length > 1 && (
-      <ul aria-label="รูปใกล้เคียงในชุดนี้" className="flex shrink-0 justify-center gap-2 overflow-hidden px-3 pt-1 pb-3">
-        {film.map((id) => {
-          // รูปที่เพิ่งแต่ง: ภาพย่อของการแต่งล่าสุด ไม่ใช่ภาพเดิมที่จำไว้
+    ids.length > 1 &&
+    index >= 0 && (
+      <Filmstrip
+        ids={ids}
+        photoId={photoId}
+        // รูปที่เพิ่งแต่ง: ภาพย่อของการแต่งล่าสุด ไม่ใช่ภาพเดิมที่จำไว้
+        srcOf={(id) => {
           const known = id === photoId ? data : qc.getQueryData<PhotoDetails>(qk.photo(id));
-          const src = assetUrl('thumb', id, known ? (known.editId ?? known.revisionId) : undefined);
-          return (
-            <li key={id} className="shrink-0">
-              <button
-                type="button"
-                aria-label={id === photoId ? 'รูปที่กำลังดู' : 'เปิดรูปนี้'}
-                aria-current={id === photoId || undefined}
-                onClick={() => onPick(id)}
-                className={cn('block h-[58px] w-[88px] overflow-hidden rounded-lg bg-white/5', id === photoId ? 'ring-[3px] ring-brand' : 'opacity-70 hover:opacity-100')}
-              >
-                <FilmThumb id={id} src={src} loaded={filmLoaded.current} />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+          return assetUrl('thumb', id, known ? (known.editId ?? known.revisionId) : undefined);
+        }}
+        onPick={onPick}
+        onNearEnd={() => viewer.session.current.requestMore?.()}
+        memory={filmMemory.current}
+      />
     );
 
   return (
     <div role="dialog" aria-modal="false" aria-label="ตัวดูภาพ" data-testid="photo-viewer" className="anim-fade absolute inset-0 z-30 flex flex-col bg-canvas">
-      <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2">
+      <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-surface px-4 py-2">
         <Button size="sm" icon={<ArrowLeft className="size-4" aria-hidden />} onClick={close} data-testid="viewer-close">
           {viewer.session.current.originLabel}
         </Button>
