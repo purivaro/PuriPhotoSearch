@@ -89,7 +89,7 @@ export function CullCompare({ sets, filenames, index, onGo, changes, onToggle }:
             ชุดก่อน
             <Key>↑</Key>
           </Button>
-          <Button size="sm" variant="outline" disabled={index >= sets.length - 1} onClick={() => go(index + 1)} aria-keyshortcuts="ArrowDown PageDown" data-testid="cull-set-next">
+          <Button size="sm" disabled={index >= sets.length - 1} onClick={() => go(index + 1)} aria-keyshortcuts="ArrowDown PageDown" data-testid="cull-set-next">
             ชุดถัดไป
             <Key>↓</Key>
             <ChevronRight className="size-4" aria-hidden />

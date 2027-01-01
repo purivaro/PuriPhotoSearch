@@ -203,7 +203,7 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
         )}
         <Button
           className="w-full"
-          variant={drawMode ? 'outline' : 'secondary'}
+          variant={drawMode ? 'on' : 'secondary'}
           icon={drawMode ? <X className="size-4" aria-hidden /> : <ScanFace className="size-[18px]" aria-hidden />}
           onClick={() => onDrawModeChange(!drawMode)}
           aria-pressed={drawMode}

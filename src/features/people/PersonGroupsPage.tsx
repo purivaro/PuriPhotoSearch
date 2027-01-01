@@ -627,7 +627,7 @@ function GroupChooser({ groups, allGroups, busy, label, onPick }: { groups: Grou
   return (
     <Popover open={open} onOpenChange={close}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" icon={<FolderPlus className="size-4" aria-hidden />} disabled={busy} data-testid="group-add-to">
+        <Button size="sm" icon={<FolderPlus className="size-4" aria-hidden />} disabled={busy} data-testid="group-add-to">
           {label}
         </Button>
       </PopoverTrigger>

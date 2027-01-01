@@ -141,7 +141,7 @@ export function PersonDetailPage() {
         <div className="flex shrink-0 items-center gap-2.5">
           <Button
             icon={<Pin className="size-[18px]" fill={data.pinned ? 'currentColor' : 'none'} aria-hidden />}
-            variant={data.pinned ? 'outline' : 'secondary'}
+            variant={data.pinned ? 'on' : 'secondary'}
             aria-pressed={data.pinned}
             busy={togglePin.isPending}
             onClick={() => togglePin.mutate(data)}
@@ -440,7 +440,6 @@ function GiveBack({ person, photos, onDone }: { person: PersonDetail; photos: Ph
   return (
     <Button
       size="sm"
-      variant="outline"
       icon={<Undo2 className="size-4" aria-hidden />}
       disabled={faceIds.length === 0}
       busy={restore.isPending}
@@ -477,7 +476,7 @@ function NotThisPerson({ person, photos, onDone }: { person: PersonDetail; photo
         ? 'รูปที่เลือกเป็นรูปที่ยืนยันแล้ว ใช้ “ย้ายไปคนอื่น” แทน (เลือก “ยังไม่รู้ว่าเป็นใคร” ได้)'
         : `แจ้งว่า ${formatCount(faceIds.length)} รูปที่ AI จัดให้นี้ไม่ใช่ ${person.displayName}`;
   return (
-    <Button size="sm" variant="outline" icon={<UserX className="size-4" aria-hidden />} disabled={faceIds.length === 0} busy={reject.isPending} title={reason} onClick={() => reject.mutate()} data-testid="reject-selected">
+    <Button size="sm" icon={<UserX className="size-4" aria-hidden />} disabled={faceIds.length === 0} busy={reject.isPending} title={reason} onClick={() => reject.mutate()} data-testid="reject-selected">
       ไม่ใช่ {person.displayName}
     </Button>
   );
@@ -494,7 +493,6 @@ function MoveToSomeoneElse({ photos, onOpen }: { photos: PhotoResult[] | null; o
   return (
     <Button
       size="sm"
-      variant="outline"
       icon={<ArrowRightLeft className="size-4" aria-hidden />}
       disabled={photos === null || photos.length === 0 || photos.length > SPLIT_MAX_PHOTOS}
       title={reason}

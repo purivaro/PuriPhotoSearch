@@ -177,7 +177,7 @@ function EditRow({ entry, onUndo }: { entry: OperationEntry; onUndo: () => void 
           </span>
         )}
         {entry.undo === 'available' && (
-          <Button size="sm" variant="outline" icon={<Undo2 className="size-4" aria-hidden />} onClick={onUndo} data-testid="edit-row-undo">
+          <Button size="sm" icon={<Undo2 className="size-4" aria-hidden />} onClick={onUndo} data-testid="edit-row-undo">
             ย้อน
           </Button>
         )}

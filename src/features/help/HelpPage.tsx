@@ -41,7 +41,7 @@ export function HelpPage({ section }: { section: HelpSection }) {
         // อยู่บนแถบบนที่ค้างอยู่เสมอ: เห็นได้แม้เลื่อนลงไปที่หัวข้อแล้ว
         actions={
           canReturn && (
-            <Button variant="outline" icon={<ArrowLeft className="size-[18px]" aria-hidden />} onClick={() => navigate(-1)} data-testid="help-return">
+            <Button icon={<ArrowLeft className="size-[18px]" aria-hidden />} onClick={() => navigate(-1)} data-testid="help-return">
               กลับไปที่ทำงานอยู่
             </Button>
           )

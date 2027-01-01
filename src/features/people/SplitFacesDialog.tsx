@@ -238,7 +238,7 @@ export function SplitFacesDialog({ open, onOpenChange, person, photoIds, onDone 
                       : 'ใบหน้าไปรอตั้งชื่อในหน้าตรวจสอบใบหน้า'}
                 </p>
               </div>
-              <Button size="sm" variant="outline" onClick={() => setChoice(null)} disabled={busy} data-testid="split-change-destination">
+              <Button size="sm" onClick={() => setChoice(null)} disabled={busy} data-testid="split-change-destination">
                 เปลี่ยน
               </Button>
             </div>
@@ -253,7 +253,7 @@ export function SplitFacesDialog({ open, onOpenChange, person, photoIds, onDone 
                   onPick={(picked) => setChoice(picked.kind === 'existing' ? { kind: 'person', person: picked.person } : { kind: 'newPerson', name: picked.name })}
                 />
               </div>
-              <Button size="sm" variant="outline" icon={<UserRoundSearch className="size-4" aria-hidden />} onClick={() => setChoice({ kind: 'unnamed' })} disabled={busy} data-testid="split-unnamed">
+              <Button size="sm" icon={<UserRoundSearch className="size-4" aria-hidden />} onClick={() => setChoice({ kind: 'unnamed' })} disabled={busy} data-testid="split-unnamed">
                 ยังไม่รู้ว่าเป็นใคร
               </Button>
             </div>

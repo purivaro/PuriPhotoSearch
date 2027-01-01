@@ -1,9 +1,11 @@
-import { Star, TriangleAlert } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { formatCount } from '@/lib/format';
 import type { EditPreset, Id } from '@/lib/ipc/types';
 import { presetSummary } from './EditPresets';
+import { missingParts, missingTip } from './unsupported';
 
-/** รายการ preset ให้เลือกหนึ่งตัว: ค่าที่มีและส่วนที่นำเข้าไม่ได้ของแต่ละตัว */
+/** รายการ preset ให้เลือกหนึ่งตัว: ค่าที่มี และจำนวนจุดที่ต่างจาก Lightroom */
 export function PresetChoices({ presets, chosen, onChoose, testId }: { presets: EditPreset[]; chosen: Id | null; onChoose: (id: Id) => void; testId: string }) {
   return (
     <div role="radiogroup" aria-label="preset" className="space-y-1.5">
@@ -31,9 +33,8 @@ export function PresetChoices({ presets, chosen, onChoose, testId }: { presets: 
             </span>
             <span className="mt-0.5 block text-[12.5px] text-muted">{presetSummary(p.adjust, p.masks)}</span>
             {p.unsupported.length > 0 && (
-              <span className="mt-0.5 flex items-start gap-1 text-[12.5px] text-warn">
-                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                นำเข้าไม่ได้: {p.unsupported.join(' · ')}
+              <span className="mt-0.5 block text-[12.5px] text-muted" title={missingTip(p.unsupported)}>
+                ต่างจาก Lightroom {formatCount(missingParts(p.unsupported).length)} จุด
               </span>
             )}
           </span>

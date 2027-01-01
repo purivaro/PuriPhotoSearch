@@ -237,7 +237,7 @@ export function SearchPage() {
               action={
                 <>
                   {filters.personIds.length > 1 && filters.personMode === 'all' && (
-                    <Button variant="outline" onClick={() => update({ personMode: 'any' })} data-testid="search-switch-any">
+                    <Button onClick={() => update({ personMode: 'any' })} data-testid="search-switch-any">
                       เปลี่ยนเป็น “มีคนใดคนหนึ่ง”
                     </Button>
                   )}

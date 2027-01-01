@@ -112,7 +112,7 @@ export function HomePage() {
         >
           <ScanFace className="size-6 shrink-0 text-action" aria-hidden />
           <span className="min-w-[200px] flex-1 text-[17px] font-bold text-action">มี {formatCount(unnamedFaces)} ใบหน้ารอตรวจสอบ</span>
-          <span className="inline-flex h-9 shrink-0 items-center rounded-lg border border-action/60 bg-surface px-4 text-sm font-semibold text-action">ตรวจสอบใบหน้า</span>
+          <span className="inline-flex h-9 shrink-0 items-center rounded-lg border border-line-strong bg-surface px-4 text-sm font-semibold text-ink">ตรวจสอบใบหน้า</span>
         </Link>
       )}
 

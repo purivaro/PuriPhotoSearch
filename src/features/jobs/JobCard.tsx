@@ -114,12 +114,12 @@ export function JobCard({ job, defaultExpanded = false }: { job: JobSnapshot; de
             </Button>
           )}
           {canResume(job) && (
-            <Button size="sm" variant="outline" icon={<Play className="size-4" aria-hidden />} busy={controls.resume.isPending} onClick={() => controls.resume.mutate()} data-testid="job-resume">
+            <Button size="sm" icon={<Play className="size-4" aria-hidden />} busy={controls.resume.isPending} onClick={() => controls.resume.mutate()} data-testid="job-resume">
               ทำต่อ
             </Button>
           )}
           {canRetryFailed(job) && (
-            <Button size="sm" variant="outline" icon={<RotateCcw className="size-4" aria-hidden />} busy={controls.retry.isPending} onClick={() => controls.retry.mutate()} data-testid="job-retry">
+            <Button size="sm" icon={<RotateCcw className="size-4" aria-hidden />} busy={controls.retry.isPending} onClick={() => controls.retry.mutate()} data-testid="job-retry">
               ลองใหม่เฉพาะที่ผิดพลาด
             </Button>
           )}
@@ -233,7 +233,7 @@ export function JobStrip({ job }: { job: JobSnapshot }) {
       </p>
       <Link
         to={`/activity?job=${job.id}`}
-        className="inline-flex h-8 shrink-0 items-center rounded-lg border border-action/60 bg-surface px-3.5 text-[13px] font-semibold text-action hover:bg-brand-soft"
+        className="inline-flex h-8 shrink-0 items-center rounded-lg border border-line-strong bg-surface px-3.5 text-[13px] font-semibold text-ink hover:bg-sunken"
         data-testid="job-strip-open"
       >
         ดูงาน

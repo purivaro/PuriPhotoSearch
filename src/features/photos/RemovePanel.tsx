@@ -73,7 +73,7 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
           <div className="grid grid-cols-2 gap-1.5">
             <Button
               size="sm"
-              variant={tool === 'box' ? 'primary' : 'outline'}
+              variant={tool === 'box' ? 'primary' : 'secondary'}
               icon={<SquareDashedMousePointer className="size-4" aria-hidden />}
               disabled={!status || full}
               aria-pressed={tool === 'box'}
@@ -85,7 +85,7 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
             </Button>
             <Button
               size="sm"
-              variant={tool === 'brush' ? 'primary' : 'outline'}
+              variant={tool === 'brush' ? 'primary' : 'secondary'}
               icon={<Brush className="size-4" aria-hidden />}
               disabled={!status || full}
               aria-pressed={tool === 'brush'}

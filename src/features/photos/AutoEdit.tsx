@@ -108,7 +108,6 @@ export function AutoEditButton({ eventId }: { eventId: Id }) {
   return (
     <div className="flex items-center" role="group" aria-label="แต่งให้เลย">
       <Button
-        variant="outline"
         icon={<WandSparkles className="size-4" aria-hidden />}
         className="rounded-r-none border-r-0 tabular-nums"
         busy={working || start.isPending}
@@ -122,7 +121,7 @@ export function AutoEditButton({ eventId }: { eventId: Id }) {
       </Button>
       <Menu>
         <MenuTrigger asChild>
-          <IconButton label="ตัวเลือกของแต่งให้เลย" className="rounded-l-none border border-action/60 bg-surface text-action hover:bg-brand-soft" disabled={!s} data-testid="auto-edit-menu">
+          <IconButton label="ตัวเลือกของแต่งให้เลย" className="rounded-l-none border border-line-strong bg-surface text-ink hover:bg-sunken" disabled={!s} data-testid="auto-edit-menu">
             <ChevronDown className="size-4" aria-hidden />
           </IconButton>
         </MenuTrigger>
