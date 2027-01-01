@@ -85,8 +85,9 @@ export function Page({ children, aside, className }: { children: ReactNode; asid
 
   return (
     <div className="flex h-full min-w-0">
-      <div ref={scrollRef} data-page-scroll className="scroll-thin min-w-0 flex-1 overflow-y-auto">
-        {/* วัดความกว้างที่ชั้นใน ไม่ใช่ที่ตัวเลื่อน: แถบเลื่อนที่กินที่ (Windows · Mac ที่ต่อเมาส์) ต้องไม่ถูกนับรวม ไม่งั้นแถบบนล้นออกข้าง */}
+      <div ref={scrollRef} data-page-scroll className="scroll-thin min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        {/* วัดความกว้างที่ชั้นใน ไม่ใช่ที่ตัวเลื่อน: แถบเลื่อนที่กินที่ (Windows · Mac ที่ต่อเมาส์) ต้องไม่ถูกนับรวม ไม่งั้นแถบบนล้นออกข้าง ·
+            และกันที่ไว้ให้แถบเลื่อนเสมอ: เนื้อหายาวขึ้นแล้วหน้าไม่ขยับ (WebView2 คิด cqw ใหม่ไม่ทันตอนแถบเลื่อนเพิ่งโผล่) */}
         <div className="@container/page">
           <div ref={contentRef} className={cn('mx-auto w-full max-w-[1520px] px-7 pb-10', className)}>
             {children}
