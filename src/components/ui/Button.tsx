@@ -1,6 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { TIP_DELAY, Tooltip } from './Overlay';
 
 type Variant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
@@ -22,6 +23,7 @@ const SIZE: Record<Size, string> = {
   lg: 'h-11 px-5 text-[15px] gap-2 rounded-control',
 };
 
+/** `title` ของปุ่ม = คำอธิบายที่ขึ้นเมื่อชี้ค้างไว้ · ปุ่มที่กดไม่ได้ไม่รับเมาส์ จึงให้ระบบแสดง `title` ให้แทน */
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
@@ -31,14 +33,15 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'secondary', size = 'md', icon, busy, className, children, disabled, type = 'button', ...rest },
+  { variant = 'secondary', size = 'md', icon, busy, className, children, disabled, type = 'button', title, ...rest },
   ref,
 ) {
-  return (
+  const button = (
     <button
       ref={ref}
       type={type}
       disabled={disabled || busy}
+      title={disabled ? title : undefined}
       aria-busy={busy || undefined}
       className={cn(
         'inline-flex shrink-0 items-center justify-center font-semibold whitespace-nowrap transition-colors select-none',
@@ -52,6 +55,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {children}
     </button>
   );
+  return title ? (
+    <Tooltip label={title} delay={TIP_DELAY}>
+      {button}
+    </Tooltip>
+  ) : (
+    button
+  );
 });
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -62,24 +72,26 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, size = 'md', tone = 'default', className, children, type = 'button', ...rest },
+  { label, title = label, size = 'md', tone = 'default', className, children, type = 'button', ...rest },
   ref,
 ) {
   return (
-    <button
-      ref={ref}
-      type={type}
-      aria-label={label}
-      title={label}
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-40',
-        size === 'sm' ? 'size-8' : 'size-10',
-        tone === 'default' ? 'text-muted hover:bg-sunken hover:text-ink' : 'text-white/85 hover:bg-white/15 hover:text-white',
-        className,
-      )}
-      {...rest}
-    >
-      {children}
-    </button>
+    <Tooltip label={title}>
+      <button
+        ref={ref}
+        type={type}
+        aria-label={label}
+        title={rest.disabled ? title : undefined}
+        className={cn(
+          'inline-flex shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-40',
+          size === 'sm' ? 'size-8' : 'size-10',
+          tone === 'default' ? 'text-muted hover:bg-sunken hover:text-ink' : 'text-white/85 hover:bg-white/15 hover:text-white',
+          className,
+        )}
+        {...rest}
+      >
+        {children}
+      </button>
+    </Tooltip>
   );
 });

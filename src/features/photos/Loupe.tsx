@@ -202,7 +202,6 @@ export function Loupe({ photoId, sourceKind, settings, before, ready, point, onP
       >
         <ChevronDown className={cn('size-4 text-muted transition-transform', !open && '-rotate-90')} aria-hidden />
         ดูที่ 100%
-        {!open && <span className="ml-auto text-[12.5px] font-normal text-muted">ดูความคมและนอยส์ของไฟล์จริง</span>}
       </button>
       {open && (
         <div className="space-y-2.5 border-t border-line px-3 pt-3 pb-3.5">
@@ -279,7 +278,6 @@ export function Loupe({ photoId, sourceKind, settings, before, ready, point, onP
               testId="editor-loupe-zoom"
             />
           </div>
-          <p className="text-[12.5px] text-muted">ลากในช่องเพื่อเลื่อน · ภาพในช่องคือภาพเดียวกับไฟล์ที่ส่งออกขนาดเต็ม</p>
         </div>
       )}
     </section>

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { cn } from '@/lib/cn';
 import { formatCount, newRequestId } from '@/lib/format';
+import { MOD_KEY } from '@/lib/platform';
 import type { FaceBox, Removal } from '@/lib/ipc/types';
 import { FaceAvatar } from '../people/FaceAvatar';
 import { SliderRow } from './AdjustControls';
@@ -63,9 +64,6 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
         <Eraser className="size-4 text-muted" aria-hidden /> ลบคนหรือสิ่งของ
         {removals.length > 0 && <span className="font-normal text-muted">· {formatCount(removals.length)} ส่วน</span>}
       </h3>
-      <p className="text-[12.5px] text-muted">
-        ลากกรอบรอบคนหรือสิ่งของ แอปหาสิ่งนั้นในกรอบให้เอง · ของเล็ก ๆ สายไฟ ขยะบนพื้น ใช้ระบายทับ · แอปเติมฉากหลังแทน ไฟล์ต้นฉบับไม่ถูกแตะ
-      </p>
       {unsupported ? (
         <p className="text-[12.5px] text-muted" data-testid="remove-unsupported">
           {status.state === 'unsupported' ? status.reason : status.fill.reason}
@@ -80,6 +78,7 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
               disabled={!status || full}
               aria-pressed={tool === 'box'}
               onClick={() => choose('box')}
+              title="เหมาะกับคนและของชิ้นใหญ่"
               data-testid="remove-draw"
             >
               ลากกรอบ
@@ -91,15 +90,15 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
               disabled={!status || full}
               aria-pressed={tool === 'brush'}
               onClick={() => choose('brush')}
+              title="เหมาะกับของเล็ก ๆ สายไฟ ขยะบนพื้น"
               data-testid="remove-brush"
             >
               ระบาย
             </Button>
           </div>
           {full && <p className="text-[12.5px] text-muted">ลบได้ไม่เกิน {MAX_REMOVALS} ส่วนต่อรูป — เอาคืนบางส่วนก่อน</p>}
-          {tool === 'box' && <p className="text-[12.5px] text-muted">ลากกรอบรอบสิ่งที่จะลบบนภาพ · กดปุ่มอีกครั้งหรือ Esc เพื่อเลิก</p>}
           {tool === 'brush' && (
-            <div className="space-y-1.5" data-testid="remove-brush-size">
+            <div data-testid="remove-brush-size-row">
               <SliderRow
                 id="remove-brush-size"
                 label="ขนาดแปรง"
@@ -108,10 +107,10 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
                 max={REMOVE_BRUSH.max}
                 step={1}
                 defaultValue={36}
-                format={(v) => `${formatCount(v)} px`}
+                tip={`กลิ้งล้อเมาส์บนภาพก็ได้ · ${MOD_KEY} + ล้อ = ขยายภาพ`}
+                format={(v) => `${formatCount(Math.round(v))} px`}
                 onChange={onBrushSize}
               />
-              <p className="text-[12.5px] text-muted">ระบายทับสิ่งที่จะลบให้มิด แล้วปล่อย · ระบายได้หลายเส้น · กดปุ่มอีกครั้งหรือ Esc เพื่อเลิก</p>
             </div>
           )}
           {want && !ready && (
@@ -125,7 +124,7 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
           )}
           {ready && pickable.length > 0 && !full && (
             <div className="space-y-1.5">
-              <p className="text-[12.5px] text-muted">หรือเลือกคนจากใบหน้าที่พบในรูป</p>
+              <p className="text-[12.5px] text-muted">หรือเลือกคนที่จะลบ</p>
               <div className="flex flex-wrap gap-1.5">
                 {pickable.map((f) => (
                   <button
@@ -152,7 +151,7 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
         <>
           {state.phase === 'preparing' && (
             <InlineNotice tone="info" icon={<Spinner className="size-4" />}>
-              <span data-testid="remove-preparing">กำลังลบ… ครั้งแรกของแต่ละส่วนราว 8 วินาที</span>
+              <span data-testid="remove-preparing">กำลังลบ… ราว 8 วินาที</span>
             </InlineNotice>
           )}
           {state.phase === 'failed' && (
@@ -170,7 +169,7 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
           )}
           {state.phase === 'needs_model' && !want && (
             <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
-              <span data-testid="remove-needs-model">รูปนี้มีส่วนที่ลบ ต้องดาวน์โหลดตัวแยกตัวคนและตัวเติมฉากหลังก่อนจึงจะเห็นผล</span>
+              <span data-testid="remove-needs-model">รูปนี้มีส่วนที่ลบ — ดาวน์โหลดตัวลบก่อนจึงเห็นผล</span>
             </InlineNotice>
           )}
           <ul className="space-y-1" data-testid="remove-list">

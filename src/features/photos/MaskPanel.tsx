@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { Switch } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
-import { isMac, MOD_KEY } from '@/lib/platform';
+import { MOD_KEY, isMac } from '@/lib/platform';
 import { formatCount, newRequestId } from '@/lib/format';
 import type { EditMask, FaceBox, PersonPart } from '@/lib/ipc/types';
 import { NEUTRAL, isNeutral, type Adjust } from './adjust';
@@ -178,22 +178,17 @@ export function MaskPanel({
         <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
           <ScanFace className="size-4 text-muted" aria-hidden /> ปรับเฉพาะส่วน
         </h3>
-        {masks.length === 0 && (
-          <p className="text-[13px] text-muted">ปรับแสงสีเฉพาะบางส่วนของภาพ เช่น ทำหน้าให้สว่างและผิวเนียน โดยจีวร เสื้อผ้า และฉากหลังไม่เปลี่ยน</p>
-        )}
         <Button
           size="sm"
           icon={<ScanFace className="size-4" aria-hidden />}
           onClick={addFaces}
           disabled={faces.length === 0 || masks.length >= MAX_MASKS}
+          title={faces.length === 0 ? 'ยังไม่มีใบหน้าในรูปนี้' : 'ปรับเฉพาะหน้าและผิว เสื้อผ้าและฉากหลังไม่เปลี่ยน'}
           className="w-full"
           data-testid="mask-add-faces"
         >
           ใบหน้าและผิว{faces.length > 0 ? ` (${formatCount(faces.length)} คน)` : ''}
         </Button>
-        {faces.length === 0 && (
-          <p className="text-[12.5px] text-muted">ยังไม่มีใบหน้าในรูปนี้ — ให้แอปวิเคราะห์ใบหน้า หรือเพิ่มกรอบใบหน้าเองในตัวดูภาพก่อน</p>
-        )}
         <div className="grid grid-cols-3 gap-1.5">
           <Button
             size="sm"
@@ -221,28 +216,24 @@ export function MaskPanel({
             แปรง
           </Button>
         </div>
-        <p className="text-[12.5px] text-muted" data-testid="gradient-hint">
-          {gradientTool === 'linear'
-            ? 'ลากบนภาพจากตรงที่ปรับเต็มที่ไปตรงที่ไม่ปรับ เช่น จากขอบบนลงมาถึงเส้นขอบฟ้า · กดปุ่มอีกครั้งหรือ Esc เพื่อเลิก'
-            : gradientTool === 'radial'
-              ? 'ลากบนภาพจากกลางวงออกไป (กดเฉย ๆ ได้วงขนาดกลาง) · ข้างในวงปรับเต็มที่ ขอบค่อย ๆ จาง · กดปุ่มอีกครั้งหรือ Esc เพื่อเลิก'
-              : 'ไล่ระดับ วงกลม และแปรงแบบ Lightroom — วาดหรือระบายบนภาพ แล้วลากจุดหรือระบายเพิ่ม/ลบได้'}
-        </p>
+        {/* บอกวิธีเฉพาะตอนถือเครื่องมืออยู่ */}
+        {gradientTool && (
+          <p className="text-[12.5px] text-muted" data-testid="gradient-hint">
+            {gradientTool === 'linear' ? 'ลากบนภาพจากตรงที่ปรับเต็มที่ไปตรงที่ไม่ปรับ · Esc เลิก' : 'ลากบนภาพจากกลางวงออกไป · Esc เลิก'}
+          </p>
+        )}
         <Button
           size="sm"
           icon={<PersonStanding className="size-4" aria-hidden />}
           onClick={() => (subjectState === 'ready' ? addSubject() : setWantSubject(true))}
           disabled={masks.length >= MAX_MASKS || subjectState === 'unsupported' || !subject.status}
+          title="เลือกทุกคนในรูปให้เอง ฉากหลังไม่โดน"
           className="w-full"
           data-testid="mask-add-subject"
         >
           ตัวคน (AI)
         </Button>
-        {subjectState === 'unsupported' ? (
-          <p className="text-[12.5px] text-muted">{subject.status?.reason}</p>
-        ) : (
-          !wantSubject && <p className="text-[12.5px] text-muted">แอปเลือกตัวคนในรูปให้เอง แบบ Select Subject ของ Lightroom — ฉากหลังไม่โดน</p>
-        )}
+        {subjectState === 'unsupported' && <p className="text-[12.5px] text-muted">{subject.status?.reason}</p>}
         {wantSubject && subjectState !== 'ready' && subjectState !== 'unsupported' && (
           <SubjectInstall subject={subject} onCancel={() => setWantSubject(false)} />
         )}
@@ -252,19 +243,18 @@ export function MaskPanel({
           variant={wantSky ? 'primary' : undefined}
           onClick={() => (skyOk ? addSky() : setWantSky(true))}
           disabled={masks.length >= MAX_MASKS || !!skyUnsupported || !subject.status}
+          title="เลือกท้องฟ้าให้เอง คนที่ยืนบังฟ้าไม่โดน"
           className="w-full"
           data-testid="mask-add-sky"
         >
           ท้องฟ้า (AI)
         </Button>
-        {skyUnsupported
-          ? // ตัวแยกตัวคนใช้ไม่ได้: เหตุขึ้นใต้ปุ่ม "ตัวคน (AI)" แล้ว ไม่ซ้ำ
-            subjectState !== 'unsupported' && (
-              <p className="text-[12.5px] text-muted" data-testid="sky-unsupported">
-                {skyUnsupported.reason}
-              </p>
-            )
-          : !wantSky && <p className="text-[12.5px] text-muted">แอปเลือกท้องฟ้าให้เอง แบบ Select Sky ของ Lightroom — คนที่ยืนบังฟ้าไม่โดน</p>}
+        {/* ตัวแยกตัวคนใช้ไม่ได้: เหตุขึ้นใต้ปุ่ม "ตัวคน (AI)" แล้ว ไม่ซ้ำ */}
+        {skyUnsupported && subjectState !== 'unsupported' && (
+          <p className="text-[12.5px] text-muted" data-testid="sky-unsupported">
+            {skyUnsupported.reason}
+          </p>
+        )}
         {wantSky && !skyOk && !skyUnsupported && (
           <FillModelsInstall
             subject={subject}
@@ -293,17 +283,11 @@ export function MaskPanel({
               </Button>
             ))}
           </div>
-          {partsUnsupported ? (
-            // ตัวแยกตัวคนใช้ไม่ได้: เหตุขึ้นใต้ปุ่ม "ตัวคน (AI)" แล้ว ไม่ซ้ำ
-            subjectState !== 'unsupported' && (
-              <p className="text-[12.5px] text-muted" data-testid="parts-unsupported">
-                {partsUnsupported.reason}
-              </p>
-            )
-          ) : (
-            !wantPart && (
-              <p className="text-[12.5px] text-muted">แอปแยกผม ผิว เสื้อผ้าของทุกคนในรูปให้เอง แบบ Select People ของ Lightroom · รวมหลายส่วนในบริเวณเดียวได้</p>
-            )
+          {/* ตัวแยกตัวคนใช้ไม่ได้: เหตุขึ้นใต้ปุ่ม "ตัวคน (AI)" แล้ว ไม่ซ้ำ */}
+          {partsUnsupported && subjectState !== 'unsupported' && (
+            <p className="text-[12.5px] text-muted" data-testid="parts-unsupported">
+              {partsUnsupported.reason}
+            </p>
           )}
           {wantPart && !partsOk && !partsUnsupported && (
             <FillModelsInstall
@@ -395,12 +379,11 @@ export function MaskPanel({
                   );
                 })}
               </div>
-              <p className="text-[12px] text-muted">ทุกคนในรูป · ตา ปาก ฟัน คิ้ว ยังแยกไม่ได้ในรุ่นนี้</p>
             </div>
           )}
           {current.area.kind === 'linear' && (
             <p className="text-[12px] text-muted" data-testid="gradient-edit-hint">
-              ลากจุดบนภาพ: จุดที่เส้นหนา = ปรับเต็มที่ · จุดอีกข้าง = จางหมด · จุดกลาง = ย้ายทั้งแถบ
+              ลากจุดบนภาพเพื่อปรับ · เส้นหนา = ปรับเต็มที่
             </p>
           )}
           {current.area.kind === 'radial' && (
@@ -417,7 +400,7 @@ export function MaskPanel({
                 onChange={(feather) => current.area.kind === 'radial' && update(current.id, { area: { ...current.area, feather } })}
               />
               <p className="text-[12px] text-muted" data-testid="gradient-edit-hint">
-                ลากจุดบนภาพ: กลางวง = ย้าย · ขอบวง = ปรับขนาดและหมุน · ปรับนอกวงแทนในวงใช้ “กลับด้าน”
+                ลากกลางวง = ย้าย · ลากขอบวง = ขนาดและหมุน
               </p>
             </div>
           )}
@@ -436,7 +419,7 @@ export function MaskPanel({
               checked={current.area.skin}
               onCheckedChange={(skin) => update(current.id, { area: { kind: 'faces', boxes: current.area.kind === 'faces' ? current.area.boxes : [], skin } })}
               label="เฉพาะผิว"
-              description="จีวร ผม เสื้อผ้า และฉากหลังในบริเวณใบหน้าไม่โดน"
+              tip="จีวร ผม เสื้อผ้า และฉากหลังในบริเวณใบหน้าไม่โดน"
               testId="mask-skin"
             />
           )}
@@ -444,7 +427,7 @@ export function MaskPanel({
             checked={current.invert}
             onCheckedChange={(invert) => update(current.id, { invert })}
             label="กลับด้าน"
-            description="ปรับทุกส่วนของภาพ ยกเว้นบริเวณนี้"
+            tip="ปรับทุกส่วนของภาพ ยกเว้นบริเวณนี้"
             testId="mask-invert"
           />
           <SliderRow
@@ -521,26 +504,24 @@ function BrushSection({
     return (
       <div className="space-y-1.5" data-testid="mask-brush">
         {pure ? (
-          <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={() => start(false)} className="w-full" data-testid="mask-brush-start">
+          <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={() => start(false)} title="ระบายบนภาพตรงที่จะปรับ" className="w-full" data-testid="mask-brush-start">
             {count ? 'ระบายต่อ' : 'เริ่มระบาย'}
           </Button>
         ) : (
           <div className="grid grid-cols-2 gap-1.5">
-            <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={() => start(false)} data-testid="mask-brush-add">
+            <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={() => start(false)} title="เพิ่มส่วนที่ขาดด้วยแปรง" data-testid="mask-brush-add">
               ระบายเพิ่ม
             </Button>
-            <Button size="sm" icon={<Eraser className="size-4" aria-hidden />} onClick={() => start(true)} data-testid="mask-brush-erase">
+            <Button size="sm" icon={<Eraser className="size-4" aria-hidden />} onClick={() => start(true)} title="ลบส่วนที่เกินด้วยแปรง" data-testid="mask-brush-erase">
               ลบด้วยแปรง
             </Button>
           </div>
         )}
-        <p className="text-[12px] text-muted" data-testid="mask-brush-count">
-          {count
-            ? `${pure ? 'ระบายแล้ว' : 'แก้ด้วยแปรงแล้ว'} ${formatCount(count)} เส้น`
-            : pure
-              ? 'ระบายบนภาพตรงที่จะปรับ แบบ Brush ของ Lightroom'
-              : 'ใช้แปรงเพิ่มส่วนที่บริเวณนี้ขาด หรือลบส่วนที่เกิน เช่น ผนังขาวที่ถูกนับเป็นท้องฟ้า'}
-        </p>
+        {count > 0 && (
+          <p className="text-[12px] text-muted" data-testid="mask-brush-count">
+            {pure ? 'ระบายแล้ว' : 'แก้ด้วยแปรงแล้ว'} {formatCount(count)} เส้น
+          </p>
+        )}
       </div>
     );
   }
@@ -554,6 +535,7 @@ function BrushSection({
           icon={<Brush className="size-4" aria-hidden />}
           aria-pressed={!brushing.erase}
           onClick={() => start(false)}
+          title={`กด ${alt} ค้าง = สลับเป็นลบชั่วคราว`}
           data-testid="mask-brush-mode-add"
         >
           ระบาย
@@ -564,6 +546,7 @@ function BrushSection({
           icon={<Eraser className="size-4" aria-hidden />}
           aria-pressed={brushing.erase}
           onClick={() => start(true)}
+          title={`กด ${alt} ค้าง = สลับเป็นระบายชั่วคราว`}
           data-testid="mask-brush-mode-erase"
         >
           ลบ
@@ -577,7 +560,8 @@ function BrushSection({
         max={BRUSH_SIZE.max}
         step={1}
         defaultValue={BRUSH_DEFAULTS.size}
-        format={(v) => `${formatCount(v)} px`}
+        tip={`กลิ้งล้อเมาส์บนภาพ หรือกด [ ] · ${MOD_KEY} + ล้อ = ขยายภาพ`}
+        format={(v) => `${formatCount(Math.round(v))} px`}
         onChange={(size) => onBrush({ size })}
       />
       <SliderRow
@@ -602,19 +586,20 @@ function BrushSection({
         format={(v) => formatCount(v)}
         onChange={(flow) => onBrush({ flow })}
       />
-      <Switch checked={overlay} onCheckedChange={onOverlay} label="แสดงบริเวณเป็นสีแดง" description="ปิดเองเมื่อปรับค่า แล้วขึ้นชั่วครู่ทุกครั้งที่ระบาย" testId="mask-brush-overlay" />
+      <Switch checked={overlay} onCheckedChange={onOverlay} label="แสดงบริเวณเป็นสีแดง" tip="ปิดเองเมื่อปรับค่า แล้วขึ้นชั่วครู่ทุกครั้งที่ระบาย" testId="mask-brush-overlay" />
       <div className="flex gap-1.5">
         <Button size="sm" icon={<Undo2 className="size-4" aria-hidden />} onClick={onUndo} disabled={count === 0} className="flex-1" data-testid="mask-brush-undo">
           ย้อนเส้นล่าสุด
         </Button>
-        <Button size="sm" variant="primary" onClick={() => onBrushing(null)} className="flex-1" data-testid="mask-brush-done">
+        <Button size="sm" variant="primary" onClick={() => onBrushing(null)} title="เลิกระบาย (Esc)" className="flex-1" data-testid="mask-brush-done">
           เสร็จ
         </Button>
       </div>
-      <p className="text-[12px] text-muted" data-testid="mask-brush-hint">
-        ระบายบนภาพแล้วปล่อย · กด {alt} ค้างตอนเริ่มเส้น = สลับระบาย/ลบ · [ ] ย่อ/ขยายแปรง · {MOD_KEY}Z เลิกทำ · Esc เสร็จ
-        {count > 0 && ` · ${formatCount(count)} เส้น`}
-      </p>
+      {count > 0 && (
+        <p className="text-[12px] text-muted" data-testid="mask-brush-count">
+          {formatCount(count)} เส้น
+        </p>
+      )}
     </div>
   );
 }
@@ -659,13 +644,13 @@ export function SubjectProgress({ subject }: { subject: SubjectMapState }) {
         <InlineNotice tone="info" icon={<Spinner className="size-4" />}>
           <span data-testid="subject-preparing">
             {subject.body
-              ? 'กำลังหาตัวคนและเตรียมฉากหลังของรูปนี้…'
+              ? 'กำลังหาตัวคนและเตรียมฉากหลัง…'
               : subject.parts
-                ? 'กำลังหาตัวคนและแยกส่วนของคนในรูปนี้…'
+                ? 'กำลังหาตัวคนและแยกส่วน…'
                 : subject.sky
-                  ? 'กำลังหาท้องฟ้าในรูปนี้…'
-                  : 'กำลังหาตัวคนในรูปนี้…'}{' '}
-            ครั้งแรกของแต่ละรูปราว 10 วินาที
+                  ? 'กำลังหาท้องฟ้า…'
+                  : 'กำลังหาตัวคน…'}{' '}
+            ราว 10 วินาที
           </span>
         </InlineNotice>
       );
@@ -735,7 +720,7 @@ export function SubjectProgress({ subject }: { subject: SubjectMapState }) {
         >
           <span data-testid="subject-needs-model">
             {subject.body ? 'รูปนี้ใช้ตัวผอม' : subject.parts ? 'รูปนี้มี Mask ส่วนของคน' : subject.sky ? 'รูปนี้มี Mask ท้องฟ้า' : 'รูปนี้มี Mask ตัวคน'}{' '}
-            ต้องดาวน์โหลด{what}ก่อนจึงจะเห็นผล (ครั้งเดียว)
+            — ดาวน์โหลด{what}ก่อนจึงเห็นผล
           </span>
         </InlineNotice>
       );

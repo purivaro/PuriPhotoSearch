@@ -940,6 +940,21 @@
     await click(firstCrop, 'ใช้แบบที่ 1');
     await waitFor(() => tid('editor-crop-suggestion-0')?.getAttribute('aria-pressed') === 'true', 'แบบที่ 1 ถูกใช้');
     expect(parseFloat(tid('editor-crop').style.width) < 100, `กรอบตัดเล็กลงจากทั้งภาพ (กว้าง ${tid('editor-crop').style.width})`);
+    // ใช้แบบหนึ่งแล้วยังเปลี่ยนใจได้ (DECISIONS ข้อ 38): เสนอใหม่ยังมีครบทุกแบบ (เคยเหลือแบบเดียว เพราะสัดส่วนของแบบที่ใช้กลายเป็นสัดส่วนที่ล็อก) · "ไม่ตัด" เอาออกได้
+    {
+      const offers = () => tids('editor-crop-suggestion-none').length && all('[data-testid^="editor-crop-suggestion-"]').map((b) => text(b));
+      const first = offers();
+      expect(first.length >= 3 && first[0] === 'ไม่ตัด', `เสนอมากกว่าหนึ่งแบบ (ได้ ${first})`);
+      await click(tid('editor-crop-suggestion-none'), 'ไม่ตัด');
+      await waitFor(() => parseFloat(tid('editor-crop').style.width) === 100, 'ไม่ตัด = ทั้งภาพ');
+      await click(tid('editor-crop-suggestion-1'), 'เปลี่ยนไปใช้อีกแบบ');
+      await waitFor(() => tid('editor-crop-suggestion-1').getAttribute('aria-pressed') === 'true', 'อีกแบบถูกใช้');
+      await click(tid('editor-suggest-crop'), 'เสนอการครอปอีกครั้ง');
+      await waitFor(() => tid('editor-suggest-crop').getAttribute('aria-busy') !== 'true', 'เสนอเสร็จ', 30000);
+      expect(String(offers()) === String(first), `เสนอใหม่ยังมีครบทุกแบบ (ได้ ${offers()} จาก ${first})`);
+      await click(tid('editor-crop-suggestion-0'), 'กลับไปแบบที่ 1');
+      await waitFor(() => tid('editor-crop-suggestion-0').getAttribute('aria-pressed') === 'true', 'แบบที่ 1 ถูกใช้อีกครั้ง');
+    }
     await click(tid('editor-level-line'), 'ลากเส้นให้ตรงเอง');
     const surface = await see('editor-level-surface');
     const area = surface.getBoundingClientRect();
@@ -976,6 +991,14 @@
     const tilted = Number(tid('editor-straighten').value);
     const cropWidth = tid('editor-crop').style.width;
     expect(tilted !== 0 || parseFloat(cropWidth) < 100, 'ก่อนรีเซ็ตมีการแต่งอยู่');
+    // รีเซ็ตเฉพาะตัดและหมุน: แสงและสีที่ปรับไว้ไม่หาย
+    await type(tid('editor-contrast'), '12');
+    await click(await see('editor-crop-reset'), 'รีเซ็ตตัดและหมุน');
+    await waitFor(() => Number(tid('editor-straighten').value) === 0 && tid('editor-crop').style.width === '100%' && !tid('editor-crop-reset'), 'ตัดและหมุนกลับเป็นค่าตั้งต้น');
+    expect(Number(tid('editor-contrast').value) === 12, 'รีเซ็ตตัดและหมุนแล้วแสงและสียังอยู่');
+    await click(tid('editor-undo'), 'เลิกทำการรีเซ็ตตัดและหมุน');
+    await click(tid('editor-undo'), 'เลิกทำคอนทราสต์');
+    await waitFor(() => Number(tid('editor-straighten').value) === tilted && Number(tid('editor-contrast').value) === 0, 'ตัดและหมุนกลับมา');
     await click(tid('editor-reset'), 'รีเซ็ตทั้งหมด');
     await waitFor(() => Number(tid('editor-straighten').value) === 0, 'กลับเป็นไม่เอียง');
     await click(tid('editor-undo'), 'เลิกทำ');
@@ -995,7 +1018,7 @@
     };
     await click(tid('editor-crop-toggle'), 'พับตัดและหมุน');
     const dark = await waitFor(() => canvasMean() || null, 'ตัวอย่างภาพบน canvas (อ่านพิกเซลได้)', 30000);
-    // ปรับอัตโนมัติ (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ · กดซ้ำได้ค่าเดิมและบอกว่าพอดีแล้ว
+    // ปรับอัตโนมัติ (DECISIONS ข้อ 74): ค่าแสงคิดใหม่ ไม่ต่อจากค่าที่ลากไว้ · กดซ้ำได้ค่าเดิมและบอกว่าพอดีแล้ว
     const lightValues = () => ['exposure', 'shadows', 'whites', 'blacks'].map((k) => Number(tid(`editor-${k}`).value));
     await type(tid('editor-exposure'), '-2');
     await click(tid('editor-auto'), 'ปรับอัตโนมัติ');
@@ -1004,6 +1027,13 @@
     await click(tid('editor-auto'), 'ปรับอัตโนมัติซ้ำ');
     await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('แสงของรูปนี้พอดีแล้ว')), 'บอกว่าไม่ได้ปรับเพิ่ม');
     expect(String(lightValues()) === String(suggested), `กดซ้ำได้ค่าเดิม (ได้ ${lightValues()} จาก ${suggested})`);
+    // เงาและจุดขาวที่ตั้งไว้ก่อน (ของ preset) ไม่ถูกล้างเป็น 0
+    await type(tid('editor-shadows'), '10');
+    await type(tid('editor-whites'), '15');
+    await type(tid('editor-exposure'), '-2');
+    await click(tid('editor-auto'), 'ปรับอัตโนมัติต่อจาก preset');
+    await waitFor(() => lightValues()[0] >= -1, 'ปรับอัตโนมัติแทนค่าแสง');
+    expect(lightValues()[1] >= 10 && lightValues()[2] >= 15, `เงาและจุดขาวที่ตั้งไว้ยังอยู่ (ได้ ${lightValues()})`);
     // ผลที่มาช้าไม่ทับสิ่งที่ทำทีหลัง (DECISIONS ข้อ 78): กดปรับอัตโนมัติแล้วรีเซ็ตก่อนผลมาถึง = ค่าที่รีเซ็ตต้องอยู่
     // (คอนทราสต์ + รีเซ็ตแสงและสี: แถบที่ปรับอัตโนมัติเปลี่ยนมีค่าเท่าเดิมก่อนและหลังรีเซ็ต)
     for (const [slider, value, resetId] of [['editor-exposure', '-2', 'editor-reset'], ['editor-contrast', '20', 'editor-reset-light']]) {
@@ -1024,6 +1054,35 @@
     await type(tid('editor-exposure'), '1');
     const bright = await waitFor(() => (canvasMean() > dark + 10 ? canvasMean() : null), 'ตัวอย่างสว่างขึ้นเมื่อเพิ่มค่าแสง');
     await stage('editor-light', { mean: [Math.round(dark), Math.round(bright)] });
+
+    // ── แป้น + − (DECISIONS ข้อ 86): ค่าแสงเป็นค่าเริ่มต้น · คลิกแถบไหน ปรับแถบนั้น · กดถี่ ๆ = เลิกทำขั้นเดียว · ไม่ขยายภาพ
+    {
+      const press = (code, key) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key, bubbles: true, cancelable: true }));
+      const value = (k) => Number(tid(`editor-${k}`).value);
+      const grab = (k) => tid(`editor-${k}`).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 6, button: 0, pointerType: 'mouse' }));
+      const release = () => window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 6, button: 0, pointerType: 'mouse' }));
+      const width0 = tid('editor-preview').getBoundingClientRect().width;
+      grab('exposure');
+      release();
+      press('Equal', '=');
+      await waitFor(() => value('exposure') === 1.1, '+ = เพิ่มค่าแสง');
+      expect(text(await see('editor-keyed')).includes('+1.10 EV'), `บอกค่าที่ได้บนภาพ (ได้ "${text(tid('editor-keyed'))}")`);
+      press('Minus', 'ข'); // แป้นไทย
+      await waitFor(() => value('exposure') === 1, '− = ลดค่าแสง');
+      grab('contrast');
+      release();
+      await waitFor(() => tid('editor-contrast').closest('[data-key-target]'), 'คลิกคอนทราสต์ = แถบที่ + − ปรับ');
+      for (let i = 1; i <= 3; i++) {
+        press('Minus', '-');
+        await waitFor(() => value('contrast') === -5 * i, `− ครั้งที่ ${i} ลดคอนทราสต์`);
+      }
+      expect(value('exposure') === 1 && tid('editor-preview').getBoundingClientRect().width === width0, 'ค่าแสงและขนาดภาพไม่เปลี่ยน');
+      await click(tid('editor-undo'), 'เลิกทำ');
+      await waitFor(() => value('contrast') === 0, 'กดถี่ ๆ = ขั้นเดียว');
+      grab('exposure');
+      release();
+      await stage('editor-keys');
+    }
 
     // ── ช่องขยาย 100% (DECISIONS ข้อ 49): ภาพเต็มขนาดวาดใน Rust ส่งมาเป็น bytes · ตามค่าที่แต่ง · คลิกเลือกจุดบนภาพใหญ่
     const loupeMean = () => {
@@ -1057,14 +1116,14 @@
 
     // ── ขยายภาพใหญ่ และดูก่อนปรับจากแถบใต้ภาพ (DECISIONS ข้อ 76) · ภาพทดสอบกว้าง 1200 px จึงไม่ถึงชั้นภาพเต็มขนาด (เริ่มเมื่อขยายเกิน 2400 px)
     {
-      const press = (code, key, kind = 'keydown') => window.dispatchEvent(new KeyboardEvent(kind, { code, key, bubbles: true, cancelable: true }));
+      const press = (code, key, kind = 'keydown', more = {}) => window.dispatchEvent(new KeyboardEvent(kind, { code, key, bubbles: true, cancelable: true, ...more }));
       const box = () => tid('editor-preview').getBoundingClientRect();
       const area = tid('editor-stage').getBoundingClientRect();
       const fitBox = box();
       const isFit = () => text(tid('editor-fit')) === 'พอดีหน้าต่าง' && Math.abs(box().width - fitBox.width) < 1;
       expect(isFit() && tid('editor-zoom-out').disabled, 'เปิดมาพอดีหน้าต่าง');
-      press('Equal', '=');
-      await waitFor(() => box().width > fitBox.width * 1.3 && text(tid('editor-fit')).endsWith('%'), 'แป้น + ขยายภาพ');
+      press('Equal', '=', 'keydown', { metaKey: true });
+      await waitFor(() => box().width > fitBox.width * 1.3 && text(tid('editor-fit')).endsWith('%'), '⌘ + ขยายภาพ');
       press('Digit0', 'จ'); // แป้นไทย: ตำแหน่ง 0 คือ จ
       await waitFor(isFit, '0 = พอดีหน้าต่าง');
       // ล้อเมาส์ขยายรอบตัวชี้: จุดของภาพใต้ตัวชี้อยู่ที่เดิม
@@ -1128,6 +1187,15 @@
     expect(text(imported).includes('พื้นผิว +15') && text(imported).includes('Adobe Vivid'), `บอกส่วนที่นำเข้าได้/ไม่ได้ (ได้ "${text(imported)}")`);
     await click(tid('preset-imported-apply'), 'ใช้กับรูปนี้');
     await waitFor(() => tids('preset-item').some((b) => b.getAttribute('aria-pressed') === 'true'), 'preset ที่นำเข้าถูกใช้อยู่');
+    // กด preset ที่ติ๊กอยู่อีกครั้ง = เลิกใช้ กลับเป็นค่าก่อนใช้ (DECISIONS ข้อ 20) แล้วใช้ใหม่
+    {
+      const on = () => tids('preset-item').find((b) => b.getAttribute('aria-pressed') === 'true');
+      await click(on(), 'เลิกใช้ preset');
+      await waitFor(() => !on(), 'ติ๊กหายไป');
+      await waitFor(() => canvasAt(0.06, 0.08).every((v, k) => Math.abs(v - cornerPlain[k]) <= 1), 'ภาพกลับเป็นก่อนใช้ preset');
+      await click(tids('preset-item')[0], 'ใช้ preset อีกครั้ง');
+      await waitFor(on, 'preset ถูกใช้อีกครั้ง');
+    }
     // รอภาพตัวอย่างวาดตาม preset ก่อนไปต่อ — ขั้นปรับเฉพาะส่วนวัดค่า "ก่อน" ที่มุมนี้ (บนจอ Retina ภาพตัวอย่างใหญ่ 4 เท่า วาดช้า
     // เคยได้ค่าของภาพก่อนใช้ preset แล้วล้มที่ "ฉากหลังเท่าเดิม")
     await waitFor(() => canvasAt(0.06, 0.08).some((v, k) => Math.abs(v - cornerPlain[k]) > 3), 'ภาพตัวอย่างวาดตาม preset ที่นำเข้า');
@@ -1231,6 +1299,42 @@
       bsurface.dispatchEvent(
         new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: br.left + br.width * fx, clientY: br.top + br.height * fy, pointerId: 9, button: 0, pointerType: 'mouse' }),
       );
+    // ล้อเมาส์ = ขนาดแปรง · ⌘ + ล้อ = ขยายภาพ โดยวงแปรงอยู่ใต้ตัวชี้ที่เดิม · กด Space ค้าง = มือเลื่อนภาพ (DECISIONS ข้อ 76)
+    {
+      const [x, y] = [br.left + br.width * 0.4, br.top + br.height * 0.4];
+      const wheel = (deltaY, more = {}) => bsurface.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY, ...more }));
+      const size = () => Number(tid('mask-brush-size').value);
+      const box = () => tid('editor-preview').getBoundingClientRect();
+      const ring = () => {
+        const r = tid('mask-brush-cursor').querySelector('circle').getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      };
+      const [size0, width0] = [size(), box().width];
+      bp('pointermove', 0.4, 0.4);
+      await see('mask-brush-cursor', 'วงแปรง');
+      wheel(-200);
+      await waitFor(() => size() > size0 * 1.3, 'กลิ้งล้อ = แปรงใหญ่ขึ้น');
+      expect(box().width === width0, 'กลิ้งล้อแล้วภาพไม่ขยาย');
+      wheel(-400, { metaKey: true });
+      await waitFor(() => box().width > width0 * 1.5, '⌘ + ล้อ = ขยายภาพ');
+      const [cx, cy] = ring();
+      expect(Math.hypot(cx - x, cy - y) < 1.5, `วงแปรงอยู่ใต้ตัวชี้เดิม (${[cx, cy]} จาก ${[x, y]})`);
+      const key = (kind) => tid('mask-brush-mode-add').dispatchEvent(new KeyboardEvent(kind, { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+      key('keydown');
+      const hand = await see('editor-pan', 'กด Space = มือเลื่อนภาพ');
+      const left0 = box().left;
+      const drag = (kind, dx) => hand.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: x + dx, clientY: y, pointerId: 9, button: 0, pointerType: 'mouse' }));
+      drag('pointerdown', 0);
+      drag('pointermove', -40);
+      await waitFor(() => Math.abs(box().left - left0 + 40) < 1.5, 'ลากแล้วภาพเลื่อนตาม');
+      drag('pointerup', -40);
+      key('keyup');
+      await waitFor(() => !tid('editor-pan') && tid('mask-brush-panel'), 'ปล่อย Space = กลับเป็นแปรง');
+      expect(tid('mask-brush-undo').disabled, 'เลื่อนภาพไม่ใช่การระบาย');
+      await click(tid('editor-fit'), 'พอดีหน้าต่าง');
+      await waitFor(() => box().width === width0, 'กลับพอดีหน้าต่าง');
+      await type(tid('mask-brush-size'), String(size0));
+    }
     bp('pointerdown', 0.02, 0.08);
     for (const fx of [0.05, 0.08, 0.11, 0.14]) {
       await sleep(40);
@@ -1238,7 +1342,7 @@
     }
     await sleep(40);
     bp('pointerup', 0.14, 0.08);
-    await waitFor(() => text(tid('mask-brush-hint')).includes('1 เส้น'), 'นับเส้นที่ระบาย');
+    await waitFor(() => text(tid('mask-brush-count')).includes('1 เส้น'), 'นับเส้นที่ระบาย');
     await click(await see('mask-brush-done'), 'ระบายเสร็จ');
     await type(await see('mask-exposure'), '-1');
     let painted = spot0;
@@ -1256,9 +1360,9 @@
     // ⌘Z ย้อนทีละขั้นตามลำดับที่ทำ: ค่าแสงที่ปรับทีหลังก่อน แล้วจึงเส้นที่ระบาย
     const pressUndo = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ผ', code: 'KeyZ', metaKey: true, bubbles: true }));
     pressUndo();
-    await waitFor(() => Number(tid('mask-exposure')?.value ?? 0) === 0 && text(tid('mask-brush-hint')).includes('1 เส้น'), 'ย้อนค่าแสงของ Mask เส้นยังอยู่');
+    await waitFor(() => Number(tid('mask-exposure')?.value ?? 0) === 0 && text(tid('mask-brush-count')).includes('1 เส้น'), 'ย้อนค่าแสงของ Mask เส้นยังอยู่');
     pressUndo();
-    await waitFor(() => tid('mask-brush-undo')?.disabled && !/\d เส้น$/.test(text(tid('mask-brush-hint'))), 'ย้อนเส้นล่าสุด');
+    await waitFor(() => tid('mask-brush-undo')?.disabled && !tid('mask-brush-count'), 'ย้อนเส้นล่าสุด');
     let undone = painted;
     await waitFor(
       () => {

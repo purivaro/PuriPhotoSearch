@@ -1,21 +1,22 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Check, FileUp, Info, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Star, Trash2, TriangleAlert } from 'lucide-react';
+import { Check, FileUp, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Star, Trash2, TriangleAlert } from 'lucide-react';
 import { useFolderChooser } from '@/app/FolderChooser';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
 import { Field, TextInput } from '@/components/ui/Form';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Overlay';
+import { Menu, MenuContent, MenuItem, MenuTrigger, TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
 import { cn } from '@/lib/cn';
 import { errorMessage } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { EditMask, EditPreset } from '@/lib/ipc/types';
-import { isNeutral, sameAdjust, type Adjust } from './adjust';
+import { isNeutral, type Adjust } from './adjust';
 import { describeEdit, maskName } from './editSummary';
 import { IDENTITY } from './editGeometry';
 import { isPortableMask, maskIsActive } from './masks';
+import { presetIsOn } from './presetUse';
 
 export const PRESETS_KEY = ['edit-presets'] as const;
 /** สถานะของ “แต่งให้เลย” · ขึ้นต้นด้วย 'photos': แต่งหรือคืนรูปที่ไหนก็ตาม จำนวนที่ปุ่มรู้ตามทัน */
@@ -66,13 +67,15 @@ interface EditPresetsProps {
   /** Mask ของรูปนี้ — บันทึก preset เก็บ Mask ตัวคนที่มีผลไปด้วย */
   masks: EditMask[];
   /** ใช้ preset: แทนค่าแสงและสีทั้งหมด และเพิ่ม Mask ตัวคนของ preset */
-  onApply: (preset: { adjust: Adjust; masks: EditMask[] }) => void;
+  onApply: (preset: EditPreset) => void;
+  /** กด preset ที่ใช้อยู่อีกครั้ง: กลับไปเป็นค่าก่อนใช้ */
+  onRemove: (preset: EditPreset) => void;
   /** ชี้ค้างที่ preset: ดูตัวอย่างบนภาพก่อนใช้ (null = เลิกดู) */
   onPreview: (adjust: Adjust | null) => void;
 }
 
 /** preset ของแสงและสี: บันทึกค่าที่ปรับไว้ ใช้ซ้ำ และนำเข้า .xmp จาก Lightroom (DECISIONS ข้อ 20) */
-export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsProps) {
+export function EditPresets({ adjust, masks, onApply, onRemove, onPreview }: EditPresetsProps) {
   // Mask ตัวคนไปกับ preset ได้ (ไม่ผูกกับรูป) · Mask ใบหน้าผูกกับใบหน้าของรูปนี้ จึงไม่เก็บ
   const subjectMasks = masks.filter((m) => isPortableMask(m) && maskIsActive(m));
   const qc = useQueryClient();
@@ -135,14 +138,13 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
   return (
     <div className="space-y-4" data-testid="editor-presets">
       <div className="grid grid-cols-2 gap-1.5">
-        <Button size="sm" icon={<Plus className="size-4" aria-hidden />} disabled={!canSave} onClick={() => setNaming({ mode: 'save' })} data-testid="preset-save">
+        <Button size="sm" icon={<Plus className="size-4" aria-hidden />} disabled={!canSave} onClick={() => setNaming({ mode: 'save' })} title={canSave ? 'เก็บแสง สี และ Mask ของรูปนี้ไว้ใช้กับรูปอื่น' : 'ปรับแสงหรือสีก่อน จึงบันทึกเป็น preset ได้'} data-testid="preset-save">
           บันทึกค่าปัจจุบัน
         </Button>
-        <Button size="sm" icon={<FileUp className="size-4" aria-hidden />} busy={importer.isPending} onClick={() => void importer.start()} data-testid="preset-import">
+        <Button size="sm" icon={<FileUp className="size-4" aria-hidden />} busy={importer.isPending} onClick={() => void importer.start()} title="ไฟล์ preset ที่ส่งออกจาก Lightroom" data-testid="preset-import">
           นำเข้า .xmp
         </Button>
       </div>
-      {!canSave && list.length > 0 && <p className="-mt-2 text-[12.5px] text-muted">ปรับแสงหรือสีก่อน จึงจะบันทึกเป็น preset ได้</p>}
 
       {presets.isPending ? (
         <LoadingBlock />
@@ -158,37 +160,40 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
       ) : (
         <ul className="space-y-1.5" aria-label="preset" onPointerLeave={() => onPreview(null)}>
           {list.map((preset) => {
-            const active = sameAdjust(preset.adjust, adjust);
+            const active = presetIsOn({ adjust, masks }, preset);
             return (
               <li key={preset.id} className={cn('group flex items-stretch rounded-xl border', active ? 'border-action bg-brand-soft' : 'border-line hover:bg-sunken')}>
-                <button
-                  type="button"
-                  aria-pressed={active}
-                  onPointerEnter={() => onPreview(preset.adjust)}
-                  onFocus={() => onPreview(preset.adjust)}
-                  onBlur={() => onPreview(null)}
-                  onClick={() => {
-                    onPreview(null);
-                    onApply(preset);
-                  }}
-                  className="min-w-0 flex-1 rounded-l-xl px-3 py-2 text-left"
-                  data-testid="preset-item"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate text-sm font-semibold text-ink">{preset.name}</span>
-                    {preset.favorite && <Star className="size-3.5 shrink-0 fill-current text-action" aria-label="ตัวโปรดของแต่งให้เลย" data-testid="preset-favorite" />}
-                    {active && <Check className="size-4 shrink-0 text-action" aria-label="ใช้อยู่" />}
-                  </span>
-                  <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
-                    <span className="shrink-0 rounded bg-sunken px-1.5 py-px font-semibold text-muted group-hover:bg-surface">{preset.source === 'lightroom' ? 'Lightroom' : 'ของฉัน'}</span>
-                    {preset.unsupported.length > 0 && (
-                      <span className="flex items-center gap-1 text-warn" title={`นำเข้าไม่ได้: ${preset.unsupported.join(' · ')}`}>
-                        <TriangleAlert className="size-3.5" aria-hidden />
-                        ไม่ครบ {preset.unsupported.length} ส่วน
-                      </span>
-                    )}
-                  </span>
-                </button>
+                <Tooltip label={active ? 'กดอีกครั้ง = เลิกใช้ กลับเป็นค่าก่อนใช้ preset นี้' : 'กดเพื่อใช้ · แทนค่าแสงและสีทั้งหมดของรูปนี้'} delay={TIP_DELAY} side="left">
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onPointerEnter={() => onPreview(preset.adjust)}
+                    onFocus={() => onPreview(preset.adjust)}
+                    onBlur={() => onPreview(null)}
+                    onClick={() => {
+                      onPreview(null);
+                      if (active) onRemove(preset);
+                      else onApply(preset);
+                    }}
+                    className="min-w-0 flex-1 rounded-l-xl px-3 py-2 text-left"
+                    data-testid="preset-item"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-semibold text-ink">{preset.name}</span>
+                      {preset.favorite && <Star className="size-3.5 shrink-0 fill-current text-action" aria-label="ตัวโปรดของแต่งให้เลย" data-testid="preset-favorite" />}
+                      {active && <Check className="size-4 shrink-0 text-action" aria-label="ใช้อยู่" />}
+                    </span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
+                      <span className="shrink-0 rounded bg-sunken px-1.5 py-px font-semibold text-muted group-hover:bg-surface">{preset.source === 'lightroom' ? 'Lightroom' : 'ของฉัน'}</span>
+                      {preset.unsupported.length > 0 && (
+                        <span className="flex items-center gap-1 text-warn" title={`นำเข้าไม่ได้: ${preset.unsupported.join(' · ')}`}>
+                          <TriangleAlert className="size-3.5" aria-hidden />
+                          ไม่ครบ {preset.unsupported.length} ส่วน
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </Tooltip>
                 <Menu>
                   <MenuTrigger asChild>
                     <IconButton label={`จัดการ ${preset.name}`} size="sm" className="my-auto mr-1 shrink-0" data-testid="preset-menu">
@@ -211,13 +216,6 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
             );
           })}
         </ul>
-      )}
-
-      {list.length > 0 && (
-        <p className="flex items-start gap-1.5 text-[13px] text-muted">
-          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-          ชี้ที่ preset เพื่อดูตัวอย่างบนภาพ คลิกเพื่อใช้ · ใช้ preset จะแทนค่าแสงและสีทั้งหมดของรูปนี้ ไม่แตะการตัดและหมุน (Mask ตัวคนของ preset ถูกเพิ่มเข้าไป)
-        </p>
       )}
 
       <NameDialog

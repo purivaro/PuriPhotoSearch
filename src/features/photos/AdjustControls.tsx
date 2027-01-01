@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Tabs } from '@/components/ui/Form';
+import { TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
 import { cn } from '@/lib/cn';
 import { useRemembered } from '@/lib/useRemembered';
 import type { Levels, Wheel } from '@/lib/ipc/types';
@@ -24,6 +25,7 @@ import {
   type Adjust,
   type Histogram,
 } from './adjust';
+import { useKeySlider } from './keySliders';
 
 const signed = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
@@ -35,8 +37,12 @@ interface SliderRowProps {
   min: number;
   max: number;
   step: number;
-  /** ข้อความปลายสองข้าง (ซ้าย, ขวา) */
+  /** ผลเมื่อเลื่อนไปซ้าย/ขวา — บอกในคำอธิบายที่ขึ้นเมื่อชี้ชื่อค้างไว้ */
   ends?: [string, string];
+  /** คำอธิบายเพิ่มเมื่อชี้ชื่อค้างไว้ */
+  tip?: string;
+  /** ระยะต่อการกด + − หนึ่งครั้ง (ดู `keySliders.ts`) */
+  keyStep?: number;
   format?: (v: number) => string;
   /** ค่าที่ดับเบิลคลิกแล้วคืนให้ (ปกติ 0) */
   defaultValue?: number;
@@ -45,21 +51,24 @@ interface SliderRowProps {
   onChange: (value: number) => void;
 }
 
-/** แถบเลื่อนหนึ่งค่า — ดับเบิลคลิกชื่อหรือแถบเพื่อคืนค่าเริ่มต้นแบบ Lightroom · ปุ่มลูกศรเลื่อนทีละขั้น */
-export function SliderRow({ id, label, value, min, max, step, ends, format, defaultValue = 0, track, onChange }: SliderRowProps) {
+/** พื้นหลังของแถบที่ + − ปรับอยู่ (เงาแผ่ออกไปรอบกล่อง ไม่ดันแถบอื่น) */
+export const KEY_TARGET = 'rounded-md bg-sunken shadow-[0_0_0_6px_var(--sunken)]';
+const SLIDER_TIP = 'คลิกแล้วกด + − เพื่อปรับ · ดับเบิลคลิกเพื่อคืนค่า';
+
+/** แถบเลื่อนหนึ่งค่า — คลิกแล้วแป้น + − ปรับแถบนี้ · ดับเบิลคลิกชื่อหรือแถบเพื่อคืนค่าเริ่มต้นแบบ Lightroom · ปุ่มลูกศรเลื่อนทีละขั้น */
+export function SliderRow({ id, label, value, min, max, step, ends, tip, keyStep, format, defaultValue = 0, track, onChange }: SliderRowProps) {
   const changed = value !== defaultValue;
+  const text = format ? format(value) : signed(value);
+  const key = useKeySlider(id, { label, value, min, max, step, keyStep, text, onChange });
   return (
-    <div>
+    <div {...key.bind} className={cn(key.active && KEY_TARGET)} data-key-target={key.active || undefined}>
       <div className="flex items-baseline justify-between gap-2">
-        <label
-          htmlFor={id}
-          className="flex min-w-0 cursor-default items-center gap-1.5 text-[13.5px] text-ink select-none"
-          onDoubleClick={() => onChange(defaultValue)}
-          title="ดับเบิลคลิกเพื่อคืนค่าเริ่มต้น"
-        >
-          {label}
-        </label>
-        <span className={cn('shrink-0 text-[13px] tabular-nums', changed ? 'font-semibold text-action' : 'text-muted')}>{format ? format(value) : signed(value)}</span>
+        <Tooltip label={[tip, ends && `${ends[0]} ← → ${ends[1]}`, SLIDER_TIP].filter(Boolean).join('\n')} delay={TIP_DELAY} side="left">
+          <label htmlFor={id} className="flex min-w-0 cursor-default items-center gap-1.5 text-[13.5px] text-ink select-none" onDoubleClick={() => onChange(defaultValue)}>
+            {label}
+          </label>
+        </Tooltip>
+        <span className={cn('shrink-0 text-[13px] tabular-nums', changed ? 'font-semibold text-action' : 'text-muted')}>{text}</span>
       </div>
       <input
         id={id}
@@ -74,35 +83,38 @@ export function SliderRow({ id, label, value, min, max, step, ends, format, defa
         style={track ? { background: track } : undefined}
         data-testid={id}
       />
-      {ends && (
-        <div className="flex justify-between text-[11.5px] text-muted">
-          <span>{ends[0]}</span>
-          <span>{ends[1]}</span>
-        </div>
-      )}
     </div>
   );
 }
 
 /** หัวข้อที่พับได้ — เปิดเองเมื่อส่วนนั้นมีค่าที่ปรับไว้ จนกว่าจะเคยกดเปิด/พับเอง แล้วใช้ตามนั้นกับทุกรูป */
-function Collapsible({ title, active, onReset, children, testId }: { title: string; active: boolean; onReset: () => void; children: ReactNode; testId: string }) {
+function Collapsible({ title, tip, active, onReset, children, testId }: { title: string; tip?: string; active: boolean; onReset: () => void; children: ReactNode; testId: string }) {
   const [choice, setChoice] = useRemembered<'auto' | 'open' | 'closed'>(`section.${testId}`, 'auto');
   const [auto] = useState(active);
   const open = choice === 'auto' ? auto : choice === 'open';
+  const toggle = (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => setChoice(open ? 'closed' : 'open')}
+      className="flex min-h-10 flex-1 items-center gap-1.5 rounded-xl px-3 text-left text-sm font-semibold text-ink"
+      data-testid={`${testId}-toggle`}
+    >
+      <ChevronDown className={cn('size-4 text-muted transition-transform', !open && '-rotate-90')} aria-hidden />
+      {title}
+      {active && <span className="size-1.5 rounded-full bg-action" aria-label="มีค่าที่ปรับไว้" />}
+    </button>
+  );
   return (
     <section className="rounded-xl border border-line">
       <div className="flex items-center gap-1 pr-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setChoice(open ? 'closed' : 'open')}
-          className="flex min-h-10 flex-1 items-center gap-1.5 rounded-xl px-3 text-left text-sm font-semibold text-ink"
-          data-testid={`${testId}-toggle`}
-        >
-          <ChevronDown className={cn('size-4 text-muted transition-transform', !open && '-rotate-90')} aria-hidden />
-          {title}
-          {active && <span className="size-1.5 rounded-full bg-action" aria-label="มีค่าที่ปรับไว้" />}
-        </button>
+        {tip ? (
+          <Tooltip label={tip} delay={TIP_DELAY} side="left">
+            {toggle}
+          </Tooltip>
+        ) : (
+          toggle
+        )}
         {active && (
           <button type="button" onClick={onReset} className="rounded-md px-1.5 py-1 text-[12.5px] font-semibold text-action hover:bg-sunken" data-testid={`${testId}-reset`}>
             รีเซ็ต
@@ -383,9 +395,8 @@ export function ToneCurvePanel({ adjust, onChange }: { adjust: Adjust; onChange:
   const [channel, setChannel] = useRemembered<Channel>('editor.curve', 'rgb', isChannel);
   const key = CURVE_KEYS[channel];
   const reset = () => onChange({ parametric: NEUTRAL.parametric, parametricSplit: null, curve: [], curveRed: [], curveGreen: [], curveBlue: [] });
-  const point = adjust[key].length >= 2 ? adjust[key] : STRAIGHT;
   return (
-    <Collapsible title="เส้นโค้งโทน" active={hasCurves(adjust)} onReset={reset} testId="editor-curve">
+    <Collapsible title="เส้นโค้งโทน" tip={'คลิกที่ว่างเพื่อเพิ่มจุด · ลากเพื่อปรับ · ดับเบิลคลิกจุดเพื่อลบ'} active={hasCurves(adjust)} onReset={reset} testId="editor-curve">
       <Tabs<Channel>
         variant="pill"
         className="w-full [&>button]:flex-1"
@@ -396,10 +407,7 @@ export function ToneCurvePanel({ adjust, onChange }: { adjust: Adjust; onChange:
         items={CHANNELS.map((c) => ({ value: c.value, label: c.label }))}
       />
       <CurveEditor key={channel} points={adjust[key]} color={CHANNELS.find((c) => c.value === channel)!.color} onChange={(points) => onChange({ [key]: points })} />
-      <p className="text-[12.5px] text-muted tabular-nums">
-        {point.length} จุด · คลิกที่ว่างเพื่อเพิ่ม ลากเพื่อปรับ ดับเบิลคลิกเพื่อลบ
-      </p>
-      <p className="pt-1 text-[12.5px] font-semibold text-muted">ปรับตามช่วงความสว่าง (Parametric)</p>
+      <p className="pt-1 text-[12.5px] font-semibold text-muted">ตามช่วงความสว่าง</p>
       {REGIONS.map(({ index, label }) => (
         <SliderRow
           key={index}
@@ -575,14 +583,13 @@ export function SharpenPanel({ adjust, onChange }: { adjust: Adjust; onChange: (
   const v = adjust.sharpen ?? SHARPEN_NEUTRAL;
   const set = (patch: Partial<typeof v>) => onChange({ sharpen: { ...v, ...patch } });
   return (
-    <Collapsible title="ความคม (Sharpening)" active={hasSharpen(adjust)} onReset={() => onChange({ sharpen: SHARPEN_NEUTRAL })} testId="editor-sharpen">
+    <Collapsible title="ความคม (Sharpening)" tip="เห็นผลชัดที่ “ดูที่ 100%”" active={hasSharpen(adjust)} onReset={() => onChange({ sharpen: SHARPEN_NEUTRAL })} testId="editor-sharpen">
       <SliderRow id="editor-sharpen-amount" label="ปริมาณ" value={v.amount} min={0} max={150} step={1} defaultValue={0} format={(x) => `${x}`} onChange={(x) => set({ amount: x })} />
       <SliderRow id="editor-sharpen-radius" label="รัศมี" value={v.radius} min={0.5} max={3} step={0.1} defaultValue={1} format={(x) => x.toFixed(1)} onChange={(x) => set({ radius: x })} />
       <SliderRow id="editor-sharpen-detail" label="รายละเอียด" value={v.detail} min={0} max={100} step={1} defaultValue={25} format={(x) => `${x}`} ends={['กันขอบเกิน', 'ทุกรายละเอียด']} onChange={(x) => set({ detail: x })} />
       <SliderRow id="editor-sharpen-masking" label="มาสก์ขอบ" value={v.masking} min={0} max={100} step={1} defaultValue={0} format={(x) => `${x}`} ends={['ทั้งภาพ', 'เฉพาะขอบ']} onChange={(x) => set({ masking: x })} />
-      <p className="text-[12.5px] text-muted">
-        {v.amount === 0 ? 'เลื่อน “ปริมาณ” ก่อน แถบอื่นจึงมีผล · ' : ''}ภาพตัวอย่างย่ออยู่จึงเห็นน้อย — เปิด “ดูที่ 100%” ด้านบนเพื่อดูผลในไฟล์จริง
-      </p>
+      {/* เตือนเฉพาะเมื่อปรับแถบอื่นไปแล้วแต่ยังไม่มีผล */}
+      {v.amount === 0 && (v.radius !== 1 || v.detail !== 25 || v.masking !== 0) && <p className="text-[12.5px] text-warn">เลื่อน “ปริมาณ” ก่อนจึงมีผล</p>}
     </Collapsible>
   );
 }
@@ -593,13 +600,10 @@ export function DenoisePanel({ adjust, onChange }: { adjust: Adjust; onChange: (
   const set = (patch: Partial<typeof v>) => onChange({ denoise: { ...v, ...patch } });
   const plain = (x: number) => `${x}`;
   return (
-    <Collapsible title="ลดนอยส์ (Denoise)" active={hasDenoise(adjust)} onReset={() => onChange({ denoise: DENOISE_NEUTRAL })} testId="editor-denoise">
+    <Collapsible title="ลดนอยส์ (Denoise)" tip="เห็นผลชัดที่ “ดูที่ 100%”" active={hasDenoise(adjust)} onReset={() => onChange({ denoise: DENOISE_NEUTRAL })} testId="editor-denoise">
       <SliderRow id="editor-denoise-luminance" label="ความสว่าง" value={v.luminance} min={0} max={100} step={1} format={plain} ends={['ไม่ลด', 'เรียบที่สุด']} onChange={(x) => set({ luminance: x })} />
       <SliderRow id="editor-denoise-detail" label="รายละเอียด" value={v.detail} min={0} max={100} step={1} defaultValue={50} format={plain} ends={['เรียบกว่า', 'เก็บลวดลาย']} onChange={(x) => set({ detail: x })} />
       <SliderRow id="editor-denoise-color" label="สี" value={v.color} min={0} max={100} step={1} format={plain} ends={['ไม่ลด', 'ลบจุดสีทั้งหมด']} onChange={(x) => set({ color: x })} />
-      <p className="text-[12.5px] text-muted" data-testid="editor-denoise-hint">
-        {v.luminance === 0 ? '“รายละเอียด” มีผลเมื่อเลื่อน “ความสว่าง” · ' : ''}“สี” ลบจุดสีเพี้ยนโดยไม่ทำให้ภาพเบลอ · ภาพตัวอย่างย่ออยู่จึงเห็นน้อย — เปิด “ดูที่ 100%” ด้านบนเพื่อดูผลในไฟล์จริง
-      </p>
     </Collapsible>
   );
 }
@@ -613,7 +617,7 @@ export function VignettePanel({ adjust, onChange }: { adjust: Adjust; onChange: 
       <SliderRow id="editor-vignette-midpoint" label="จุดเริ่ม" value={v.midpoint} min={0} max={100} step={1} defaultValue={50} format={(x) => `${x}`} ends={['ใกล้กลางภาพ', 'ชิดขอบ']} onChange={(x) => set({ midpoint: x })} />
       <SliderRow id="editor-vignette-feather" label="ความนุ่ม" value={v.feather} min={0} max={100} step={1} defaultValue={50} format={(x) => `${x}`} onChange={(x) => set({ feather: x })} />
       <SliderRow id="editor-vignette-roundness" label="ความกลม" value={v.roundness} min={-100} max={100} step={1} ends={['เหลี่ยม', 'กลม']} onChange={(x) => set({ roundness: x })} />
-      {v.amount === 0 && <p className="text-[12.5px] text-muted">เลื่อน “ปริมาณ” ก่อน แถบอื่นจึงมีผล</p>}
+      {v.amount === 0 && (v.midpoint !== 50 || v.feather !== 50 || v.roundness !== 0) && <p className="text-[12.5px] text-warn">เลื่อน “ปริมาณ” ก่อนจึงมีผล</p>}
     </Collapsible>
   );
 }

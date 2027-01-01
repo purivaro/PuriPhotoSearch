@@ -2,15 +2,23 @@ import type { ReactNode } from 'react';
 import { DropdownMenu, Popover as RadixPopover, Tooltip as RadixTooltip } from 'radix-ui';
 import { cn } from '@/lib/cn';
 
-export function Tooltip({ label, children, side = 'top' }: { label: string; children: ReactNode; side?: 'top' | 'right' | 'bottom' | 'left' }) {
+/** ชี้ค้างไว้นานเท่านี้ (ms) จึงขึ้นคำอธิบาย — ชื่อของปุ่มที่มีแต่ไอคอนขึ้นเร็วกว่า (ค่าของ `TooltipProvider`) */
+export const TIP_DELAY = 700;
+
+/** คำอธิบายที่ขึ้นเมื่อชี้ค้างไว้ · ขึ้นบรรทัดใหม่ด้วย `\n` ได้ */
+export function Tooltip({ label, children, side = 'top', delay }: { label: string; children: ReactNode; side?: 'top' | 'right' | 'bottom' | 'left'; delay?: number }) {
   return (
-    <RadixTooltip.Root>
-      <RadixTooltip.Trigger asChild>{children}</RadixTooltip.Trigger>
+    <RadixTooltip.Root delayDuration={delay}>
+      {/* โฟกัสที่ไม่ได้มาจากแป้นพิมพ์ (ปิดเมนูแล้วโฟกัสกลับมาที่ปุ่ม · กล่องเปิดแล้วโฟกัสปุ่มแรก) ไม่ใช่การขอคำอธิบาย */}
+      <RadixTooltip.Trigger asChild onFocus={(e) => !e.currentTarget.matches(':focus-visible') && e.preventDefault()}>
+        {children}
+      </RadixTooltip.Trigger>
       <RadixTooltip.Portal>
         <RadixTooltip.Content
           side={side}
           sideOffset={6}
-          className="anim-fade z-[90] max-w-[280px] rounded-lg bg-ink px-2.5 py-1.5 text-[12.5px] leading-snug text-white shadow-raised"
+          collisionPadding={8}
+          className="anim-fade z-[90] max-w-[280px] rounded-lg bg-ink px-2.5 py-1.5 text-[12.5px] leading-snug whitespace-pre-line text-surface shadow-raised"
         >
           {label}
         </RadixTooltip.Content>

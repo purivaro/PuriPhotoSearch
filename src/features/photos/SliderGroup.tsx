@@ -9,13 +9,16 @@ export interface SliderSpec {
   min: number;
   max: number;
   step: number;
-  /** ข้อความปลายสองข้าง (ซ้าย, ขวา) */
   ends?: [string, string];
+  tip?: string;
+  keyStep?: number;
+  /** พื้นหลังของแถบ: บอกด้วยสีว่าเลื่อนไปทางไหนได้อะไร */
+  track?: string;
   format?: (v: number) => string;
 }
 
 export const LIGHT: SliderSpec[] = [
-  { key: 'exposure', label: 'ค่าแสง', min: -3, max: 3, step: 0.05, format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV` },
+  { key: 'exposure', label: 'ค่าแสง', min: -3, max: 3, step: 0.05, keyStep: 0.1, format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV` },
   { key: 'contrast', label: 'คอนทราสต์', min: -100, max: 100, step: 1 },
   { key: 'highlights', label: 'ส่วนสว่าง', min: -100, max: 100, step: 1 },
   { key: 'shadows', label: 'เงา', min: -100, max: 100, step: 1 },
@@ -31,8 +34,8 @@ export const PRESENCE: SliderSpec[] = [
 ];
 
 export const COLOR: SliderSpec[] = [
-  { key: 'temperature', label: 'อุณหภูมิสี', min: -100, max: 100, step: 1, ends: ['เย็น', 'อุ่น'] },
-  { key: 'tint', label: 'โทนสี', min: -100, max: 100, step: 1, ends: ['เขียว', 'ม่วงแดง'] },
+  { key: 'temperature', label: 'อุณหภูมิสี', min: -100, max: 100, step: 1, ends: ['เย็น', 'อุ่น'], track: 'linear-gradient(to right, #3f74d1, #b9b4a8, #e39a2d)' },
+  { key: 'tint', label: 'โทนสี', min: -100, max: 100, step: 1, ends: ['เขียว', 'ม่วงแดง'], track: 'linear-gradient(to right, #43974f, #aaa7ab, #bb4fb2)' },
   { key: 'vibrance', label: 'ความสดของสี', min: -100, max: 100, step: 1 },
   { key: 'saturation', label: 'ความอิ่มสี', min: -100, max: 100, step: 1 },
 ];
@@ -76,6 +79,9 @@ export function SliderGroup({
             max={spec.max}
             step={spec.step}
             ends={spec.ends}
+            tip={spec.tip}
+            keyStep={spec.keyStep}
+            track={spec.track}
             format={spec.format}
             onChange={(v) => onChange({ [spec.key]: v })}
           />

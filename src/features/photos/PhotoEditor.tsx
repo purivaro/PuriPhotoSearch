@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Aperture, ArrowLeft, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Crop, Eye, Flag, Info, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
+import { Aperture, ArrowLeft, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Flag, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
 import { useHistoryGuard } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
+import { TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
 import { cn } from '@/lib/cn';
 import { useRemembered } from '@/lib/useRemembered';
 import { errorMessage, formatCount, newRequestId } from '@/lib/format';
@@ -13,15 +14,17 @@ import { MOD_KEY, isMac } from '@/lib/platform';
 import { assetUrl, call, renderPreview } from '@/lib/ipc/client';
 import type { BrushStroke, CropSuggestion, EditMask, EditSettings, Id, PhotoDetails, PhotoFlag, PreviewRequest, PreviewSource, RawPairInfo, UnitRect } from '@/lib/ipc/types';
 import { NEUTRAL, histogram, isNeutral, type Adjust, type Histogram } from './adjust';
-import { ColorGradingPanel, DenoisePanel, HistogramView, HslPanel, LevelsPanel, SharpenPanel, ToneCurvePanel, VignettePanel } from './AdjustControls';
+import { ColorGradingPanel, DenoisePanel, HistogramView, HslPanel, LevelsPanel, SharpenPanel, SliderRow, ToneCurvePanel, VignettePanel } from './AdjustControls';
 import { BrushOverlay } from './BrushOverlay';
 import { BRUSH_DEFAULTS, BRUSH_SIZE, canAddStroke, resizeBrush, type BrushSettings, type Brushing } from './brushes';
 import { EditPresets } from './EditPresets';
 import { GradientOverlay, type GradientTool } from './GradientOverlay';
 import { isGradient, mapper, type GradientArea } from './gradients';
+import { EXPOSURE_ID, KeySliderContext, nudged, plusMinus, useKeySliders, type KeySlider } from './keySliders';
 import { Loupe } from './Loupe';
 import { MaskPanel, SubjectProgress } from './MaskPanel';
-import { addMasks, isPeopleMask, isSkyMask, isSubjectMask } from './masks';
+import { isPeopleMask, isSkyMask, isSubjectMask } from './masks';
+import { applyPreset, removePreset, type PresetUse } from './presetUse';
 import { RemovePanel, type RemoveTool } from './RemovePanel';
 import { MIN_DRAG_PX, REMOVE_BRUSH, brushToSource, sourceToView, viewToSource } from './removals';
 import { flagForKey } from './PhotoFlags';
@@ -60,7 +63,19 @@ export interface EditorPanel {
   tab: Tab;
   crop: boolean;
 }
-export type EditorHistory = EditHistoryState<{ aspect: Aspect; portrait: boolean }>;
+type LightValues = Pick<Adjust, 'exposure' | 'shadows' | 'whites' | 'blacks'>;
+/** ตัวเลือกที่ย้อนไปพร้อมกับค่าที่แต่ง แต่ไม่ได้บันทึก */
+interface Frame {
+  aspect: Aspect;
+  portrait: boolean;
+  /** สัดส่วนนี้มาจากแบบที่ AI เสนอ ผู้ใช้ไม่ได้ล็อกเอง: เสนอครั้งต่อไปยังมีทุกสัดส่วนให้เลือก */
+  suggested?: boolean;
+  /** ปรับอัตโนมัติครั้งล่าสุด: เริ่มจากค่าไหน ได้ค่าไหน */
+  auto?: { start: LightValues; result: LightValues };
+  /** preset ที่ใช้ล่าสุด และค่าก่อนใช้ */
+  preset?: PresetUse;
+}
+export type EditorHistory = EditHistoryState<Frame>;
 /** crop = กำลังตัดและหมุน: เห็นทั้งภาพพร้อมกรอบตัด · อื่น ๆ = เห็นเฉพาะส่วนที่ตัดแล้ว */
 type Mode = 'crop' | Tab;
 
@@ -92,6 +107,9 @@ const comparable = (s: EditSettings) =>
     removals: s.removals?.length ? s.removals : undefined,
   });
 const sameSettings = (a: EditSettings, b: EditSettings) => comparable(a) === comparable(b);
+const geometryOf = (s: EditSettings) => JSON.stringify([s.crop, s.rotate, s.straighten]);
+const sameLight = (a: LightValues, b: LightValues) => a.exposure === b.exposure && a.shadows === b.shadows && a.whites === b.whites && a.blacks === b.blacks;
+const degrees = (v: number) => `${v.toFixed(1)}°`;
 
 /** ระยะขอบรอบภาพ (px): ที่จับของกรอบตัดครึ่งหนึ่งอยู่นอกภาพ และมีที่ให้ข้อความบนภาพ */
 const PAD = { x: 40, y: 32 };
@@ -125,14 +143,15 @@ export function unsupportedSummary(items: string[]): string {
 function RawPairNotice({ pair, fromRaw }: { pair: RawPairInfo; fromRaw: boolean }) {
   if (fromRaw && !pair.problem) {
     const skipped = unsupportedSummary(pair.unsupported);
+    const tip = [pair.filename, pair.lightroom && 'เริ่มจากค่าใน Lightroom', skipped && `ทำตาม Lightroom ไม่ได้: ${skipped}`].filter(Boolean).join('\n');
     return (
-      <InlineNotice tone="brand" icon={<Aperture aria-hidden />}>
-        <span data-testid="editor-raw-pair">
-          แต่งจากไฟล์ RAW คู่ “{pair.filename}”
-          {pair.lightroom ? ' · เริ่มจากค่าที่แต่งใน Lightroom ปรับให้สว่างและสีใกล้ JPEG ที่ส่งออกไว้' : ' · เริ่มจากภาพที่ใกล้ JPEG ของกล้อง'}
-        </span>
-        {skipped && <span className="mt-1 block text-[13px] opacity-90">ทำตาม Lightroom ไม่ได้: {skipped} — ภาพจึงต่างจาก JPEG เล็กน้อย</span>}
-      </InlineNotice>
+      <Tooltip label={tip} delay={TIP_DELAY} side="left">
+        <p className="flex items-center gap-1.5 text-[13px] text-muted" data-testid="editor-raw-pair">
+          <Aperture className="size-4 shrink-0" aria-hidden />
+          แต่งจากไฟล์ RAW คู่
+          {skipped && <span className="text-warn">· Lightroom ไม่ครบ</span>}
+        </p>
+      </Tooltip>
     );
   }
   if (!pair.problem) return null;
@@ -208,11 +227,11 @@ export function PhotoEditor({
   // จุดตั้งต้นไม่ใช่ "ไม่ปรับอะไรเลย": เทียบกับค่าตั้งต้น และกลับค่าเดิม = กลับไปค่าตั้งต้น
   const hasStart = fromRaw || details.rawStart != null;
   const saved = details.edit?.settings ?? unedited;
-  const history = useEditHistory<{ aspect: Aspect; portrait: boolean }>(saved, { aspect: 'free', portrait: false }, sameSettings, kept);
+  const history = useEditHistory<Frame>(saved, { aspect: 'free', portrait: false }, sameSettings, kept);
   const { settings, setSettings, reset, ask, setFrame, undo, redo } = history;
   /** ค่าล่าสุดที่หน้านี้ส่งไปบันทึกเอง */
   const stored = useRef(saved);
-  const { aspect, portrait } = history.frame;
+  const { aspect, portrait, suggested } = history.frame;
   const [panel, setPanel] = useState<EditorPanel>(initialPanel);
   const { tab } = panel;
   const mode: Mode = tab === 'light' && panel.crop ? 'crop' : tab;
@@ -292,6 +311,7 @@ export function PhotoEditor({
   const [ready, setReady] = useState(false);
   const dirty = !sameSettings(settings, saved);
   const atStart = hasStart ? sameSettings(settings, unedited) : isIdentity(settings);
+  const cropAtStart = geometryOf(settings) === geometryOf(unedited);
   const lightAtStart = hasStart ? JSON.stringify(settings.adjust) === JSON.stringify(unedited.adjust) : isNeutral(settings.adjust);
 
   const W = details.width;
@@ -333,7 +353,7 @@ export function PhotoEditor({
       onSaved(result);
       // ผู้ใช้ไปหน้าอื่นแล้วระหว่างรอ: ไม่พากลับมา
       if (gone.current) return;
-      if (tell) toast.success(result.edit ? 'บันทึกการแต่งแล้ว ไฟล์ต้นฉบับไม่ถูกแตะ' : 'กลับเป็นภาพต้นฉบับแล้ว');
+      if (tell) toast.success(result.edit ? 'บันทึกการแต่งแล้ว' : 'กลับเป็นภาพต้นฉบับแล้ว');
       go();
     } catch {
       stored.current = saved; // แจ้งเหตุแล้วใน onError
@@ -372,6 +392,31 @@ export function PhotoEditor({
   // แป้นของหน้าแต่งภาพ: Esc · ← → ไปรูปอื่น · P X U คัด
   // ← → ไปรูปอื่นแม้เพิ่งลากแถบเลื่อนหรือคลิกแท็บไว้ (แบบ Lightroom — ปรับแถบทีละน้อยใช้ ↑ ↓) จึงต้องรับก่อนถึงตัวแถบ ·
   // ของที่ใช้ ← → เอง (จุดบนเส้นโค้ง วงล้อสี ช่องขยาย หรือแท็บที่เลือกด้วยแป้น) ได้แป้นไปก่อน
+  // + − ปรับแถบที่เลือก (DECISIONS ข้อ 86) และขึ้นค่าที่ได้บนภาพชั่วครู่ — แถบอาจเลื่อนพ้นจออยู่
+  const keys = useKeySliders(tab);
+  const keySlider = (): KeySlider => {
+    const exposure = LIGHT[0]!;
+    const value = settings.adjust.exposure;
+    return keys.current() ?? { ...exposure, value, text: exposure.format!(value), onChange: (v) => setAdjust({ exposure: v }) };
+  };
+  const [pressed, setPressed] = useState(0);
+  const [keyed, setKeyed] = useState<Pick<KeySlider, 'label' | 'text'> | null>(null);
+  const keyedNow = useRef(keySlider);
+  keyedNow.current = keySlider;
+  useLayoutEffect(() => {
+    if (!pressed) return;
+    const { label, text } = keyedNow.current();
+    setKeyed({ label, text });
+    const t = window.setTimeout(() => setKeyed(null), 1200);
+    return () => window.clearTimeout(t);
+  }, [pressed]);
+  const nudge = (direction: 1 | -1, at: number) => {
+    setPreviewAdjust(null);
+    const slider = keySlider();
+    history.typed(keys.current() ? keys.target : EXPOSURE_ID, at, () => slider.onChange(nudged(slider, direction)));
+    setPressed((n) => n + 1);
+  };
+
   const byPointer = useRef(false);
   const onKeyNow = useRef<(event: KeyboardEvent, first: boolean) => void>(() => {});
   onKeyNow.current = (event, first) => {
@@ -388,7 +433,9 @@ export function PhotoEditor({
     const early = !!el?.closest?.('input[type="range"]') || (byPointer.current && !!el?.closest?.('[role="tab"]'));
     if (first !== early) return;
     const flag = flagForKey(event);
-    if (flag !== undefined) void leave(() => onFlag(flag, flag !== null));
+    const direction = plusMinus(event);
+    if (direction) nudge(direction, event.timeStamp);
+    else if (flag !== undefined) void leave(() => onFlag(flag, flag !== null));
     else if (event.key === 'ArrowLeft') void (hasPrevious && !tooSoon(event) && leave(() => onStep(-1)));
     else if (event.key === 'ArrowRight') void (hasNext && !tooSoon(event) && leave(() => onStep(1)));
     else if (!early && (event.key === 'Home' || event.key === 'End')) void leave(() => onEdge(event.key === 'Home' ? 'first' : 'last'));
@@ -460,7 +507,7 @@ export function PhotoEditor({
 
   const chooseAspect = (a: Aspect, upright = portrait) => {
     const next = ratioOf(a, upright);
-    const frame = { aspect: a, portrait: upright };
+    const frame = { aspect: a, portrait: upright, suggested: false };
     if (next) setSettings((s) => ({ ...s, crop: fitAspect(s.crop, next, frameAspect) }), { frame });
     else setFrame(frame);
   };
@@ -474,20 +521,24 @@ export function PhotoEditor({
   const relit = useRef(0);
   const setAdjust = (patch: Partial<Adjust>, step?: { step: boolean }) => setSettings((s) => ({ ...s, adjust: { ...s.adjust, ...patch } }), step);
 
-  // ปรับอัตโนมัติจากภาพที่ตัดแล้ว (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ กดซ้ำจึงได้ค่าเดิม · แถบอื่นที่ปรับไว้นับรวมด้วย
+  // ปรับอัตโนมัติจากภาพที่ตัดแล้ว (DECISIONS ข้อ 74): ค่าแสงคิดใหม่จากค่าตั้งต้นของรูป · เงา จุดขาว จุดดำ ปรับต่อจากค่าที่ตั้งไว้ (ของ preset หรือที่ลากไว้)
+  // ไม่ล้างเป็น 0 · กดซ้ำเริ่มจากจุดเดิม จึงได้ค่าเดิม
   const auto = async () => {
     const usable = ask(({ adjust: a }) => [relit.current, a.exposure, a.shadows, a.whites, a.blacks]);
     try {
-      const { exposure, shadows, whites, blacks } = unedited.adjust;
-      const start = { ...settings, adjust: { ...settings.adjust, exposure, shadows, whites, blacks } };
-      const s = await call('preview_auto_light', { photoId: details.id, source: sourceKind, settings: start });
-      if (!usable()) return;
       const now = settings.adjust;
-      if (s.exposure === now.exposure && s.shadows === now.shadows && s.whites === now.whites && s.blacks === now.blacks) {
+      const base = unedited.adjust.exposure;
+      const last = history.frame.auto;
+      const start: LightValues = last && sameLight(last.result, now) ? last.start : { exposure: base, shadows: now.shadows, whites: now.whites, blacks: now.blacks };
+      const s = await call('preview_auto_light', { photoId: details.id, source: sourceKind, settings: { ...settings, adjust: { ...now, ...start } } });
+      if (!usable()) return;
+      // ต่างกันไม่ถึง 0.1 EV มองไม่ออก: คงค่าที่ตั้งไว้
+      if (sameLight({ ...s, exposure: now.exposure }, now) && Math.abs(s.exposure - now.exposure) <= 0.1) {
         toast.info('แสงของรูปนี้พอดีแล้ว จึงไม่ได้ปรับเพิ่ม');
         return;
       }
-      setAdjust(s, { step: true });
+      setSettings((v) => ({ ...v, adjust: { ...v.adjust, ...s } }), { step: true, frame: { auto: { start, result: s } } });
+      if (s.exposure === base && now.exposure !== base) toast.info('แสงตั้งต้นของรูปนี้พอดีอยู่แล้ว จึงคืนค่าแสง');
     } catch (e) {
       toast.error(errorMessage(e));
     }
@@ -495,7 +546,7 @@ export function PhotoEditor({
 
   // AI ช่วยจัดองค์ประกอบ: ความเอียงจากเส้นตรงในภาพ · กรอบตัดที่เสนอ (Rust คิดจากภาพต้นทางและใบหน้าของรูป)
   const composition = useMutation({
-    mutationFn: (_: { what: 'tilt' | 'crop'; frame: string; usable: () => boolean }) => call('suggest_composition', { photoId: details.id, source: sourceKind, settings, ratio }),
+    mutationFn: (_: { what: 'tilt' | 'crop'; frame: string; usable: () => boolean }) => call('suggest_composition', { photoId: details.id, source: sourceKind, settings, ratio: suggested ? null : ratio }),
     onSuccess: (r, { what, frame, usable }) => {
       if (what === 'crop') {
         // หมุนหรือเอียงใหม่ระหว่างรอ: กรอบนี้คิดจากภาพก่อนหน้า
@@ -519,7 +570,15 @@ export function PhotoEditor({
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
-  const compose = (what: 'tilt' | 'crop') => composition.mutate({ what, frame: frameKey, usable: ask((s) => [s.rotate, s.straighten]) });
+  /** จำนวนครั้งที่รีเซ็ตการตัดและหมุน: องศาที่ขอไว้ก่อนหน้านั้นใช้ไม่ได้แล้ว */
+  const reframed = useRef(0);
+  const compose = (what: 'tilt' | 'crop') => composition.mutate({ what, frame: frameKey, usable: ask((s) => [reframed.current, s.rotate, s.straighten]) });
+  const resetCrop = () => {
+    reframed.current += 1;
+    setLeveling(false);
+    const { crop, rotate: turned, straighten } = unedited;
+    setSettings((s) => ({ ...s, crop, rotate: turned, straighten }), { frame: { aspect: 'free', portrait: false, suggested: false } });
+  };
   const applySuggestion = (c: CropSuggestion) => {
     const map: Record<string, [Aspect, boolean] | undefined> = {
       original: ['original', portrait],
@@ -531,7 +590,7 @@ export function PhotoEditor({
       '4:5': ['4:5', true],
     };
     const next = map[c.ratio];
-    setSettings((s) => ({ ...s, crop: c.crop }), next && { frame: { aspect: next[0], portrait: next[1] } });
+    setSettings((s) => ({ ...s, crop: c.crop }), next && { frame: { aspect: next[0], portrait: next[1], suggested: true } });
   };
   const level = (delta: number) => {
     const value = Math.max(-MAX_STRAIGHTEN, Math.min(MAX_STRAIGHTEN, Math.round((settings.straighten + delta) * 10) / 10));
@@ -557,10 +616,10 @@ export function PhotoEditor({
   }));
   // หัวข้อ "ตัดและหมุน" ที่พับอยู่บอกว่ารูปนี้ตัดหรือเอียงไว้แล้ว
   const framed = [
-    ...(settings.crop ? ['ตัดแล้ว'] : []),
+    ...(settings.crop ? ['ตัด'] : []),
     ...(settings.rotate ? [`หมุน ${settings.rotate}°`] : []),
-    ...(settings.straighten ? [`เอียง ${settings.straighten.toFixed(1)}°`] : []),
-  ];
+    ...(settings.straighten ? [`เอียง ${degrees(settings.straighten)}`] : []),
+  ].join(' · ');
   const addBrush = (points: { x: number; y: number }[], radius: number) => {
     const part = brushToSource(W, H, settings, shownView, points, radius);
     if (part) setSettings((s) => ({ ...s, removals: [...(s.removals ?? []), { id: newRequestId(), ...part }] }));
@@ -665,6 +724,15 @@ export function PhotoEditor({
   };
   // ระบายได้เฉพาะในแท็บเฉพาะส่วน บน Mask ที่ยังอยู่
   const activeBrushing = tab === 'masks' && brushing && (settings.masks ?? []).some((m) => m.id === brushing.maskId) ? brushing : null;
+  // ล้อเมาส์ระหว่างใช้แปรง = ขนาดแปรง · ล้อส่งมาทีละน้อยและถี่กว่าที่หน้าจอวาดใหม่ จึงคูณต่อจากค่าล่าสุดโดยไม่ปัดเป็นจำนวนเต็ม
+  const wheelSize = useRef(0);
+  const [brushNow, brushRange, sizeBrush] =
+    drawing === 'brush' ? ([brushSize, REMOVE_BRUSH, setBrushSize] as const) : ([brush.size, BRUSH_SIZE, (size: number) => setBrush({ ...brush, size })] as const);
+  wheelSize.current = brushNow;
+  const wheelBrush = (factor: number) => {
+    wheelSize.current = Math.min(brushRange.max, Math.max(brushRange.min, wheelSize.current * factor));
+    sizeBrush(wheelSize.current);
+  };
   const addRemoval = (box: UnitRect) => {
     setDrawing(null);
     const rect = viewToSource(W, H, settings, shownView, box);
@@ -745,7 +813,7 @@ export function PhotoEditor({
             ทำซ้ำ
           </Button>
         </div>
-        <Button size="sm" variant="ghost" disabled={atStart} onClick={() => reset(unedited)} data-testid="editor-reset">
+        <Button size="sm" variant="ghost" disabled={atStart} onClick={() => reset(unedited)} title="คืนทุกอย่างของรูปนี้: แสง สี ตัด หมุน และเฉพาะส่วน (เลิกทำได้)" data-testid="editor-reset">
           รีเซ็ตทั้งหมด
         </Button>
         <Button
@@ -787,6 +855,8 @@ export function PhotoEditor({
           subjectToken={subject.token + removing.token}
           tool={tab === 'masks' ? drawing : null}
           brushSize={brushSize}
+          onBrushWheel={tab === 'masks' && (drawing === 'brush' || activeBrushing) ? wheelBrush : null}
+          keyed={keyed}
           onDrawBox={addRemoval}
           onBrush={addBrush}
           removalBoxes={tab === 'masks' && !before ? removalBoxes : []}
@@ -842,150 +912,149 @@ export function PhotoEditor({
               fill
             />
           </div>
-          <div ref={tools} onScroll={(e) => (toolScroll[tab] = e.currentTarget.scrollTop)} className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-4" data-testid="editor-tools">
-            {pair && <RawPairNotice pair={pair} fromRaw={fromRaw} />}
-            {details.rawStart && !details.edit && (
-              <InlineNotice tone="brand" icon={<Aperture aria-hidden />}>
-                <span data-testid="editor-raw-start">
-                  ไฟล์ RAW เริ่มที่ความคม {details.rawStart.adjust.sharpen?.amount ?? 0} และลดนอยส์สี {details.rawStart.adjust.denoise?.color ?? 0}{' '}
-                  แบบที่ Lightroom ใส่ให้ RAW ทุกรูป — ปรับหรือปิดได้ที่ “ความคม” และ “ลดนอยส์” ข้างล่าง
-                </span>
-              </InlineNotice>
-            )}
-            <SubjectProgress subject={subject} />
-            {tab === 'light' ? (
-              <>
-                <HistogramView data={hist} />
-                <section className="rounded-xl border border-line">
-                  <button
-                    type="button"
-                    aria-expanded={panel.crop}
-                    onClick={() => setCropOpen(!panel.crop)}
-                    className="flex min-h-10 w-full items-center gap-1.5 rounded-xl px-3 text-left text-sm font-semibold text-ink hover:bg-sunken/60"
-                    data-testid="editor-crop-toggle"
-                  >
-                    <ChevronDown className={cn('size-4 text-muted transition-transform', !panel.crop && '-rotate-90')} aria-hidden />
-                    <Crop className="size-4 text-muted" aria-hidden />
-                    ตัดและหมุน
-                    {framed.length > 0 && (
-                      <span className="ml-auto truncate text-[12.5px] font-semibold text-action" data-testid="editor-crop-summary">
-                        {framed.join(' · ')}
-                      </span>
-                    )}
-                  </button>
-                  {panel.crop && (
-                    <div className="space-y-5 border-t border-line p-3">
-                      <section aria-labelledby="editor-ai-compose" className="rounded-xl border border-brand-line bg-brand-soft/60 p-3">
-                        <h3 id="editor-ai-compose" className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-ink">
-                          <Sparkles className="size-4 text-action" aria-hidden /> ให้ AI ช่วยจัดองค์ประกอบ
-                        </h3>
-                        <p className="mb-2.5 text-[12.5px] leading-snug text-muted">ดูเส้นตรงในภาพ ใบหน้า และตัวคน แล้วเสนอการปรับเอียงและกรอบตัดตามกฎสามส่วน — คิดในเครื่อง</p>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <Button
-                            size="sm"
-                            disabled={!ready}
-                            busy={composition.isPending && composition.variables.what === 'tilt'}
-                            onClick={() => compose('tilt')}
-                            data-testid="editor-auto-straighten"
-                          >
-                            ปรับเอียงอัตโนมัติ
-                          </Button>
-                          <Button
-                            size="sm"
-                            disabled={!ready}
-                            busy={composition.isPending && composition.variables.what === 'crop'}
-                            onClick={() => compose('crop')}
-                            data-testid="editor-suggest-crop"
-                          >
-                            เสนอการครอป
-                          </Button>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant={leveling ? 'primary' : 'ghost'}
-                          className="mt-1.5 w-full"
-                          icon={<Ruler className="size-4" aria-hidden />}
-                          disabled={!ready}
-                          aria-pressed={leveling}
-                          onClick={() => setLeveling((v) => !v)}
-                          data-testid="editor-level-line"
-                        >
-                          {leveling ? 'ลากบนภาพ… (Esc ยกเลิก)' : 'ลากเส้นให้ตรงเอง'}
-                        </Button>
-                        {suggestions && suggestions.length > 0 && (
-                          <div className="mt-2.5" role="group" aria-label="กรอบตัดที่ AI เสนอ">
-                            <p className="mb-1.5 text-[12.5px] text-muted">กดเพื่อใช้ · ปรับต่อได้ด้วยการลากกรอบ</p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {suggestions.map((c, i) => {
-                                const active = settings.crop !== null && sameRect(settings.crop, c.crop);
-                                return (
-                                  <button
-                                    key={`${c.ratio}-${i}`}
-                                    type="button"
-                                    aria-pressed={active}
-                                    onClick={() => applySuggestion(c)}
-                                    data-testid={`editor-crop-suggestion-${i}`}
-                                    className={cn(
-                                      'rounded-lg border px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors',
-                                      active ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface text-ink hover:bg-sunken',
-                                    )}
-                                  >
-                                    แบบที่ {i + 1} · {c.ratio === 'original' || c.ratio === 'locked' ? 'สัดส่วนเดิม' : c.ratio}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
+          <KeySliderContext.Provider value={keys.context}>
+            <div ref={tools} onScroll={(e) => (toolScroll[tab] = e.currentTarget.scrollTop)} className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-4" data-testid="editor-tools">
+              {pair && <RawPairNotice pair={pair} fromRaw={fromRaw} />}
+              <SubjectProgress subject={subject} />
+              {tab === 'light' ? (
+                <>
+                  <HistogramView data={hist} />
+                  <section className="rounded-xl border border-line">
+                    <div className="flex items-center gap-1 pr-2">
+                      <button
+                        type="button"
+                        aria-expanded={panel.crop}
+                        onClick={() => setCropOpen(!panel.crop)}
+                        className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl px-3 text-left text-sm font-semibold text-ink"
+                        data-testid="editor-crop-toggle"
+                      >
+                        <ChevronDown className={cn('size-4 shrink-0 text-muted transition-transform', !panel.crop && '-rotate-90')} aria-hidden />
+                        <span className="shrink-0">ตัดและหมุน</span>
+                        {!panel.crop && framed && (
+                          <span className="ml-auto truncate text-[12.5px] font-normal text-muted tabular-nums" title={framed} data-testid="editor-crop-summary">
+                            {framed}
+                          </span>
                         )}
-                      </section>
-
-                      <section>
-                        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-ink">
-                          <Crop className="size-4 text-muted" aria-hidden /> สัดส่วน
-                        </h3>
-                        <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="สัดส่วนกรอบตัด">
-                          {ASPECTS.map((a) => (
-                            <button
-                              key={a.value}
-                              type="button"
-                              role="radio"
-                              aria-checked={aspect === a.value}
-                              onClick={() => chooseAspect(a.value)}
-                              className={cn(
-                                'h-8 rounded-lg border text-[13px] font-semibold transition-colors',
-                                aspect === a.value ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface text-ink hover:bg-sunken',
-                              )}
-                              data-testid={`editor-aspect-${a.value}`}
+                      </button>
+                      {!cropAtStart && (
+                        <button type="button" onClick={resetCrop} className="shrink-0 rounded-md px-1.5 py-1 text-[12.5px] font-semibold text-action hover:bg-sunken" data-testid="editor-crop-reset">
+                          รีเซ็ต
+                        </button>
+                      )}
+                    </div>
+                    {panel.crop && (
+                      <div className="space-y-5 border-t border-line p-3">
+                        <section aria-labelledby="editor-ai-compose" className="rounded-xl border border-brand-line bg-brand-soft/60 p-3">
+                          <h3 id="editor-ai-compose" className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-ink">
+                            <Sparkles className="size-4 text-action" aria-hidden /> AI ช่วยจัดภาพ
+                          </h3>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <Button
+                              size="sm"
+                              disabled={!ready}
+                              busy={composition.isPending && composition.variables.what === 'tilt'}
+                              onClick={() => compose('tilt')}
+                              title="หาขอบฟ้า เสา หรือขอบอาคารในภาพ แล้วหมุนให้ตรง"
+                              data-testid="editor-auto-straighten"
                             >
-                              {a.label}
-                            </button>
-                          ))}
-                        </div>
-                        {aspect !== 'free' && aspect !== 'original' && aspect !== '1:1' && (
-                          <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="แนวของกรอบตัด">
-                            {[false, true].map((upright) => (
+                              ปรับเอียงอัตโนมัติ
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={!ready}
+                              busy={composition.isPending && composition.variables.what === 'crop'}
+                              onClick={() => compose('crop')}
+                              title="เสนอกรอบตัดหลายสัดส่วนจากคนและจุดเด่นในภาพ"
+                              data-testid="editor-suggest-crop"
+                            >
+                              เสนอการครอป
+                            </Button>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant={leveling ? 'primary' : 'ghost'}
+                            className="mt-1.5 w-full"
+                            icon={<Ruler className="size-4" aria-hidden />}
+                            disabled={!ready}
+                            aria-pressed={leveling}
+                            onClick={() => setLeveling((v) => !v)}
+                            title="ลากตามเส้นที่ควรตรง เช่น ขอบฟ้าหรือเสา แล้วภาพหมุนตาม"
+                            data-testid="editor-level-line"
+                          >
+                            {leveling ? 'ลากบนภาพ… (Esc ยกเลิก)' : 'ลากเส้นให้ตรงเอง'}
+                          </Button>
+                          {suggestions && suggestions.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label="กรอบตัดที่ AI เสนอ">
+                              {[
+                                { id: 'none', label: 'ไม่ตัด', on: settings.crop === null, pick: () => setSettings((s) => ({ ...s, crop: null }), { frame: { aspect: 'free', suggested: false } }) },
+                                ...suggestions.map((c, i) => ({
+                                  id: String(i),
+                                  label: c.ratio === 'original' ? 'สัดส่วนเดิม' : c.ratio === 'locked' ? (ASPECTS.find((a) => a.value === aspect)?.label ?? 'สัดส่วนที่เลือก') : c.ratio,
+                                  on: settings.crop !== null && sameRect(settings.crop, c.crop),
+                                  pick: () => applySuggestion(c),
+                                })),
+                              ].map(({ id, label, on, pick }) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  aria-pressed={on}
+                                  onClick={pick}
+                                  data-testid={`editor-crop-suggestion-${id}`}
+                                  className={cn(
+                                    'rounded-lg border px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors',
+                                    on ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface text-ink hover:bg-sunken',
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </section>
+
+                        <section>
+                          <h3 className="mb-2 text-sm font-semibold text-ink">สัดส่วน</h3>
+                          <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="สัดส่วนกรอบตัด">
+                            {ASPECTS.map((a) => (
                               <button
-                                key={String(upright)}
+                                key={a.value}
                                 type="button"
                                 role="radio"
-                                aria-checked={portrait === upright}
-                                onClick={() => {
-                                  chooseAspect(aspect, upright);
-                                }}
+                                aria-checked={aspect === a.value}
+                                onClick={() => chooseAspect(a.value)}
                                 className={cn(
-                                  'h-8 rounded-lg border text-[13px] font-semibold',
-                                  portrait === upright ? 'border-brand-line bg-brand-soft text-action' : 'border-line-strong text-ink hover:bg-sunken',
+                                  'h-8 rounded-lg border text-[13px] font-semibold transition-colors',
+                                  aspect === a.value ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface text-ink hover:bg-sunken',
                                 )}
+                                data-testid={`editor-aspect-${a.value}`}
                               >
-                                {upright ? 'แนวตั้ง' : 'แนวนอน'}
+                                {a.label}
                               </button>
                             ))}
                           </div>
-                        )}
-                      </section>
+                          {aspect !== 'free' && aspect !== 'original' && aspect !== '1:1' && (
+                            <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="แนวของกรอบตัด">
+                              {[false, true].map((upright) => (
+                                <button
+                                  key={String(upright)}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={portrait === upright}
+                                  onClick={() => {
+                                    chooseAspect(aspect, upright);
+                                  }}
+                                  className={cn(
+                                    'h-8 rounded-lg border text-[13px] font-semibold',
+                                    portrait === upright ? 'border-brand-line bg-brand-soft text-action' : 'border-line-strong text-ink hover:bg-sunken',
+                                  )}
+                                >
+                                  {upright ? 'แนวตั้ง' : 'แนวนอน'}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </section>
 
-                      <section>
-                        <h3 className="mb-2 text-sm font-semibold text-ink">หมุน</h3>
                         <div className="grid grid-cols-2 gap-1.5">
                           <Button size="sm" icon={<RotateCcw className="size-4" aria-hidden />} onClick={() => rotate(-1)} data-testid="editor-rotate-left">
                             หมุนซ้าย
@@ -994,182 +1063,169 @@ export function PhotoEditor({
                             หมุนขวา
                           </Button>
                         </div>
-                      </section>
 
-                      <section>
-                        <div className="mb-1 flex items-baseline justify-between">
-                          <label htmlFor="editor-straighten" className="text-sm font-semibold text-ink">
-                            ปรับเอียง
-                          </label>
-                          <span className="text-sm font-semibold text-action tabular-nums">{settings.straighten.toFixed(1)}°</span>
-                        </div>
-                        <input
-                          id="editor-straighten"
-                          type="range"
-                          min={-MAX_STRAIGHTEN}
-                          max={MAX_STRAIGHTEN}
-                          step={0.1}
-                          value={settings.straighten}
-                          onChange={(e) => setSettings((s) => ({ ...s, straighten: Number(e.target.value) }))}
-                          onPointerDown={() => setStraightening(true)}
+                        {/* เส้นตารางบนภาพขึ้นระหว่างลากแถบ */}
+                        <div
+                          onPointerDown={(e) => setStraightening((e.target as Element).tagName === 'INPUT')}
                           onPointerUp={() => setStraightening(false)}
                           onBlur={() => setStraightening(false)}
-                          aria-valuetext={`${settings.straighten.toFixed(1)} องศา`}
-                          className="h-1.5 w-full cursor-pointer accent-[var(--action)]"
-                          data-testid="editor-straighten"
-                        />
-                        <div className="mt-1 flex justify-between text-[12.5px] text-muted">
-                          <span>เอียงซ้าย</span>
-                          <button
-                            type="button"
-                            className="font-semibold text-action hover:underline disabled:text-faint disabled:no-underline"
-                            disabled={settings.straighten === 0}
-                            onClick={() => setSettings((s) => ({ ...s, straighten: 0 }))}
-                          >
-                            ตั้งตรง
-                          </button>
-                          <span>เอียงขวา</span>
+                        >
+                          <SliderRow
+                            id="editor-straighten"
+                            label="ปรับเอียง"
+                            value={settings.straighten}
+                            min={-MAX_STRAIGHTEN}
+                            max={MAX_STRAIGHTEN}
+                            step={0.1}
+                            ends={['เอียงซ้าย', 'เอียงขวา']}
+                            format={degrees}
+                            onChange={(straighten) => setSettings((s) => ({ ...s, straighten }))}
+                          />
                         </div>
-                      </section>
 
-                      {cutCount > 0 && (
-                        <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
-                          ใบหน้า {formatCount(cutCount)} ใบจะอยู่นอกกรอบที่ตัด — ใบหน้าและชื่อยังอยู่ครบ ไม่ถูกลบ
-                        </InlineNotice>
-                      )}
-                    </div>
-                  )}
-                </section>
-                <div className="flex gap-1.5">
-                  <Button size="sm" icon={<Wand2 className="size-4" aria-hidden />} onClick={() => void auto()} disabled={!ready} className="flex-1" data-testid="editor-auto">
-                    ปรับอัตโนมัติ
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={lightAtStart}
-                    onClick={() => {
-                      relit.current += 1;
-                      setAdjust(hasStart ? unedited.adjust : NEUTRAL);
-                    }}
-                    data-testid="editor-reset-light"
-                  >
-                    รีเซ็ต
-                  </Button>
-                </div>
-                <SliderGroup title="แสง" icon={<Sun className="size-4 text-muted" aria-hidden />} specs={LIGHT} adjust={settings.adjust} onChange={setAdjust} />
-                <SliderGroup title="รายละเอียด" icon={<Sparkle className="size-4 text-muted" aria-hidden />} specs={PRESENCE} adjust={settings.adjust} onChange={setAdjust} />
-                <LevelsPanel adjust={settings.adjust} onChange={setAdjust} />
-                <ToneCurvePanel adjust={settings.adjust} onChange={setAdjust} />
-                <SliderGroup
-                  title="สี"
-                  icon={<Palette className="size-4 text-muted" aria-hidden />}
-                  specs={COLOR}
-                  adjust={settings.adjust}
-                  onChange={setAdjust}
-                  action={
+                        {cutCount > 0 && (
+                          <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
+                            ใบหน้า {formatCount(cutCount)} ใบอยู่นอกกรอบที่ตัด
+                          </InlineNotice>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                  <div className="flex gap-1.5">
+                    <Button size="sm" icon={<Wand2 className="size-4" aria-hidden />} onClick={() => void auto()} disabled={!ready} className="flex-1" title="ปรับค่าแสง เงา จุดขาว และจุดดำ ให้พอดีกับใบหน้าและแสงของรูปนี้ · แถบอื่นไม่เปลี่ยน" data-testid="editor-auto">
+                      ปรับอัตโนมัติ
+                    </Button>
                     <Button
                       size="sm"
-                      variant={picking ? 'primary' : 'ghost'}
-                      icon={<Pipette className="size-4" aria-hidden />}
-                      disabled={!ready}
+                      variant="ghost"
+                      disabled={lightAtStart}
                       onClick={() => {
-                        setCropOpen(false);
-                        setLoupePicking(false);
-                        setPicking(!picking);
+                        relit.current += 1;
+                        setAdjust(hasStart ? unedited.adjust : NEUTRAL);
                       }}
-                      aria-pressed={picking}
-                      data-testid="editor-wb-picker"
+                      title="คืนแสงและสีทุกแถบเป็นค่าตั้งต้น"
+                      data-testid="editor-reset-light"
                     >
-                      {picking ? 'คลิกจุดสีเทาบนภาพ' : 'หลอดดูดสี'}
+                      รีเซ็ต
                     </Button>
-                  }
-                />
-                <HslPanel adjust={settings.adjust} onChange={setAdjust} />
-                <ColorGradingPanel adjust={settings.adjust} onChange={setAdjust} />
-                <VignettePanel adjust={settings.adjust} onChange={setAdjust} />
-                <Loupe
-                  photoId={details.id}
-                  sourceKind={sourceKind}
-                  settings={shown}
-                  before={before}
-                  ready={ready}
-                  point={loupePoint}
-                  onPoint={setLoupePoint}
-                  picking={loupePicking}
-                  onPicking={(on) => {
-                    if (on) setCropOpen(false);
-                    setPicking(false);
-                    setLoupePicking(on);
-                  }}
-                  token={subject.token + removing.token}
-                />
-                <SharpenPanel adjust={settings.adjust} onChange={setAdjust} />
-                <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
-              </>
-            ) : tab === 'masks' ? (
-              <>
-                <RetouchPanel
-                  retouch={settings.retouch ?? null}
-                  faces={details.faces}
-                  onChange={(retouch) => setSettings((s) => ({ ...s, retouch }))}
-                  subject={subject}
-                />
-                <RemovePanel
-                  removals={removals}
-                  onChange={(next) => setSettings((s) => ({ ...s, removals: next }))}
-                  faces={details.faces}
-                  subject={subject}
-                  state={removing}
-                  tool={drawing}
-                  onTool={chooseRemoveTool}
-                  brushSize={brushSize}
-                  onBrushSize={setBrushSize}
-                  onHover={setHoverRemoval}
-                />
-                <div className="border-t border-line pt-4">
-                  <MaskPanel
-                    masks={settings.masks ?? []}
+                  </div>
+                  <SliderGroup title="แสง" icon={<Sun className="size-4 text-muted" aria-hidden />} specs={LIGHT} adjust={settings.adjust} onChange={setAdjust} />
+                  <SliderGroup title="รายละเอียด" icon={<Sparkle className="size-4 text-muted" aria-hidden />} specs={PRESENCE} adjust={settings.adjust} onChange={setAdjust} />
+                  <LevelsPanel adjust={settings.adjust} onChange={setAdjust} />
+                  <ToneCurvePanel adjust={settings.adjust} onChange={setAdjust} />
+                  <SliderGroup
+                    title="สี"
+                    icon={<Palette className="size-4 text-muted" aria-hidden />}
+                    specs={COLOR}
+                    adjust={settings.adjust}
+                    onChange={setAdjust}
+                    action={
+                      <Button
+                        size="sm"
+                        variant={picking ? 'primary' : 'ghost'}
+                        icon={<Pipette className="size-4" aria-hidden />}
+                        disabled={!ready}
+                        onClick={() => {
+                          setCropOpen(false);
+                          setLoupePicking(false);
+                          setPicking(!picking);
+                        }}
+                        aria-pressed={picking}
+                        title="คลิกจุดที่ควรเป็นสีขาวหรือเทา แล้วแอปแก้สีที่เพี้ยนให้"
+                        data-testid="editor-wb-picker"
+                      >
+                        {picking ? 'คลิกจุดสีเทาบนภาพ' : 'หลอดดูดสี'}
+                      </Button>
+                    }
+                  />
+                  <HslPanel adjust={settings.adjust} onChange={setAdjust} />
+                  <ColorGradingPanel adjust={settings.adjust} onChange={setAdjust} />
+                  <VignettePanel adjust={settings.adjust} onChange={setAdjust} />
+                  <Loupe
+                    photoId={details.id}
+                    sourceKind={sourceKind}
+                    settings={shown}
+                    before={before}
+                    ready={ready}
+                    point={loupePoint}
+                    onPoint={setLoupePoint}
+                    picking={loupePicking}
+                    onPicking={(on) => {
+                      if (on) setCropOpen(false);
+                      setPicking(false);
+                      setLoupePicking(on);
+                    }}
+                    token={subject.token + removing.token}
+                  />
+                  <SharpenPanel adjust={settings.adjust} onChange={setAdjust} />
+                  <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
+                </>
+              ) : tab === 'masks' ? (
+                <>
+                  <RetouchPanel
+                    retouch={settings.retouch ?? null}
                     faces={details.faces}
-                    selected={activeMask}
-                    onSelect={selectMask}
-                    onChange={changeMasks}
-                    onShowArea={setShowArea}
-                    gradientTool={gradientTool}
-                    onGradientTool={chooseGradientTool}
-                    brushing={activeBrushing}
-                    onBrushing={chooseBrushing}
-                    brush={brush}
-                    onBrush={(patch) => setBrush({ ...brush, ...patch })}
-                    brushOverlay={brushOverlay}
-                    onBrushOverlay={setBrushOverlay}
-                    onUndoStroke={undoStroke}
+                    onChange={(retouch) => setSettings((s) => ({ ...s, retouch }))}
                     subject={subject}
                   />
-                </div>
-              </>
-            ) : (
-              <>
-                <EditPresets
-                  adjust={settings.adjust}
-                  masks={settings.masks ?? []}
-                  onApply={(preset) => {
-                    relit.current += 1;
-                    setSettings((s) => ({ ...s, adjust: preset.adjust, masks: addMasks(s.masks ?? [], preset.masks) }));
-                  }}
-                  onPreview={setPreviewAdjust}
-                />
-              </>
-            )}
+                  <RemovePanel
+                    removals={removals}
+                    onChange={(next) => setSettings((s) => ({ ...s, removals: next }))}
+                    faces={details.faces}
+                    subject={subject}
+                    state={removing}
+                    tool={drawing}
+                    onTool={chooseRemoveTool}
+                    brushSize={brushSize}
+                    onBrushSize={setBrushSize}
+                    onHover={setHoverRemoval}
+                  />
+                  <div className="border-t border-line pt-4">
+                    <MaskPanel
+                      masks={settings.masks ?? []}
+                      faces={details.faces}
+                      selected={activeMask}
+                      onSelect={selectMask}
+                      onChange={changeMasks}
+                      onShowArea={setShowArea}
+                      gradientTool={gradientTool}
+                      onGradientTool={chooseGradientTool}
+                      brushing={activeBrushing}
+                      onBrushing={chooseBrushing}
+                      brush={brush}
+                      onBrush={(patch) => setBrush({ ...brush, ...patch })}
+                      brushOverlay={brushOverlay}
+                      onBrushOverlay={setBrushOverlay}
+                      onUndoStroke={undoStroke}
+                      subject={subject}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <EditPresets
+                    adjust={settings.adjust}
+                    masks={settings.masks ?? []}
+                    onApply={(preset) => {
+                      relit.current += 1;
+                      const { adjust, masks, use } = applyPreset({ adjust: settings.adjust, masks: settings.masks ?? [] }, preset, history.frame.preset);
+                      setSettings((s) => ({ ...s, adjust, masks }), { frame: { preset: use } });
+                    }}
+                    onRemove={(preset) => {
+                      relit.current += 1;
+                      const { adjust, masks } = removePreset({ adjust: settings.adjust, masks: settings.masks ?? [] }, preset, history.frame.preset, unedited.adjust);
+                      setSettings((s) => ({ ...s, adjust, masks }));
+                    }}
+                    onPreview={setPreviewAdjust}
+                  />
+                </>
+              )}
 
-            <p className="text-[13px] text-muted tabular-nums" data-testid="editor-output-size">
-              ขนาดภาพที่ได้ {formatCount(out.w)} × {formatCount(out.h)} พิกเซล
-            </p>
-            <p className="flex items-start gap-1.5 text-[13px] text-muted">
-              <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-              บันทึกให้เองเมื่อไปรูปอื่นหรือกด “เสร็จ” · เก็บไว้ในแอป ไฟล์ต้นฉบับไม่ถูกแตะ · สำเนาที่ส่งออกจะเป็นภาพที่แต่งแล้ว
-            </p>
-          </div>
+              <p className="text-[12.5px] text-muted tabular-nums" data-testid="editor-output-size">
+                {formatCount(out.w)} × {formatCount(out.h)} พิกเซล
+              </p>
+            </div>
+          </KeySliderContext.Provider>
         </aside>
       </div>
     </div>
@@ -1217,6 +1273,10 @@ interface EditCanvasProps {
   /** ลบคน/สิ่งของ: ลากกรอบ (กรอบเป็นสัดส่วนของภาพที่แสดง) หรือระบาย (จุดเป็นสัดส่วน · รัศมีเป็นสัดส่วนของความกว้างที่แสดง) */
   tool: RemoveTool | null;
   brushSize: number;
+  /** ล้อเมาส์ระหว่างใช้แปรง: ขยาย/ย่อแปรง · null = ไม่ได้ใช้แปรง */
+  onBrushWheel: ((factor: number) => void) | null;
+  /** แถบที่เพิ่งปรับด้วย + − และค่าที่ได้ */
+  keyed: Pick<KeySlider, 'label' | 'text'> | null;
   onDrawBox: (box: UnitRect) => void;
   onBrush: (points: { x: number; y: number }[], radius: number) => void;
   /** กรอบของส่วนที่ลบบนภาพที่แสดง — วาดเมื่อกำลังลบ (busy) หรือชี้ที่รายการ (highlight) */
@@ -1264,6 +1324,8 @@ function EditCanvas({
   subjectToken,
   tool,
   brushSize,
+  onBrushWheel,
+  keyed,
   onDrawBox,
   onBrush,
   removalBoxes,
@@ -1277,7 +1339,7 @@ function EditCanvas({
   onStroke,
 }: EditCanvasProps) {
   const drawing = tool !== null;
-  // เส้นที่กำลังระบาย และตำแหน่งแปรง (พิกเซลในกรอบภาพ)
+  // เส้นที่กำลังระบาย (พิกเซลในกรอบภาพ) และตัวชี้บนพื้นที่แต่งภาพ — วงแปรงยึดกับตัวชี้ ขยายภาพแล้ววงต้องอยู่ที่เดิม
   const [stroke, setStroke] = useState<{ x: number; y: number }[] | null>(null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -1305,7 +1367,7 @@ function EditCanvas({
   const dpr = usePixelRatio();
   const container = { w: Math.max(0, size.w - PAD.x * 2), h: Math.max(0, size.h - PAD.y * 2) };
   const toolActive = picking || drawing || gradientTool !== null || brushing !== null;
-  const zoom = useEditorZoom({ area, container, pad: PAD, aspect: viewAspect, pixels: fullSize, dpr, enabled: mode !== 'crop', toolActive });
+  const zoom = useEditorZoom({ area, container, pad: PAD, aspect: viewAspect, pixels: fullSize, dpr, enabled: mode !== 'crop', toolActive, onBrushWheel });
   const boxW = zoom.rect.w;
   const boxH = zoom.rect.h;
   // ตรงขอบพิกเซลของจอ: ที่ 100% ภาพจึงคม ไม่ถูกเกลี่ยครึ่งพิกเซล
@@ -1415,13 +1477,15 @@ function EditCanvas({
   useEffect(() => {
     const release = () => keys.current.onBefore?.(false);
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || inNestedDialog(event) || isTyping(event)) return;
+      if (event.altKey || inNestedDialog(event) || isTyping(event)) return;
       const { zoom: z, onBefore: hold } = keys.current;
-      // event.code ด้วย: แป้นภาษาไทยส่ง key เป็นตัวอักษรไทย
-      if (event.code === 'Backslash') hold?.(true);
-      else if (event.key === '+' || event.key === '=' || event.code === 'Equal') z.zoomBy(ZOOM_STEP);
-      else if (event.key === '-' || event.code === 'Minus') z.zoomBy(1 / ZOOM_STEP);
+      // + − เปล่า ๆ เป็นของแถบเลื่อน (ข้อ 86) ขยายภาพใช้ ⌘ · event.code ด้วย: แป้นภาษาไทยส่ง key เป็นตัวอักษรไทย
+      const command = event.metaKey || event.ctrlKey;
+      const direction = command ? plusMinus(event) : 0;
+      if (direction) z.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
       else if (event.key === '0' || event.code === 'Digit0') z.fit();
+      else if (command) return;
+      else if (event.code === 'Backslash') hold?.(true);
       else if (isKey(event, 'z') && !event.shiftKey) z.toggleActual();
       else if (event.key !== ' ' || !z.holdSpace(true)) return;
       event.preventDefault();
@@ -1565,7 +1629,7 @@ function EditCanvas({
               />
             )}
             {brushing && mode !== 'crop' && !picking && !drawing && (
-              <BrushOverlay mapper={mapper(sourceSize.w, sourceSize.h, settings, view, boxW, boxH)} brush={brush} erase={brushing.erase} onStroke={onStroke} />
+              <BrushOverlay mapper={mapper(sourceSize.w, sourceSize.h, settings, view, boxW, boxH)} origin={{ x: boxX, y: boxY }} hidden={zoom.space} brush={brush} erase={brushing.erase} onStroke={onStroke} />
             )}
             {tool === 'brush' && mode !== 'crop' && (
               <div
@@ -1581,7 +1645,7 @@ function EditCanvas({
                 onPointerMove={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
                   const p = { x: e.clientX - r.left, y: e.clientY - r.top };
-                  setHover(p);
+                  setHover({ x: p.x + boxX, y: p.y + boxY });
                   const last = stroke?.[stroke.length - 1];
                   // เก็บจุดเมื่อขยับเกินราวหนึ่งในหกของแปรง (เส้นเรียบ จุดไม่มากเกิน)
                   if (stroke && last && Math.hypot(p.x - last.x, p.y - last.y) >= Math.max(1.5, brushSize / 6)) setStroke([...stroke, p]);
@@ -1594,7 +1658,7 @@ function EditCanvas({
                 }}
                 onPointerCancel={() => setStroke(null)}
               >
-                <svg aria-hidden className="pointer-events-none absolute inset-0 size-full">
+                <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible">
                   {stroke && (
                     <polyline
                       points={(stroke.length === 1 ? [stroke[0], stroke[0]] : stroke).map((p) => `${p?.x},${p?.y}`).join(' ')}
@@ -1605,8 +1669,12 @@ function EditCanvas({
                       strokeLinejoin="round"
                     />
                   )}
-                  {hover && <circle cx={hover.x} cy={hover.y} r={brushSize / 2} fill="none" stroke="white" strokeWidth={1.5} strokeOpacity={0.9} />}
-                  {hover && <circle cx={hover.x} cy={hover.y} r={brushSize / 2 + 1.5} fill="none" stroke="black" strokeWidth={1} strokeOpacity={0.5} />}
+                  {hover && !zoom.space && (
+                    <g transform={`translate(${hover.x - boxX} ${hover.y - boxY})`} fill="none" data-testid="remove-brush-cursor">
+                      <circle r={brushSize / 2} stroke="white" strokeWidth={1.5} strokeOpacity={0.9} />
+                      <circle r={brushSize / 2 + 1.5} stroke="black" strokeWidth={1} strokeOpacity={0.5} />
+                    </g>
+                  )}
                 </svg>
               </div>
             )}
@@ -1757,7 +1825,16 @@ function EditCanvas({
         )}
         {drawing && mode !== 'crop' && state === 'ready' && (
           <p className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
-            {tool === 'brush' ? 'ระบายทับสิ่งที่จะลบแล้วปล่อย · ระบายได้หลายเส้น · Esc เลิกระบาย' : 'ลากกรอบรอบคนหรือสิ่งของที่จะลบ · Esc ยกเลิก'}
+            {tool === 'brush' ? 'ระบายทับสิ่งที่จะลบ · Esc เลิก' : 'ลากกรอบรอบสิ่งที่จะลบ · Esc เลิก'}
+          </p>
+        )}
+        {keyed && (
+          <p
+            className="pointer-events-none absolute bottom-12 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-full bg-black/80 px-4 py-1.5 text-sm whitespace-nowrap text-white shadow-lg"
+            role="status"
+            data-testid="editor-keyed"
+          >
+            {keyed.label} <span className="font-semibold tabular-nums">{keyed.text}</span>
           </p>
         )}
         {/* กด Space ค้าง: ชั้นนี้รับการลากแทนเครื่องมือ (เหตุการณ์ขึ้นไปที่พื้นที่ภาพ) */}
@@ -1779,14 +1856,27 @@ interface CanvasBarProps {
   problem: string | null;
 }
 
+/** ปุ่มของแถบใต้ภาพ · `tip` ขึ้นเมื่อชี้ค้างไว้ (ปุ่มที่กดไม่ได้ให้ระบบแสดงแทน) */
+function BarButton({ tip, disabled, className, ...rest }: ComponentProps<'button'> & { tip: string }) {
+  return (
+    <Tooltip label={tip} delay={TIP_DELAY}>
+      <button
+        type="button"
+        disabled={disabled}
+        title={disabled ? tip : undefined}
+        className={cn('flex h-8 items-center justify-center text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent', className)}
+        {...rest}
+      />
+    </Tooltip>
+  );
+}
+
 /** แถบใต้ภาพ: เทียบก่อนปรับ และขยายภาพ — อยู่ที่เดิมทุกแท็บ ไม่ต้องเลื่อนแผงเครื่องมือหา (DECISIONS ข้อ 76) */
 function CanvasBar({ zoom, ready, before, onBefore, drawing, problem }: CanvasBarProps) {
-  const button = 'flex h-8 items-center justify-center text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent';
   const hold = (holding: boolean) => () => onBefore?.(holding);
   return (
     <div className="flex h-[51px] shrink-0 items-center gap-3 border-t border-white/10 px-3" data-testid="editor-canvas-bar">
-      <button
-        type="button"
+      <BarButton
         onPointerDown={hold(true)}
         onPointerUp={hold(false)}
         onPointerLeave={hold(false)}
@@ -1795,12 +1885,12 @@ function CanvasBar({ zoom, ready, before, onBefore, drawing, problem }: CanvasBa
         onKeyUp={hold(false)}
         onBlur={hold(false)}
         disabled={!ready || !onBefore}
-        title={onBefore ? 'เทียบกับภาพก่อนปรับแสง สี และรีทัช (หรือกด \\ ค้าง)' : 'ยังไม่ได้ปรับแสง สี หรือรีทัช'}
-        className={cn(button, 'gap-1.5 rounded-lg border border-white/20 px-3', before && 'bg-white/20')}
+        tip={onBefore ? 'เทียบกับภาพก่อนปรับแสง สี และรีทัช (หรือกด \\ ค้าง)' : 'ยังไม่ได้ปรับแสง สี หรือรีทัช'}
+        className={cn('gap-1.5 rounded-lg border border-white/20 px-3', before && 'bg-white/20')}
         data-testid="editor-before"
       >
         <Eye className="size-4" aria-hidden /> กดค้างดูก่อนปรับ
-      </button>
+      </BarButton>
       <div className="min-w-0 flex-1 text-right text-[12.5px] text-white/70" role="status">
         {problem ? (
           <span className="block truncate" title={problem} data-testid="editor-sharp-failed">
@@ -1814,39 +1904,37 @@ function CanvasBar({ zoom, ready, before, onBefore, drawing, problem }: CanvasBa
       </div>
       {zoom && (
         <div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-white/20" role="group" aria-label="ขยายภาพ">
-          <button type="button" aria-label="ย่อ" title="ย่อ (−)" className={cn(button, 'w-9')} disabled={!ready || !zoom.zoomed} onClick={() => zoom.zoomBy(1 / ZOOM_STEP)} data-testid="editor-zoom-out">
+          <BarButton aria-label="ย่อ" tip={`ย่อ (${MOD_KEY} − หรือ ${MOD_KEY} + ล้อเมาส์)`} className="w-9" disabled={!ready || !zoom.zoomed} onClick={() => zoom.zoomBy(1 / ZOOM_STEP)} data-testid="editor-zoom-out">
             <Minus className="size-4" aria-hidden />
-          </button>
-          <button
-            type="button"
-            title="พอดีหน้าต่าง (0)"
-            className={cn(button, 'min-w-[104px] border-x border-white/20 px-2 tabular-nums')}
+          </BarButton>
+          <BarButton
+            tip="พอดีหน้าต่าง (0)"
+            className={cn('min-w-[104px] border-x border-white/20 px-2 tabular-nums')}
             disabled={!ready}
             onClick={zoom.fit}
             data-testid="editor-fit"
           >
             {zoom.zoomed ? `${Math.round((zoom.actual ? zoom.zoom / zoom.actual : zoom.zoom) * 100)}%` : 'พอดีหน้าต่าง'}
-          </button>
-          <button type="button" aria-label="ขยาย" title="ขยาย (+)" className={cn(button, 'w-9')} disabled={!ready || !zoom.canZoomIn} onClick={() => zoom.zoomBy(ZOOM_STEP)} data-testid="editor-zoom-in">
+          </BarButton>
+          <BarButton aria-label="ขยาย" tip={`ขยาย (${MOD_KEY} + หรือ ${MOD_KEY} + ล้อเมาส์)`} className="w-9" disabled={!ready || !zoom.canZoomIn} onClick={() => zoom.zoomBy(ZOOM_STEP)} data-testid="editor-zoom-in">
             <Plus className="size-4" aria-hidden />
-          </button>
-          <button
-            type="button"
+          </BarButton>
+          <BarButton
             aria-pressed={zoom.atActual}
-            title={
+            tip={
               !zoom.canActual
                 ? 'รูปนี้เล็กกว่าพื้นที่ แสดงเกิน 100% อยู่แล้ว'
                 : zoom.atActual
                   ? 'กลับไปพอดีหน้าต่าง (Z)'
                   : 'ดูขนาดจริง 100% ของไฟล์ (Z หรือดับเบิลคลิกบนภาพ)'
             }
-            className={cn(button, 'border-l border-white/20 px-3', zoom.atActual && 'bg-white/20')}
+            className={cn('border-l border-white/20 px-3', zoom.atActual && 'bg-white/20')}
             disabled={!ready || !zoom.canActual}
             onClick={() => zoom.toggleActual(null)}
             data-testid="editor-actual"
           >
             100%
-          </button>
+          </BarButton>
         </div>
       )}
     </div>
