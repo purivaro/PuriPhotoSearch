@@ -1210,7 +1210,10 @@
       await click(await see('editor-hsl-color-0'), 'สีแดง');
       const redBefore = Number((await see('editor-hsl-sat-0')).value);
       await type(tid('editor-hsl-sat-0'), '30');
-      tid('editor-hsl-sat-0').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      const mouse = { bubbles: true, cancelable: true, pointerId: 7, button: 0, pointerType: 'mouse' };
+      tid('editor-hsl-sat-0').dispatchEvent(new PointerEvent('pointerdown', mouse));
+      window.dispatchEvent(new PointerEvent('pointerup', mouse));
+      await waitFor(() => tid('editor-hsl-sat-0').closest('[data-key-target]'), 'ความอิ่มของสีแดง = แถบที่ + − ปรับ');
       await click(tid('editor-hsl-color-1'), 'สีส้ม');
       await see('editor-hsl-sat-1');
       expect(!tid('editor-hsl-sat-0') && tids('editor-hsl-toggle').length === 1, 'เห็นเฉพาะแถบของสีที่เลือก');
