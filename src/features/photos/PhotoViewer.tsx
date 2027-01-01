@@ -33,13 +33,14 @@ const FILMSTRIP_RADIUS = 7;
 
 /**
  * ภาพย่อในแถวรูปใกล้เคียง: รูปที่เพิ่งแต่งใช้ภาพเดิมไปก่อนจนภาพย่อใหม่มาถึง (RAW ใช้เวลาเตรียมครู่หนึ่ง) ช่องจึงไม่ว่าง
+ * `loaded` = ภาพล่าสุดที่โหลดได้ของแต่ละรูป เก็บที่ตัวดูภาพ เพราะทั้งแถวถูกสร้างใหม่ทุกครั้งที่หน้าแต่งภาพไปรูปอื่น
  */
-function FilmThumb({ src }: { src: string }) {
-  const [shown, setShown] = useState(src);
+function FilmThumb({ id, src, loaded }: { id: Id; src: string; loaded: Map<Id, string> }) {
+  const [shown, setShown] = useState(loaded.get(id) ?? src);
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <>
-      {failed !== shown && <img src={shown} alt="" loading="lazy" draggable={false} className="size-full object-cover" onError={() => setFailed(shown)} />}
+      {failed !== shown && <img src={shown} alt="" loading="lazy" draggable={false} className="size-full object-cover" onLoad={() => loaded.set(id, shown)} onError={() => setFailed(shown)} />}
       {shown !== src && <img src={src} alt="" className="hidden" onLoad={() => setShown(src)} />}
     </>
   );
@@ -274,6 +275,7 @@ export function PhotoViewer() {
 
   const filmStart = Math.max(0, index - FILMSTRIP_RADIUS);
   const film = index >= 0 ? ids.slice(filmStart, index + FILMSTRIP_RADIUS + 1) : [];
+  const filmLoaded = useRef(new Map<Id, string>());
   const filmstrip = (onPick: (id: Id) => void) =>
     film.length > 1 && (
       <ul aria-label="รูปใกล้เคียงในชุดนี้" className="flex shrink-0 justify-center gap-2 overflow-hidden px-3 pt-1 pb-3">
@@ -290,7 +292,7 @@ export function PhotoViewer() {
                 onClick={() => onPick(id)}
                 className={cn('block h-[58px] w-[88px] overflow-hidden rounded-lg bg-white/5', id === photoId ? 'ring-[3px] ring-brand' : 'opacity-70 hover:opacity-100')}
               >
-                <FilmThumb src={src} />
+                <FilmThumb id={id} src={src} loaded={filmLoaded.current} />
               </button>
             </li>
           );
