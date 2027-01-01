@@ -1765,8 +1765,10 @@
       // ค้นหารูป
       await click(tid('nav-search'), 'เมนูค้นหารูป');
       await type(await see('search-input'), 'IMG_0250');
-      await waitFor(() => location.hash.includes('q=IMG_0250') && tids('photo-card').length > 0, 'ผลค้นหา');
-      const found = tids('photo-card').length;
+      // URL เปลี่ยนก่อนที่ React จะวาดใหม่: รอการ์ดของคำค้นนี้จริง ๆ ไม่ใช่ของคำค้นเดิมที่ยังค้างอยู่ (เครื่องช้าของ CI นับผิดชุด)
+      const results = () => tids('photo-card').map((c) => tid('photo-card-open', c).getAttribute('aria-label'));
+      await waitFor(() => location.hash.includes('q=IMG_0250') && results().length > 0 && results().every((l) => l.includes('IMG_0250')), 'ผลค้นหา');
+      const found = results().length;
       await leave();
       await click(tid('nav-search'), 'กลับมาหน้าค้นหารูป');
       await waitFor(() => tid('search-input')?.value === 'IMG_0250' && tids('photo-card').length === found, 'คำค้นและผลค้นหาเดิม');
