@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Aperture, ArrowLeft, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Flag, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
+import { Aperture, ArrowLeft, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Flag, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, Thermometer, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
 import { useHistoryGuard } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
@@ -30,7 +30,7 @@ import { MIN_DRAG_PX, REMOVE_BRUSH, brushToSource, sourceToView, viewToSource } 
 import { flagForKey } from './PhotoFlags';
 import { RetouchPanel } from './RetouchPanel';
 import { bodyAmount, retouchIsActive } from './retouch';
-import { COLOR, LIGHT, PRESENCE, SliderGroup } from './SliderGroup';
+import { COLOR, LIGHT, PRESENCE, SliderGroup, WHITE_BALANCE } from './SliderGroup';
 import { useEditHistory, type EditHistoryState } from './useEditHistory';
 import { useEditorZoom } from './useEditorZoom';
 import { useFullView } from './useFullView';
@@ -1103,14 +1103,10 @@ export function PhotoEditor({
                       รีเซ็ต
                     </Button>
                   </div>
-                  <SliderGroup title="แสง" icon={<Sun className="size-4 text-muted" aria-hidden />} specs={LIGHT} adjust={settings.adjust} onChange={setAdjust} />
-                  <SliderGroup title="รายละเอียด" icon={<Sparkle className="size-4 text-muted" aria-hidden />} specs={PRESENCE} adjust={settings.adjust} onChange={setAdjust} />
-                  <LevelsPanel adjust={settings.adjust} onChange={setAdjust} />
-                  <ToneCurvePanel adjust={settings.adjust} onChange={setAdjust} />
                   <SliderGroup
-                    title="สี"
-                    icon={<Palette className="size-4 text-muted" aria-hidden />}
-                    specs={COLOR}
+                    title="สมดุลแสงขาว"
+                    icon={<Thermometer className="size-4 text-muted" aria-hidden />}
+                    specs={WHITE_BALANCE}
                     adjust={settings.adjust}
                     onChange={setAdjust}
                     action={
@@ -1132,6 +1128,11 @@ export function PhotoEditor({
                       </Button>
                     }
                   />
+                  <SliderGroup title="แสง" icon={<Sun className="size-4 text-muted" aria-hidden />} specs={LIGHT} adjust={settings.adjust} onChange={setAdjust} />
+                  <SliderGroup title="รายละเอียด" icon={<Sparkle className="size-4 text-muted" aria-hidden />} specs={PRESENCE} adjust={settings.adjust} onChange={setAdjust} />
+                  <SliderGroup title="สี" icon={<Palette className="size-4 text-muted" aria-hidden />} specs={COLOR} adjust={settings.adjust} onChange={setAdjust} />
+                  <LevelsPanel adjust={settings.adjust} onChange={setAdjust} />
+                  <ToneCurvePanel adjust={settings.adjust} onChange={setAdjust} />
                   <HslPanel adjust={settings.adjust} onChange={setAdjust} />
                   <ColorGradingPanel adjust={settings.adjust} onChange={setAdjust} />
                   <VignettePanel adjust={settings.adjust} onChange={setAdjust} />

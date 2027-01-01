@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Tabs } from '@/components/ui/Form';
 import { TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
@@ -22,10 +22,12 @@ import {
   hasDenoise,
   hasSharpen,
   hasVignette,
+  hslTrack,
   type Adjust,
   type Histogram,
+  type HslPart,
 } from './adjust';
-import { useKeySlider } from './keySliders';
+import { KeySliderContext, useKeySlider } from './keySliders';
 
 const signed = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
@@ -424,42 +426,91 @@ export function ToneCurvePanel({ adjust, onChange }: { adjust: Adjust; onChange:
   );
 }
 
-type HslMode = 'hue' | 'sat' | 'lum';
+const HSL_PARTS: { value: HslPart; label: string }[] = [
+  { value: 'hue', label: 'เฉดสี' },
+  { value: 'sat', label: 'ความอิ่ม' },
+  { value: 'lum', label: 'ความสว่าง' },
+];
 
+/** สีแยกช่วง แบบ Color Mixer ของ Lightroom: ทีละสี (เลือกสี แล้วปรับสามแถบของสีนั้น) หรือทีละส่วน (แถบเดียวกันของทุกสี) */
 export function HslPanel({ adjust, onChange }: { adjust: Adjust; onChange: (patch: Partial<Adjust>) => void }) {
-  const [mode, setMode] = useRemembered<HslMode>('editor.hsl', 'lum', (v) => ['hue', 'sat', 'lum'].includes(v));
+  const [mode, setMode] = useRemembered<'color' | HslPart>('editor.hsl', 'color', (v) => v === 'color' || HSL_PARTS.some((p) => p.value === v));
+  const [color, setColor] = useRemembered<number>('editor.hslColor', 0, (v) => HUE_NAMES[v] !== undefined);
+  const keys = useContext(KeySliderContext);
+  const changed = (i: number) => HSL_PARTS.some(({ value }) => adjust[value][i]);
+  const pick = (i: number) => {
+    setColor(i);
+    // + − ปรับความอิ่มของสีแดงอยู่ แล้วเปลี่ยนเป็นสีส้ม = ปรับความอิ่มของสีส้มต่อ
+    const part = /^editor-hsl-(hue|sat|lum)-/.exec(keys.target ?? '')?.[1];
+    if (part) keys.choose(`editor-hsl-${part}-${i}`);
+  };
+  const slider = (part: HslPart, i: number, label: string) => (
+    <SliderRow
+      key={`${part}-${i}`}
+      id={`editor-hsl-${part}-${i}`}
+      label={
+        <>
+          <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: HUE_SWATCHES[i] }} />
+          {label}
+        </>
+      }
+      value={adjust[part][i] ?? 0}
+      min={-100}
+      max={100}
+      step={1}
+      track={hslTrack(part, i)}
+      onChange={(v) => onChange({ [part]: adjust[part].map((x, k) => (k === i ? v : x)) })}
+    />
+  );
   return (
     <Collapsible title="สีแยกช่วง (HSL)" active={hasHsl(adjust)} onReset={() => onChange({ hue: NEUTRAL.hue, sat: NEUTRAL.sat, lum: NEUTRAL.lum })} testId="editor-hsl">
-      <Tabs<HslMode>
+      <Tabs<'color' | HslPart>
         variant="pill"
-        className="w-full [&>button]:flex-1"
+        fill
+        className="w-full"
         value={mode}
         onChange={setMode}
-        label="ส่วนของสีที่ปรับ"
+        label="วิธีปรับสี"
         testId="editor-hsl-mode"
-        items={[
-          { value: 'hue', label: 'เฉดสี' },
-          { value: 'sat', label: 'ความอิ่ม' },
-          { value: 'lum', label: 'ความสว่าง' },
-        ]}
+        items={[{ value: 'color', label: 'ทีละสี' }, ...HSL_PARTS]}
       />
-      {HUE_NAMES.map((name, i) => (
-        <SliderRow
-          key={`${mode}-${i}`}
-          id={`editor-hsl-${mode}-${i}`}
-          label={
-            <>
-              <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: HUE_SWATCHES[i] }} />
-              {name}
-            </>
-          }
-          value={adjust[mode][i] ?? 0}
-          min={-100}
-          max={100}
-          step={1}
-          onChange={(v) => onChange({ [mode]: adjust[mode].map((x, k) => (k === i ? v : x)) })}
-        />
-      ))}
+      {mode === 'color' ? (
+        <>
+          <div role="group" aria-label="สีที่ปรับ" className="flex justify-between">
+            {HUE_NAMES.map((name, i) => (
+              <Tooltip key={name} label={name}>
+                <button type="button" aria-label={name} aria-pressed={i === color} onClick={() => pick(i)} className="flex flex-col items-center gap-1 rounded-md pt-0.5" data-testid={`editor-hsl-color-${i}`}>
+                  <span
+                    aria-hidden
+                    className="flex size-[26px] items-center justify-center rounded-full border-[3px]"
+                    style={{ borderColor: HUE_SWATCHES[i], backgroundColor: i === color ? HUE_SWATCHES[i] : undefined }}
+                  >
+                    {i === color && <span className="size-2 rounded-full bg-white" />}
+                  </span>
+                  {/* จุดใต้สี = สีนี้มีค่าที่ปรับไว้ */}
+                  <span aria-hidden className={cn('size-1 rounded-full', changed(i) && 'bg-muted')} />
+                </button>
+              </Tooltip>
+            ))}
+          </div>
+          <div className="flex min-h-7 items-center justify-between">
+            <p className="text-[13.5px] font-semibold text-ink">{HUE_NAMES[color]}</p>
+            {changed(color) && (
+              <button
+                type="button"
+                onClick={() => onChange(Object.fromEntries(HSL_PARTS.map(({ value }) => [value, adjust[value].map((x, k) => (k === color ? 0 : x))])))}
+                className="rounded-md px-1.5 py-1 text-[12.5px] font-semibold text-action hover:bg-sunken"
+                data-testid="editor-hsl-color-reset"
+              >
+                รีเซ็ตสีนี้
+              </button>
+            )}
+          </div>
+          {HSL_PARTS.map(({ value, label }) => slider(value, color, label))}
+        </>
+      ) : (
+        HUE_NAMES.map((name, i) => slider(mode, i, name))
+      )}
     </Collapsible>
   );
 }

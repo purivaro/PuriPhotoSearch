@@ -17,6 +17,12 @@ export interface SliderSpec {
   format?: (v: number) => string;
 }
 
+/** สมดุลแสงขาว — อยู่บนสุดของแท็บแสงและสี แบบ Lightroom (ใช้บ่อย) */
+export const WHITE_BALANCE: SliderSpec[] = [
+  { key: 'temperature', label: 'อุณหภูมิสี', min: -100, max: 100, step: 1, ends: ['เย็น', 'อุ่น'], track: 'linear-gradient(to right, #3f74d1, #b9b4a8, #e39a2d)' },
+  { key: 'tint', label: 'โทนสี', min: -100, max: 100, step: 1, ends: ['เขียว', 'ม่วงแดง'], track: 'linear-gradient(to right, #43974f, #aaa7ab, #bb4fb2)' },
+];
+
 export const LIGHT: SliderSpec[] = [
   { key: 'exposure', label: 'ค่าแสง', min: -3, max: 3, step: 0.05, keyStep: 0.1, format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV` },
   { key: 'contrast', label: 'คอนทราสต์', min: -100, max: 100, step: 1 },
@@ -34,8 +40,6 @@ export const PRESENCE: SliderSpec[] = [
 ];
 
 export const COLOR: SliderSpec[] = [
-  { key: 'temperature', label: 'อุณหภูมิสี', min: -100, max: 100, step: 1, ends: ['เย็น', 'อุ่น'], track: 'linear-gradient(to right, #3f74d1, #b9b4a8, #e39a2d)' },
-  { key: 'tint', label: 'โทนสี', min: -100, max: 100, step: 1, ends: ['เขียว', 'ม่วงแดง'], track: 'linear-gradient(to right, #43974f, #aaa7ab, #bb4fb2)' },
   { key: 'vibrance', label: 'ความสดของสี', min: -100, max: 100, step: 1 },
   { key: 'saturation', label: 'ความอิ่มสี', min: -100, max: 100, step: 1 },
 ];

@@ -20,6 +20,22 @@ export const HUE_NAMES = ['แดง', 'ส้ม', 'เหลือง', 'เ�
 /** สีของจุดหน้าชื่อช่วงสี */
 export const HUE_SWATCHES = ['#e5484d', '#f2862f', '#e2bd00', '#3fa34d', '#21a8b8', '#3b6fd8', '#8a4fd1', '#d44fa4'];
 
+/** กลางช่วงของแต่ละสี (องศา) — เท่ากับ `HUE_CENTERS` ใน `crates/core/src/adjust.rs` */
+const HUE_CENTERS = [0, 30, 60, 120, 180, 240, 270, 300];
+
+export type HslPart = 'hue' | 'sat' | 'lum';
+/** สีของแถบ: เลื่อนไปทางไหนแล้วสีช่วงนี้เป็นอย่างไร (เฉดสีสุดแถบ = เลื่อนไป 30° แบบที่ Rust ทำ) */
+export function hslTrack(part: HslPart, index: number): string {
+  const center = HUE_CENTERS[index] ?? 0;
+  const at = (h: number, s: number, l: number) => `hsl(${(h + 360) % 360} ${s}% ${l}%)`;
+  const stops = {
+    hue: [at(center - 30, 75, 50), at(center, 75, 50), at(center + 30, 75, 50)],
+    sat: [at(center, 0, 50), at(center, 45, 50), at(center, 90, 50)],
+    lum: [at(center, 65, 18), at(center, 65, 50), at(center, 65, 85)],
+  }[part];
+  return `linear-gradient(to right, ${stops.join(', ')})`;
+}
+
 const ZERO8 = [0, 0, 0, 0, 0, 0, 0, 0];
 
 export const NEUTRAL: Adjust = {

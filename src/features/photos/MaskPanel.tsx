@@ -12,7 +12,7 @@ import { SliderRow } from './AdjustControls';
 import { BRUSH_DEFAULTS, BRUSH_SIZE, type BrushSettings, type Brushing } from './brushes';
 import { PART_LABELS, maskName } from './editSummary';
 import { MAX_MASKS } from './masks';
-import { COLOR, LIGHT, PRESENCE, SliderGroup } from './SliderGroup';
+import { COLOR, LIGHT, PRESENCE, SliderGroup, WHITE_BALANCE } from './SliderGroup';
 import { FillModelsInstall } from './FillModelsInstall';
 import type { GradientTool } from './GradientOverlay';
 import { RADIAL_FEATHER } from './gradients';
@@ -20,7 +20,7 @@ import { missingFor, partsReady, skyReady, type SubjectMapState } from './useSub
 
 // แถบของการปรับเฉพาะส่วน: เฉพาะค่าที่มีความหมายกับบริเวณเล็ก ๆ (จุดขาว/ดำ ความสด เส้นโค้ง ฯลฯ ปรับที่ทั้งภาพ)
 const MASK_LIGHT = LIGHT.filter((s) => ['exposure', 'contrast', 'highlights', 'shadows'].includes(s.key));
-const MASK_COLOR = COLOR.filter((s) => ['temperature', 'tint', 'saturation'].includes(s.key));
+const MASK_COLOR = [...WHITE_BALANCE, ...COLOR.filter((s) => s.key === 'saturation')];
 
 /** จุดเริ่มที่กดได้เลย แล้วค่อยปรับแถบต่อ — ค่าตั้งต้นของ "หน้าขาวใส" ของงานถ่ายรูปบุคคลทั่วไป */
 const LOOKS: { label: string; adjust: Partial<Adjust> }[] = [

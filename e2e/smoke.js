@@ -1204,6 +1204,29 @@
     // preset ที่ใช้อยู่มีค่า HSL ส่วนนี้จึงเปิดเองแล้ว (เปิดเฉพาะเมื่อยังพับอยู่)
     if (tid('editor-hsl-toggle').getAttribute('aria-expanded') !== 'true') await click(tid('editor-hsl-toggle'), 'เปิดส่วน HSL');
     expect(tid('editor-hsl-toggle').getAttribute('aria-expanded') === 'true', 'ส่วน HSL เปิดเองเมื่อมีค่าที่ปรับไว้');
+    // ทีละสี (DECISIONS ข้อ 88): เลือกสีแดง ปรับความอิ่ม แล้วเปลี่ยนเป็นส้ม — ค่าของแต่ละสีแยกกัน + − ตามไปที่สีใหม่ รีเซ็ตเฉพาะสีที่เลือก
+    {
+      await click(await see('editor-hsl-mode-color'), 'โหมดทีละสี');
+      await click(await see('editor-hsl-color-0'), 'สีแดง');
+      const redBefore = Number((await see('editor-hsl-sat-0')).value);
+      await type(tid('editor-hsl-sat-0'), '30');
+      tid('editor-hsl-sat-0').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await click(tid('editor-hsl-color-1'), 'สีส้ม');
+      await see('editor-hsl-sat-1');
+      expect(!tid('editor-hsl-sat-0') && tids('editor-hsl-toggle').length === 1, 'เห็นเฉพาะแถบของสีที่เลือก');
+      const orangeBefore = Number(tid('editor-hsl-sat-1').value);
+      const press = (code, k) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: k, bubbles: true, cancelable: true }));
+      press('Equal', '=');
+      await waitFor(() => Number(tid('editor-hsl-sat-1').value) === orangeBefore + 5, '+ ปรับความอิ่มของสีที่เปลี่ยนมา');
+      press('Minus', '-');
+      await waitFor(() => Number(tid('editor-hsl-sat-1').value) === orangeBefore, '− คืนค่าเดิม');
+      await click(tid('editor-hsl-color-0'), 'กลับไปสีแดง');
+      expect(Number((await see('editor-hsl-sat-0')).value) === 30, 'ค่าของสีแดงยังอยู่');
+      await click(await see('editor-hsl-color-reset'), 'รีเซ็ตสีนี้');
+      await waitFor(() => Number(tid('editor-hsl-sat-0').value) === 0, 'สีแดงกลับเป็น 0');
+      await type(tid('editor-hsl-sat-0'), String(redBefore));
+      await click(tid('editor-hsl-mode-lum'), 'ความสว่างของทุกสี');
+    }
     await type(await see('editor-hsl-lum-1'), '45');
     await click(tid('editor-tab-presets'), 'แท็บ Preset');
     await click(await see('preset-save'), 'บันทึกค่าปัจจุบัน');

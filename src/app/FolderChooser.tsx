@@ -38,7 +38,8 @@ export function FolderChooserProvider({ children }: { children: ReactNode }) {
 
   const choose = useCallback<ChooseFolder>(
     async (options) => {
-      if (capabilities?.folderPicker === 'native') {
+      // ยังไม่รู้ (กดทันทีที่แอปเพิ่งเปิด) = แบบของแอปจริง ไม่ใช่กล่องของโหมดพัฒนา
+      if (capabilities?.folderPicker !== 'dev_path_input') {
         try {
           const pick = options.kind === 'image' ? pickImage : options.kind === 'preset' ? pickPreset : pickFolder;
           return await pick(options.title);
