@@ -5,6 +5,7 @@ import { Command } from 'cmdk';
 import { toast } from 'sonner';
 import { Check, ChevronRight, FolderPlus, Images, Pencil, Plus, Search, SearchX, Trash2, UserMinus, UserPlus, Users, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useSelectAll } from '@/app/navigation';
 import { useTextParam, useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
@@ -415,6 +416,7 @@ function MembersPane({
       }
       return next;
     });
+  useSelectAll(() => toggleAll(true));
   const run = (groupId: Id, add: boolean, undoable = false) =>
     membership.mutate({ groupId, personIds: [...selected], add, names, undoable }, { onSuccess: () => setSelected(new Set()) });
 

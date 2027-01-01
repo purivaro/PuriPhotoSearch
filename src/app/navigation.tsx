@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, type Location } from 'react-router';
-import type { Id, PhotoFlag } from '@/lib/ipc/types';
+import type { EditSettings, Id, PhotoFlag } from '@/lib/ipc/types';
 import { useFolderChooser } from './FolderChooser';
 
 // ── เพิ่มโฟลเดอร์ ───────────────────────────────────────────────
@@ -89,7 +89,58 @@ export function useHistoryNav() {
   );
 }
 
+// ── เลือกทั้งหมด (⌘A) ────────────────────────────────────────────
+
+const selectAlls: (() => void)[] = [];
+
+/**
+ * ⌘A = ปุ่ม "เลือกทั้งหมด" ของหน้านั้น (DECISIONS ข้อ 89) ไม่ว่าจะกดไว้ที่ไหนบนหน้า
+ * ตัวดูภาพเปิดทับอยู่: ใช้ได้เฉพาะหน้าที่เป็นเจ้าของชุดรูปที่กำลังดู (`viewerOwner`) ไม่เลือกของที่มองไม่เห็น
+ */
+export function useSelectAll(select: () => void, viewerOwner?: string) {
+  const { session } = useViewer();
+  const latest = useRef(select);
+  latest.current = select;
+  useEffect(() => {
+    const entry = () => {
+      if (!viewerPhotoIdNow() || (viewerOwner && session.current.owner === viewerOwner)) latest.current();
+    };
+    selectAlls.push(entry);
+    return () => {
+      const at = selectAlls.indexOf(entry);
+      if (at >= 0) selectAlls.splice(at, 1);
+    };
+  }, [session, viewerOwner]);
+}
+
+/** มีกล่องหรือเมนูเปิดค้าง = ไม่เลือกของที่อยู่ข้างใต้ */
+export function selectAllOnPage() {
+  if (!modalOpen()) selectAlls.at(-1)?.();
+}
+
+const NOT_TEXT = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+
+/** ช่องที่พิมพ์ข้อความได้: ⌘A เลือกข้อความในช่องนั้นตามปกติ — แถบเลื่อนและช่องติ๊กเป็น input เหมือนกันแต่ไม่มีข้อความให้เลือก */
+export function isTextField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === 'TEXTAREA' || (target instanceof HTMLInputElement && !NOT_TEXT.has(target.type));
+}
+
 // ── ตัวดูภาพ (overlay ที่คงหน้าที่มาไว้ข้างหลัง) ─────────────────────
+
+/** รูปที่เลือกไว้ในหน้าที่มา: แถวภาพย่อแสดงและเลือกเพิ่มได้ แล้วสั่งกับทุกรูปที่เลือกพร้อมกัน (DECISIONS ข้อ 89) */
+export interface PickedPhotos {
+  count: number;
+  has: (id: Id) => boolean;
+  /** ⌘+คลิก: เลือกเพิ่ม/เอาออกทีละรูป (ยังไม่ได้เลือกอะไร = เริ่มจากรูปที่กำลังดู) */
+  toggle: (id: Id, viewing: Id) => void;
+  /** Shift+คลิก: ตั้งแต่รูปที่กำลังดูถึงรูปที่คลิก */
+  range: (viewing: Id, to: Id) => void;
+  clear: () => void;
+  exportAll: () => void;
+  /** วางการแต่งของรูปที่กำลังดูให้รูปอื่นที่เลือก */
+  matchEdit: (viewing: Id, source: { settings: EditSettings; filename: string }) => void;
+}
 
 export interface ViewerSession {
   /** ลำดับรูปตามผลที่ผู้ใช้กำลังดู ใช้กับปุ่มก่อนหน้า/ถัดไป (เฉพาะที่โหลดแล้ว) */
@@ -104,6 +155,9 @@ export interface ViewerSession {
   requestMore?: () => void;
   /** รูปในชุดนี้ที่คัดไว้แล้ว แสดงที่แถวภาพย่อ */
   flags?: ReadonlyMap<Id, PhotoFlag>;
+  /** รุ่นของภาพย่อแต่ละรูป (เปลี่ยนเมื่อแต่งใหม่) */
+  versions?: ReadonlyMap<Id, Id>;
+  picked?: PickedPhotos;
   /** เปิดมาที่หน้าแต่งภาพเลย (แต่งทีละรูป — DECISIONS ข้อ 32) ตัวดูภาพใช้ครั้งเดียวแล้วล้าง */
   edit?: boolean;
 }
@@ -120,7 +174,7 @@ interface ViewerContextValue {
   version: number;
   open: (photoId: Id, session: ViewerSession) => void;
   /** หน้าที่มาเรียกเมื่อชุดผลของตนโหลดรูปเพิ่ม */
-  sync: (owner: string, patch: Pick<ViewerSession, 'ids' | 'total' | 'requestMore' | 'flags'>) => void;
+  sync: (owner: string, patch: Pick<ViewerSession, 'ids' | 'total' | 'requestMore' | 'flags' | 'versions' | 'picked'>) => void;
   /** คืน focus ไปยังจุดที่เปิดตัวดูภาพ (เรียกเมื่อปิด) */
   restoreFocus: () => void;
   /** ไปดูรูปอื่นแล้ว: ปิดเมื่อไรให้ focus ไปที่รูปนั้นแทนจุดที่เปิดตอนแรก */

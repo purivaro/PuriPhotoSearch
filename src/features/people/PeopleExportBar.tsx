@@ -1,4 +1,5 @@
 import { Upload, X } from 'lucide-react';
+import { useSelectAll } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
 import { formatCount } from '@/lib/format';
 
@@ -18,6 +19,7 @@ interface PeopleExportBarProps {
 
 /** แถบของบุคคลที่เลือก: ส่งออกสำเนาแยกโฟลเดอร์ตามบุคคล (DECISIONS ข้อ 65) — หน้าตาและตำแหน่งเดียวกับแถบเลือกรูป */
 export function PeopleExportBar({ count, photoCount, visibleCount, scope = '', onSelectVisible, onClear, onExport }: PeopleExportBarProps) {
+  useSelectAll(onSelectVisible);
   if (count === 0) return null;
   return (
     <div className="sticky bottom-4 z-10 mt-4" data-testid="people-selection-bar">

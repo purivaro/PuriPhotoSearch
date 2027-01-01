@@ -49,7 +49,25 @@ export function selectRange(selection: Selection, orderedIds: readonly Id[], toI
   return { ...selection, excluded };
 }
 
-/** ⌘A: เลือกทุกใบที่โหลดอยู่ใน grid (ไม่ใช่ผลค้นหาทั้งหมด) */
+/** Shift+คลิกบนแถวภาพย่อ แบบ Finder/Lightroom: ตั้งแต่รูปที่กำลังดูถึงรูปที่คลิก แทนที่เลือกไว้เดิม (คลิกใกล้เข้ามา = ช่วงสั้นลง) */
+export function selectBetween(orderedIds: readonly Id[], from: Id, to: Id): Selection {
+  const [a, b] = [orderedIds.indexOf(from), orderedIds.indexOf(to)];
+  if (a < 0 || b < 0) return { kind: 'explicit', ids: new Set([to]), anchor: to };
+  return { kind: 'explicit', ids: new Set(orderedIds.slice(Math.min(a, b), Math.max(a, b) + 1)), anchor: from };
+}
+
+/** ⌘+คลิกบนแถวภาพย่อ: ยังไม่ได้เลือกอะไร = รูปที่กำลังดูอยู่ในชุดด้วย */
+export function togglePicked(selection: Selection, id: Id, viewing: Id): Selection {
+  if (selectionCount(selection) > 0) return toggle(selection, id);
+  return { kind: 'explicit', ids: new Set([viewing, id]), anchor: id };
+}
+
+/** ชุดเดิมที่ไม่มีรูปนี้ */
+export function without(selection: Selection, id: Id): Selection {
+  return isSelected(selection, id) ? toggle(selection, id) : selection;
+}
+
+/** เลือกทุกใบที่โหลดอยู่ใน grid (ไม่ใช่ผลค้นหาทั้งหมด) */
 export function selectLoaded(selection: Selection, loadedIds: readonly Id[]): Selection {
   if (selection.kind === 'snapshot') {
     const excluded = new Set(selection.excluded);

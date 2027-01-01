@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_SELECTION, isSelected, selectLoaded, selectRange, selectSnapshot, selectionCount, toSelectionSpec, toggle } from './selection';
+import { EMPTY_SELECTION, isSelected, selectBetween, selectLoaded, selectRange, selectSnapshot, selectionCount, togglePicked, toSelectionSpec, toggle, without } from './selection';
 
 const order = ['a', 'b', 'c', 'd', 'e', 'f'];
 
@@ -25,6 +25,27 @@ describe('selection', () => {
   it('Shift โดยไม่มีจุดยึดเลือกเฉพาะใบที่คลิก', () => {
     const s = selectRange(EMPTY_SELECTION, order, 'd');
     expect(toSelectionSpec(s)).toEqual({ kind: 'explicit', photoIds: ['d'] });
+  });
+
+  it('แถวภาพย่อ: Shift จากรูปที่กำลังดูถึงรูปที่คลิก แทนช่วงเดิม', () => {
+    expect(toSelectionSpec(selectBetween(order, 'b', 'e'))).toEqual({ kind: 'explicit', photoIds: ['b', 'c', 'd', 'e'] });
+    expect(toSelectionSpec(selectBetween(order, 'b', 'c'))).toEqual({ kind: 'explicit', photoIds: ['b', 'c'] });
+    expect(toSelectionSpec(selectBetween(order, 'e', 'd'))).toEqual({ kind: 'explicit', photoIds: ['d', 'e'] });
+  });
+
+  it('แถวภาพย่อ: ⌘+คลิกครั้งแรกรวมรูปที่กำลังดู ครั้งต่อไปเพิ่ม/เอาออกทีละรูป', () => {
+    let s = togglePicked(EMPTY_SELECTION, 'd', 'a');
+    expect(toSelectionSpec(s)).toEqual({ kind: 'explicit', photoIds: ['a', 'd'] });
+    s = togglePicked(s, 'a', 'a');
+    expect(toSelectionSpec(s)).toEqual({ kind: 'explicit', photoIds: ['d'] });
+    expect(selectionCount(togglePicked(EMPTY_SELECTION, 'a', 'a'))).toBe(1);
+  });
+
+  it('วางให้รูปอื่นที่เลือก: ไม่รวมรูปต้นทาง ทั้งที่ติ๊กเองและที่เลือกทั้งหมด', () => {
+    expect(selectionCount(without(selectSnapshot('t', 6), 'b'))).toBe(5);
+    expect(isSelected(without(selectSnapshot('t', 6), 'b'), 'b')).toBe(false);
+    expect(toSelectionSpec(without(selectBetween(order, 'a', 'c'), 'a'))).toEqual({ kind: 'explicit', photoIds: ['b', 'c'] });
+    expect(selectionCount(without(selectBetween(order, 'a', 'c'), 'f'))).toBe(3);
   });
 
   it('เลือกที่โหลดแล้วไม่ใช่เลือกผลทั้งหมด', () => {

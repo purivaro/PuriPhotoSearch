@@ -32,7 +32,7 @@ import { AppShell } from './AppShell';
 import { CommandPalette } from './CommandPalette';
 import { FolderChooserProvider } from './FolderChooser';
 import { NotFoundPage } from './NotFoundPage';
-import { HISTORY_EVENT, RealLocationProvider, useBackgroundLocation, useHistoryNav, useStartImport, ViewerProvider, type HistoryDirection } from './navigation';
+import { HISTORY_EVENT, isTextField, RealLocationProvider, selectAllOnPage, useBackgroundLocation, useHistoryNav, useStartImport, ViewerProvider, type HistoryDirection } from './navigation';
 import { WelcomePage } from './WelcomePage';
 
 const queryClient = new QueryClient({
@@ -92,6 +92,13 @@ function AppRuntime() {
         return;
       }
       const key = event.key.toLowerCase();
+      // ⌘A เลือกรูป (หรือรายการของหน้านั้น) ทั้งหมด ไม่ใช่ข้อความในแอป · แป้นไทยดูจากตำแหน่งปุ่ม
+      if ((isMac ? event.metaKey : event.ctrlKey) && (key === 'a' || (event.code === 'KeyA' && !/^[a-z]$/.test(key)))) {
+        if (isTextField(event.target)) return;
+        event.preventDefault();
+        if (!event.repeat) selectAllOnPage();
+        return;
+      }
       if (key === 'k') {
         event.preventDefault();
         setPaletteOpen(!useUi.getState().paletteOpen);
@@ -109,6 +116,17 @@ function AppRuntime() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [setPaletteOpen, startImport, goHistory]);
+
+  useEffect(() => {
+    // เมนู แก้ไข › เลือกทั้งหมด ของ macOS ไม่ผ่านแป้น: WebKit เริ่มเลือกที่ body ทั้งหน้า (ในช่องพิมพ์เริ่มที่ช่องนั้น)
+    const onSelectStart = (event: Event) => {
+      if (event.target !== document.body && event.target !== document.documentElement) return;
+      event.preventDefault();
+      selectAllOnPage();
+    };
+    document.addEventListener('selectstart', onSelectStart);
+    return () => document.removeEventListener('selectstart', onSelectStart);
+  }, []);
 
   useEffect(() => {
     let dispose: (() => void) | undefined;
