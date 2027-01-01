@@ -783,6 +783,8 @@ pub struct CullPreview {
     pub levels: Vec<LevelCount>,
     /// ผลของระดับที่ขอ (เฉพาะรูปที่ผู้ใช้ยังไม่ได้คัดเอง)
     pub decisions: Vec<Decision>,
+    /// ชื่อไฟล์ของทุกรูปในกิจกรรม (คีย์ = photo ID) — รวมรูปที่ผู้ใช้คัดเอง ซึ่งเป็นตัวแทนของช่วงได้
+    pub filenames: HashMap<String, String>,
     /// รูปที่ยังไม่ได้วัด (ไม่ถูกคัด) / ผู้ใช้คัดเองแล้ว (AI ไม่แตะ)
     pub unmeasured: usize,
     pub user_flagged: usize,
@@ -800,12 +802,20 @@ fn count(level: u8, plan: &[Decision]) -> LevelCount {
 
 pub fn preview(app: &App, event_id: &str, level: u8) -> Result<CullPreview> {
     let level = level.clamp(1, LEVELS);
-    let shots = load_shots(&app.db(), event_id)?;
+    let (shots, filenames) = {
+        let db = app.db();
+        let names = db
+            .prepare(&format!("SELECT p.id, l.filename {EVENT_PHOTOS} AND l.available = 1"))?
+            .query_map(params![event_id, VERSION], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<String, String>>>()?;
+        (load_shots(&db, event_id)?, names)
+    };
     let levels = (1..=LEVELS).map(|l| count(l, &plan(&shots, l))).collect();
     Ok(CullPreview {
         level,
         levels,
         decisions: plan(&shots, level),
+        filenames,
         unmeasured: shots.iter().filter(|s| s.quality.is_none()).count(),
         user_flagged: shots.iter().filter(|s| s.user.is_some()).count(),
     })

@@ -1862,6 +1862,8 @@ fn ai_cull_keeps_the_best_of_each_burst_and_never_touches_the_users_own_picks() 
         "ใบที่ผู้ใช้เลือกเป็นตัวแทนของช่วง"
     );
     assert_eq!(decision("e1.jpg"), Value::Null, "ไม่แตะรูปที่ผู้ใช้คัดเอง");
+    assert_eq!(preview["filenames"].as_object().unwrap().len(), 8);
+    assert_eq!(preview["filenames"][id("e1.jpg")], "e1.jpg", "มีชื่อไฟล์ของรูปที่ผู้ใช้คัดเองด้วย");
 
     // ใช้ผล → เลือก a2 b d · ไม่เอา a1 a3 c e2 · e1 ยังเป็นของผู้ใช้
     let applied = lib.call("apply_cull", json!({ "eventId": event, "level": 2 }));
