@@ -1353,31 +1353,6 @@
     await click(tid('cull-level-2'), 'กลับมาระดับเบา');
     await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[1]} รูป`), 'สรุประดับเบา');
     expect(text(tid('cull-summary')).includes('คัดเองแล้ว 1 รูป'), `บอกว่ารูปที่คัดเองไม่ถูกแตะ (ได้ "${text(tid('cull-summary'))}")`);
-    // กดที่รูปเพื่อเปลี่ยนเอง แล้วกดซ้ำเพื่อกลับ
-    await click(tid('cull-level-5'), 'ระดับเข้มมาก (ลองเปลี่ยนเอง)');
-    await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[4]} รูป`), 'สรุประดับเข้มมาก');
-    const dropId = (await see('cull-drop')).dataset.photoId;
-    const dropped = () => all('[data-photo-id]').find((b) => b.dataset.photoId === dropId && b.dataset.testid.startsWith('cull-'));
-    await click(dropped(), 'กดเก็บรูปที่ AI ไม่เอา');
-    await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[4] + 1} รูป`) && tid('cull-changed'), 'สรุปนับรูปที่เปลี่ยนเอง');
-    await click(dropped(), 'กดซ้ำเพื่อกลับ');
-    await waitFor(() => !tid('cull-changed'), 'กลับเป็นที่ AI เสนอ');
-    // มุมมองเทียบรูปใหญ่: ทีละชุด เก็บเพิ่มได้ในชุดเดียวกัน และผลเป็นชุดเดียวกับภาพรวม
-    await click(tid('cull-view-compare'), 'มุมมองเทียบรูปใหญ่');
-    await see('cull-compare', 'รูปใหญ่ของชุดแรก');
-    await waitFor(() => all('[data-testid="cull-stage"] img[data-sharp="ready"]').length > 0, 'ภาพใหญ่โหลดเสร็จ');
-    const bigId = (await see('cull-big-drop')).dataset.photoId;
-    const big = () => all('[data-cull-photo]').find((b) => b.dataset.photoId === bigId);
-    await click(big(), 'เก็บเพิ่มอีกใบในชุด');
-    await waitFor(() => big().dataset.testid === 'cull-big-keep' && text(tid('cull-summary')).includes(`เก็บ ${keeps[4] + 1} รูป`), 'เก็บได้มากกว่าหนึ่งใบต่อชุด');
-    await click(tid('cull-view-overview'), 'กลับมาภาพรวม');
-    await waitFor(() => tid('cull-levels') && tid('cull-changed'), 'ภาพรวมเห็นรูปที่เปลี่ยนจากมุมมองเทียบ');
-    const small = () => all('[data-photo-id]').find((b) => b.dataset.photoId === bigId && /^cull-(keep|drop)$/.test(b.dataset.testid));
-    expect(small()?.dataset.testid === 'cull-keep', 'รูปเดียวกันในภาพรวมเป็น "เก็บ"');
-    await click(small(), 'กดกลับจากภาพรวม');
-    await waitFor(() => !tid('cull-changed'), 'กลับเป็นที่ AI เสนออีกครั้ง');
-    await click(tid('cull-level-2'), 'กลับมาระดับเบาอีกครั้ง');
-    await waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${keeps[1]} รูป`), 'สรุประดับเบาอีกครั้ง');
     const cullStatus = await rpc('get_cull_status', { eventId: ai.id });
     await click(tid('cull-apply'), 'ใช้ผลการคัดนี้');
     await waitFor(() => !tid('cull-levels'), 'ปิดหน้าต่างหลังใช้ผล');
@@ -1742,6 +1717,67 @@
       await waitFor(() => card().querySelector('img')?.naturalWidth > 0, 'การ์ดแสดงภาพปกใหม่');
       await stage('events-files-missing-removed');
       expect(await invoke('e2e_hide_file', { path, hidden: false }), 'คืนไฟล์รูปปกที่ซ่อนไว้');
+    }
+
+    // ── คัดทีละชุดด้วยรูปใหญ่ (DECISIONS ข้อ 37): งานที่กดถ่ายต่อกันห้าใบ = ชุดเดียว · เปลี่ยนเองในภาพรวม → เทียบรูปใหญ่ → ตรึง/เลื่อน → เก็บหลายใบ → ใช้ผล
+    {
+      const plan = await rpc('preview_import', { path: '__BURST__' });
+      const draft = plan.single;
+      const made = await rpc('commit_import', {
+        previewId: plan.previewId, requestId: crypto.randomUUID(), mode: 'single_event', watch: false, analyzeFaces: false, includeRaw: false,
+        drafts: [{ draftId: draft.draftId, title: 'ถ่ายต่อกัน', eventDate: draft.suggestedDate }],
+      });
+      await jobsIdle();
+      const eventId = made.eventIds[0];
+      location.hash = `#/events/${eventId}`;
+      await waitFor(() => tids('photo-card').length === 5, 'ห้ารูปของงานที่ถ่ายต่อกัน');
+      await click(await see('event-cull-open'), 'ปุ่ม AI ช่วยคัด');
+      await see('cull-levels', 'ผลการคัดพร้อม', 60000);
+      const keeps = (n) => waitFor(() => text(tid('cull-summary')).includes(`เก็บ ${n} รูป`), `สรุปว่าเก็บ ${n} รูป`);
+      await keeps(1);
+      // ภาพรวม: กดเก็บเพิ่ม แล้วกดซ้ำเพื่อกลับ
+      const smallId = (await see('cull-drop')).dataset.photoId;
+      const small = () => all('[data-photo-id]').find((b) => b.dataset.photoId === smallId && /^cull-(keep|drop)$/.test(b.dataset.testid));
+      await click(small(), 'กดเก็บรูปที่ AI ไม่เอา');
+      await keeps(2);
+      expect(tid('cull-changed'), 'สรุปนับรูปที่เปลี่ยนเอง');
+      await click(small(), 'กดซ้ำเพื่อกลับ');
+      await waitFor(() => !tid('cull-changed'), 'กลับเป็นที่ AI เสนอ');
+
+      await click(tid('cull-group-compare'), 'ดูใหญ่');
+      await see('cull-compare', 'มุมมองเทียบรูปใหญ่');
+      const big = (n) => tid('cull-stage').querySelector(`[data-cull-photo="${n}"]`);
+      await waitFor(() => big(1)?.querySelector('img[data-sharp="ready"]'), 'ภาพใหญ่ใบแรกโหลดเสร็จ');
+      expect(tid('cull-pinned') && big(1).getAttribute('aria-pressed') === 'true', 'ใบที่ AI เก็บตรึงอยู่ซ้ายสุด');
+      // ล้อเมาส์บนใบที่ตรึง = ใบที่เหลือเลื่อนซ้ายขวา ใบที่ตรึงอยู่กับที่
+      const scroller = tid('cull-scroller');
+      expect(scroller.scrollWidth > scroller.clientWidth, 'มีรูปล้นออกไปให้เลื่อน');
+      const pinnedAt = big(1).getBoundingClientRect().left;
+      big(1).dispatchEvent(new WheelEvent('wheel', { deltaY: 240, bubbles: true, cancelable: true }));
+      await waitFor(() => scroller.scrollLeft > 100, 'ล้อเมาส์เลื่อนรูปที่เหลือ');
+      expect(big(1).getBoundingClientRect().left === pinnedAt, 'ใบที่ตรึงไม่ขยับ');
+      // เก็บเพิ่มสองใบในชุดเดียวกัน: คลิก และปุ่มเลข
+      const extra = [big(2), big(3)].map((b) => b.dataset.photoId);
+      await click(big(2), 'เก็บใบที่ 2');
+      await keeps(2);
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit3', key: '3', bubbles: true, cancelable: true }));
+      await keeps(3);
+      // ตรึงใบอื่น: ขึ้นมาซ้ายสุด เลขประจำรูปไม่เปลี่ยน
+      const pinId = big(4).dataset.photoId;
+      await click(tid('cull-pin', big(4).parentElement), 'ตรึงใบที่ 4');
+      await waitFor(() => tid('cull-stage').querySelector('[data-cull-photo]').dataset.photoId === pinId, 'ใบที่ 4 มาอยู่ซ้ายสุด');
+      expect(big(4).dataset.photoId === pinId, 'เลขของรูปไม่เปลี่ยนเมื่อตรึง');
+      await stage('cull-compare', { columns: tid('cull-stage').dataset.columns });
+      await click(tid('cull-view-overview'), 'กลับมาภาพรวม');
+      await waitFor(() => tid('cull-levels') && tids('cull-keep').length === 3, 'ภาพรวมเห็นสามใบที่เก็บ');
+      await click(tid('cull-apply'), 'ใช้ผลการคัดนี้');
+      await waitFor(() => !tid('cull-levels'), 'ปิดหน้าต่างหลังใช้ผล');
+      const culled = (await rpc('query_photos', { eventIds: [eventId], limit: 50 })).items;
+      expect(
+        culled.filter((i) => i.flag === 'pick').length === 3 && extra.every((id) => culled.some((i) => i.id === id && i.flag === 'pick' && !i.flagAi)),
+        `เก็บสามใบของชุดเดียว สองใบเป็นของผู้ใช้ (ได้ ${JSON.stringify(culled.map((i) => [i.filename, i.flag, i.flagAi?.reason]))})`,
+      );
+      await stage('cull-compare-applied');
     }
 
     expect(problems.length === 0, `มีปัญหาระหว่างรัน: ${problems.join(' | ')}`);

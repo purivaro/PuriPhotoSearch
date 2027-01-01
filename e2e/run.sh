@@ -46,11 +46,15 @@ echo "› สร้างโฟลเดอร์รูปทดสอบ"
 PHOTOS="$WORK/photos/2569"
 cargo run -q -p puri-core --example make_fixtures -- "$(native "$WORK/photos")" >/dev/null
 mkdir -p "$WORK/export" "$WORK/export-people" "$WORK/diagnostics"
+# งานที่กดถ่ายต่อกันห้าใบ (นอกโฟลเดอร์แม่ เพิ่มเข้าคลังในขั้นสุดท้าย): ชุดเดียวสำหรับมุมมองเทียบรูปใหญ่ของ AI ช่วยคัด
+BURST="$WORK/burst/701201 ถ่ายต่อกัน"
+mkdir -p "$BURST"
+for i in 1 2 3 4 5; do cp "$PHOTOS"/*/"กล้อง A/IMG_0248.jpg" "$BURST/IMG_040$i.jpg"; done
 # สถานะของต้นฉบับก่อนเริ่ม: รายชื่อไฟล์ + SHA-256 + เวลาแก้ไข
 snapshot() { (cd "$PHOTOS" && find . -type f -print0 | sort -z | xargs -0 "${STAT[@]}" && find . -type f -print0 | sort -z | xargs -0 "${SHA[@]}"); }
 snapshot >"$WORK/before.txt"
 
-sed -e "s|__PHOTOS__|$(js_path "$PHOTOS")|g" -e "s|__EXPORT__|$(js_path "$WORK/export")|g" "${SMOKE:-$ROOT/e2e/smoke.js}" >"$WORK/smoke.js"
+sed -e "s|__PHOTOS__|$(js_path "$PHOTOS")|g" -e "s|__EXPORT__|$(js_path "$WORK/export")|g" -e "s|__BURST__|$(js_path "$BURST")|g" "${SMOKE:-$ROOT/e2e/smoke.js}" >"$WORK/smoke.js"
 if command -v node >/dev/null 2>&1; then
   node --check "$WORK/smoke.js" || { echo "✗ e2e/smoke.js มี syntax error"; exit 1; }
 fi
