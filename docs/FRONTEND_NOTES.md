@@ -30,7 +30,7 @@ UI ยังคง retry สองครั้งและปุ่ม `review-r
 
 - **Title bar แบบ Overlay** (`titleBarStyle: "Overlay"`, `hiddenTitle: true`, `trafficLightPosition {x:18,y:20}`): sidebar เว้นแถบบน 44px เมื่อ `isTauri`; แถบบนของทุกหน้า (`PageHeader`), หัวหน้าหลัก, แถบเครื่องมือตัวดูภาพ และหน้า Welcome ติด `data-tauri-drag-region`
 - **CSP** ต้องอนุญาต `img-src 'self' puri:` (asset ของ Rust) และ `font-src 'self'` (Noto Sans Thai ถูก bundle ในเครื่อง ไม่มี CDN)
-- **Asset**: `thumb/{photoId}` ถูกเรียกทั้งแบบมี `?v={revisionId}` (grid) และไม่มี (filmstrip, ปกกิจกรรม); ภาพตัวแทนบุคคลใช้ `PersonRef.coverAsset` ผ่าน `assetPath()` เท่านั้น (ไม่ประกอบ URL จาก `coverFaceId` แล้ว; ไม่มีค่า = ตัวอักษรย่อ); `face/{faceId}` ใช้เป็นครอปของใบหน้าในแผง "คนในรูป" และ grid ของ S16; `draft/{previewId}/{draftId}` ใช้ใน S03
+- **Asset**: `thumb/{photoId}` ถูกเรียกแบบมี `?v={editId หรือ revisionId}` (grid, filmstrip) และไม่มี (⌘K, ผู้ช่วย AI); ภาพตัวแทนบุคคลใช้ `PersonRef.coverAsset` ผ่าน `assetPath()` เท่านั้น (ไม่ประกอบ URL จาก `coverFaceId` แล้ว; ไม่มีค่า = ตัวอักษรย่อ); `face/{faceId}` ใช้เป็นครอปของใบหน้าในแผง "คนในรูป" และ grid ของ S16; `draft/{previewId}/{draftId}` ใช้ใน S03
 - `.gitignore` มี `node_modules/`, `dist/` และ **`screenshots/`** แล้ว — ภาพใน `screenshots/fe-*.jpg` ถ่ายจากคลังทดสอบที่ใช้รูปจริงของหลวงพี่ (มีใบหน้าบุคคลจริง) จึงไม่ควร commit
 - ธีม (ตามระบบ/สว่าง/มืด) และการยุบ sidebar เก็บใน `localStorage` (`puriphoto.theme`, `puriphoto.sidebarCollapsed`) ไม่ใช่ข้อมูลคลัง
 
@@ -55,7 +55,7 @@ UI ยังคง retry สองครั้งและปุ่ม `review-r
 
 **S12–S13 กิจกรรม** — `events-search` `events-clear-search` `events-show-all` · `event-grid` `home-event-grid` · `event-card` (`data-event-id`) · `event-title` `event-photo-count` · `event-reveal` `event-rescan` · `event-tab-photos|people|info|history` · `event-person-all` `event-person-chip` · `event-title-input` `event-save` · `event-face-progress` (การ์ดและหัวหน้ารายละเอียด: "วิเคราะห์ใบหน้า X/Y") `event-analyze-faces` `event-review-link`
 
-**Grid รูป / เลือกหลายรูป** — `photo-grid` · `photo-card` (`data-photo-id`) → `photo-card-open` (เปิดตัวดูภาพ) `photo-card-select` (checkbox, `aria-checked`) · `photo-grid-load-more` · `selection-bar` `selection-count` `select-all-results` `selection-clear` · `export-button`
+**Grid รูป / เลือกหลายรูป** — `photo-grid` · `photo-card` (`data-photo-id`) → `photo-card-open` (เปิดตัวดูภาพ) `photo-card-select` (checkbox, `aria-checked`) · `photo-grid-load-more` · `selection-bar` `selection-count` `select-all-results` `selection-clear` · `export-button` · แถวใต้ภาพใหญ่: `film-thumb` (`data-photo-id`, `data-picked`) · `film-picked-bar` → `film-picked-count` `film-match-edit` `film-export` `film-picked-clear`
 
 **S15 ตัวดูภาพ** — `photo-viewer` · `viewer-close` (ปุ่มกลับ) `viewer-close-x` · `viewer-prev` `viewer-next` · `viewer-toggle-faces` · `viewer-fit` · `viewer-export` · `viewer-stage` `viewer-image-box` `viewer-resolution` · `viewer-add-face` · `face-draft-box` · `face-box` (`data-face-id`) · `face-row` (`data-face-id`) → `face-assign` `face-unassign` `face-suggestion-accept` `face-suggestion-reject` · `face-name-popover` (เปิดจากกรอบของใบหน้าที่ยังไม่ยืนยัน) → `face-suggestion-yes` `face-suggestion-no` + ตัวเลือกบุคคล · `viewer-reveal` `viewer-open-original`
 
