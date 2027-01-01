@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Ban, ChevronDown, ClipboardPaste, Eraser, Flag, Minimize2, Palette, SlidersHorizontal, Sparkles, Upload, X } from 'lucide-react';
@@ -35,10 +35,11 @@ interface SelectionBarProps {
   onFlag: (flag: PhotoFlag | null) => void;
   /** ปุ่มเฉพาะหน้า วางก่อนปุ่มส่งออก */
   actions?: ReactNode;
+  ref?: Ref<HTMLDivElement>;
 }
 
 /** แถบเลือกหลายรูป: บอกจำนวนและขอบเขตตลอดเวลา อยู่ท้าย grid โดยไม่บังแถวสุดท้าย */
-export function SelectionBar({ selection, onSelectionChange, loadedIds, total, query, onExport, onShrink, onPasteEdit, onApplyPreset, onGenerate, onMatchStyle, onFlag, actions }: SelectionBarProps) {
+export function SelectionBar({ selection, onSelectionChange, loadedIds, total, query, onExport, onShrink, onPasteEdit, onApplyPreset, onGenerate, onMatchStyle, onFlag, actions, ref }: SelectionBarProps) {
   const count = selectionCount(selection);
   const copied = useEditClipboard((s) => s.copied);
   // ปุ่ม "ใช้ preset" ขึ้นเมื่อมี preset แล้วเท่านั้น (ไม่รกแถบของคนที่ไม่ได้ใช้)
@@ -57,7 +58,7 @@ export function SelectionBar({ selection, onSelectionChange, loadedIds, total, q
   const allLoadedSelected = !isSnapshot && loadedIds.length > 0 && loadedIds.every((id) => selection.ids.has(id));
 
   return (
-    <div className="sticky bottom-4 z-10 mt-4" data-testid="selection-bar">
+    <div ref={ref} className="sticky bottom-4 z-10 mt-4" data-testid="selection-bar">
       <div role="region" aria-label="รูปที่เลือก" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-brand-line bg-surface px-4 py-3 shadow-pop">
         {/* กว้างอย่างน้อยพอให้ข้อความไม่ถูกบีบเป็นแนวตั้ง: ปุ่มที่ไม่พอที่จะขึ้นแถวใหม่แทน */}
         <div className="min-w-[min(100%,260px)] flex-1">

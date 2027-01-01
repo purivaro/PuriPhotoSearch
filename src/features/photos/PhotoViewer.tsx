@@ -23,23 +23,12 @@ import { GenerateDialog } from '@/features/assistant/GenerateDialog';
 import { useAssistant } from '@/stores/assistant';
 import { useUi } from '@/stores/ui';
 import { PhotoEditor, type EditorTab } from './PhotoEditor';
+import { isTypingTarget, overlayOpen } from './viewerKeys';
 import { ViewerInspector } from './ViewerInspector';
 import { ViewerStage, type ViewerStageHandle } from './ViewerStage';
 import { FILE_MANAGER } from '@/lib/platform';
 
 const FILMSTRIP_RADIUS = 7;
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
-}
-
-function overlayOpen(): boolean {
-  if (document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) return true;
-  // คำอธิบายปุ่ม (tooltip) อยู่ใน popper เหมือนเมนูและ popover แต่ไม่ใช่ชั้นที่รับปุ่ม: ชี้ปุ่มค้างไว้แล้วลูกศร/Esc ของตัวดูภาพต้องยังใช้ได้
-  return [...document.querySelectorAll('[data-radix-popper-content-wrapper]')].some((wrapper) => !wrapper.querySelector('[role="tooltip"]'));
-}
 
 /**
  * S15 — ตัวดูภาพ วางทับพื้นที่เนื้อหาโดยหน้าที่มายังอยู่ข้างหลัง

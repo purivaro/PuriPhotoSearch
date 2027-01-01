@@ -12,6 +12,10 @@ const EXPORT_RESIZE_KEY = 'puriphoto.exportResize';
 const SHRINK_RESIZE_KEY = 'puriphoto.shrinkResize';
 const EXPORT_WATERMARK_KEY = 'puriphoto.exportWatermark';
 const CULL_VIEW_KEY = 'puriphoto.cullView';
+const PHOTO_VIEW_KEY = 'puriphoto.photoView';
+
+/** มุมมองของรายการรูป: grid = ตาราง · large = รูปใหญ่หนึ่งใบ ภาพย่อเรียงอยู่ข้างล่าง */
+export type PhotoView = 'grid' | 'large';
 
 /** มุมมองของ "AI ช่วยคัด": overview = ทุกชุดเป็นภาพย่อ · compare = ทีละชุดเป็นรูปใหญ่ */
 export type CullView = 'overview' | 'compare';
@@ -88,6 +92,8 @@ interface SettingsState {
   setExportWatermark: (choice: WatermarkChoice) => void;
   cullView: CullView;
   setCullView: (view: CullView) => void;
+  photoView: PhotoView;
+  setPhotoView: (view: PhotoView) => void;
 }
 
 /** ค่าตั้งของหน้าจอที่ไม่ใช่ข้อมูลคลัง (ธีม, การยุบ sidebar, อัปเดตแอปเอง, ขนาดรูปในกริด, ขนาดของสำเนาที่ส่งออก) เก็บในเครื่องผ่าน localStorage */
@@ -133,5 +139,10 @@ export const useSettings = create<SettingsState>((set) => ({
   setCullView: (cullView) => {
     write(CULL_VIEW_KEY, cullView === 'compare' ? cullView : null);
     set({ cullView });
+  },
+  photoView: read(PHOTO_VIEW_KEY) === 'large' ? 'large' : 'grid',
+  setPhotoView: (photoView) => {
+    write(PHOTO_VIEW_KEY, photoView === 'large' ? photoView : null);
+    set({ photoView });
   },
 }));

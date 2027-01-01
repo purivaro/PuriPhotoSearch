@@ -101,8 +101,11 @@ export function InlineNotice({
   return (
     <div className={cn('flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm', toneClass, className)}>
       {icon && <span className="mt-0.5 shrink-0 [&>svg]:size-[18px]">{icon}</span>}
-      <div className="min-w-0 flex-1">{children}</div>
-      {action && <div className="shrink-0">{action}</div>}
+      {/* แผงแคบ: ปุ่มลงไปอยู่ใต้ข้อความ ไม่บีบข้อความเป็นคอลัมน์ทีละคำ */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2.5 gap-y-2">
+        <div className="min-w-0 flex-[1_1_15rem]">{children}</div>
+        {action && <div className="shrink-0">{action}</div>}
+      </div>
     </div>
   );
 }

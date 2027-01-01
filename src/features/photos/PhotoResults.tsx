@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { formatCount } from '@/lib/format';
-import { useViewer } from '@/app/navigation';
+import { useRealLocation, useViewer } from '@/app/navigation';
+import { useSettings } from '@/stores/settings';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { ShrinkDialog } from '@/features/export/ShrinkDialog';
@@ -9,12 +10,13 @@ import { ApplyPresetDialog } from './ApplyPresetDialog';
 import { GenerateDialog } from '@/features/assistant/GenerateDialog';
 import { MatchStyleDialog } from '@/features/assistant/MatchStyleDialog';
 import { PasteEditDialog } from './PasteEditDialog';
-import type { Coverage, PhotoFlag, PhotoResult } from '@/lib/ipc/types';
+import type { Coverage, Id, PhotoFlag, PhotoResult } from '@/lib/ipc/types';
 import { usePhotoList, type PhotoQuery } from '@/lib/queries';
 import { PhotoGrid } from './PhotoGrid';
 import { FLAG_LABEL, useSetPhotoFlags } from './PhotoFlags';
 import { SelectionBar } from './SelectionBar';
-import { ThumbSizeSlider } from './ThumbSizeSlider';
+import { PhotoLarge } from './PhotoLarge';
+import { PhotoViewControls } from './PhotoViewControls';
 import { EMPTY_SELECTION, isSelected, selectionCount, toSelectionSpec, type Selection } from './selection';
 
 export interface PhotoResultsMeta {
@@ -42,7 +44,7 @@ interface PhotoResultsProps {
   summary?: (meta: PhotoResultsMeta) => ReactNode;
   /** ปุ่มเพิ่มในแถบเลือกหลายรูป; `photos` คือรูปที่ติ๊กเลือกเอง หรือ null เมื่อเลือกแบบ "ผลทั้งหมด" (ไม่ได้โหลดครบ) */
   selectionActions?: (ctx: { photos: PhotoResult[] | null; clear: () => void }) => ReactNode;
-  /** แสดงแถบปรับขนาดรูปในแถวหัว (ปิดได้เมื่อหน้านั้นวางแถบไว้ในแถบเครื่องมือของตัวเอง) */
+  /** แสดงปุ่มสลับมุมมองและแถบปรับขนาดรูปในแถวหัว (ปิดได้เมื่อหน้านั้นวางแถบไว้ในแถบเครื่องมือของตัวเอง) */
   sizeControl?: boolean;
   /** "แต่งรูปของคนนี้": เมื่อผลของเงื่อนไขปัจจุบันโหลดเสร็จ เปิดรูปแรกในหน้าแต่งภาพ แล้วแจ้งว่าเปิดได้หรือไม่ (ไม่มีรูปเหลือ) */
   autoEdit?: boolean;
@@ -75,6 +77,24 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
       { onSuccess: () => toast.success(flag ? `${FLAG_LABEL[flag]} ${formatCount(count)} รูปแล้ว` : `ล้างการคัด ${formatCount(count)} รูปแล้ว`, { id: 'photo-flags' }) },
     );
   };
+
+  // มุมมองรูปใหญ่: รูปที่ดูอยู่จำไว้ที่นี่ จึงยังเป็นรูปเดิมเมื่อสลับไปตารางแล้วกลับมา · เปลี่ยนตามรูปล่าสุดที่เปิดในตัวดูภาพด้วย
+  const view = useSettings((s) => s.photoView);
+  const [largeId, setLargeId] = useState<Id | null>(null);
+  const viewing = useRealLocation().pathname.match(/^\/photos\/([^/]+)/)?.[1];
+  useEffect(() => {
+    if (viewing) setLargeId(viewing);
+  }, [viewing]);
+  // สลับมุมมองในหน้านี้ (ไม่ใช่เพิ่งเปิดหน้า): ตารางเลื่อนไปที่รูปที่ดูอยู่ · รูปใหญ่เลื่อนให้เห็นเต็มพื้นที่
+  const shownView = useRef(view);
+  const switched = shownView.current !== view;
+  const gridBox = useRef<HTMLDivElement>(null);
+  const selectionBar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (shownView.current === view) return;
+    shownView.current = view;
+    if (view === 'grid' && largeId) gridBox.current?.querySelector(`[data-photo-id="${CSS.escape(largeId)}"]`)?.scrollIntoView({ block: 'center' });
+  }, [view, largeId]);
 
   const lastKey = useRef(selectionKey);
   useEffect(() => {
@@ -124,14 +144,14 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
     startEditing,
   };
 
-  // แถวหัว: สรุปผลของแต่ละหน้า + แถบปรับขนาดรูป (แสดงเมื่อมีรูปให้ปรับ)
+  // แถวหัว: สรุปผลของแต่ละหน้า + สลับมุมมองและขนาดรูป (แสดงเมื่อมีรูปให้ปรับ)
   const header = (withSize: boolean) => {
     const content = summary?.(meta);
     if (!withSize) return content ? <div className="mb-3">{content}</div> : null;
     return (
       <div className="mb-3 flex items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">{content}</div>
-        <ThumbSizeSlider />
+        <PhotoViewControls />
       </div>
     );
   };
@@ -163,23 +183,42 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   return (
     <>
       {header(sizeControl)}
-      <PhotoGrid
-        items={list.items}
-        label={label}
-        selection={selection}
-        onSelectionChange={setSelection}
-        onOpen={(photo) => openPhoto(photo)}
-        hasMore={Boolean(list.hasNextPage)}
-        loadingMore={list.isFetchingNextPage}
-        onLoadMore={() => {
-          if (list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage();
-        }}
-        showEvent={showEvent}
-        total={list.total}
-        onFlag={flagSelected}
-      />
+      {view === 'large' ? (
+        <PhotoLarge
+          items={list.items}
+          label={label}
+          total={list.total}
+          photoId={largeId}
+          onPhotoChange={setLargeId}
+          selection={selection}
+          onSelectionChange={setSelection}
+          selectionBar={selectionBar}
+          onOpen={openPhoto}
+          hasMore={Boolean(list.hasNextPage)}
+          onLoadMore={() => requestMore.current()}
+          showEvent={showEvent}
+          reveal={switched}
+        />
+      ) : (
+        <div ref={gridBox}>
+          <PhotoGrid
+            items={list.items}
+            label={label}
+            selection={selection}
+            onSelectionChange={setSelection}
+            onOpen={(photo) => openPhoto(photo)}
+            hasMore={Boolean(list.hasNextPage)}
+            loadingMore={list.isFetchingNextPage}
+            onLoadMore={() => requestMore.current()}
+            showEvent={showEvent}
+            total={list.total}
+            onFlag={flagSelected}
+          />
+        </div>
+      )}
       {list.isError && <ErrorState compact error={list.error} title="โหลดรูปเพิ่มไม่สำเร็จ" onRetry={() => void list.fetchNextPage()} />}
       <SelectionBar
+        ref={selectionBar}
         selection={selection}
         onSelectionChange={setSelection}
         loadedIds={ids}

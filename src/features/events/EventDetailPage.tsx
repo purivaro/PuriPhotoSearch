@@ -13,7 +13,7 @@ import { ExportDialog } from '@/features/export/ExportDialog';
 import { JobCard, JobStrip } from '@/features/jobs/JobCard';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
 import { PeopleExportBar } from '@/features/people/PeopleExportBar';
-import { ThumbSizeSlider } from '@/features/photos/ThumbSizeSlider';
+import { PhotoViewControls } from '@/features/photos/PhotoViewControls';
 import { EditFilterSelect, EditProgress, progressPhrase } from '@/features/photos/EditProgress';
 import { FlagFilterSelect, FlagSummary } from '@/features/photos/PhotoFlags';
 import { AutoEditButton } from '@/features/photos/AutoEdit';
@@ -440,7 +440,7 @@ function PhotosTab({
               <option value="filename">ชื่อไฟล์</option>
               <option value="added_desc">เพิ่มล่าสุด</option>
             </Select>
-            <ThumbSizeSlider />
+            <PhotoViewControls />
           </div>
         </div>
       </div>
