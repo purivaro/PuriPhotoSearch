@@ -431,7 +431,6 @@ export function PhotoViewer() {
 
           <Button
             size="sm"
-            variant="outline"
             icon={<SlidersHorizontal className="size-4" aria-hidden />}
             onClick={() => setEditing(true)}
             disabled={!data || data.width <= 0 || !data.originalAvailable}
@@ -441,7 +440,7 @@ export function PhotoViewer() {
             แต่งภาพ
           </Button>
 
-          <Button size="sm" variant="outline" icon={<Upload className="size-4" aria-hidden />} onClick={() => setExporting(true)} disabled={!data} data-testid="viewer-export">
+          <Button size="sm" icon={<Upload className="size-4" aria-hidden />} onClick={() => setExporting(true)} disabled={!data} data-testid="viewer-export">
             ส่งออกสำเนา
           </Button>
 

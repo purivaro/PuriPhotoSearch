@@ -36,6 +36,7 @@ import { useEditorZoom } from './useEditorZoom';
 import { useFullView } from './useFullView';
 import { usePixelRatio } from './usePixelRatio';
 import { ViewToggle } from './ViewToggle';
+import { missingParts, missingTip } from './unsupported';
 import { tooSoon } from './viewerKeys';
 import { useRemovals } from './useRemovals';
 import { useSubjectMap } from './useSubjectMap';
@@ -132,24 +133,17 @@ const isTyping = (event: KeyboardEvent) =>
 /** event.code = ตำแหน่งปุ่ม กดได้แม้แป้นเป็นภาษาไทย (เหมือนคีย์ลัดคัดรูป) */
 const isKey = (event: KeyboardEvent, letter: 'y' | 'z') => event.code === `Key${letter.toUpperCase()}` || event.key.toLowerCase() === letter;
 
-/** ส่วนของ Lightroom ที่ทำตามไม่ได้ แบบย่อ: Mask หลายอันนับรวมเป็นหนึ่งรายการ */
-export function unsupportedSummary(items: string[]): string {
-  const masks = items.filter((i) => i.startsWith('Mask '));
-  const rest = items.filter((i) => !i.startsWith('Mask '));
-  return [...rest, ...(masks.length ? [`Mask ${formatCount(masks.length)} อัน`] : [])].join(' · ');
-}
-
 /** รูปที่มีไฟล์ RAW คู่ (DECISIONS ข้อ 26): แต่งจาก RAW หรือบอกเหตุที่ใช้ RAW ไม่ได้ */
 function RawPairNotice({ pair, fromRaw }: { pair: RawPairInfo; fromRaw: boolean }) {
   if (fromRaw && !pair.problem) {
-    const skipped = unsupportedSummary(pair.unsupported);
-    const tip = [pair.filename, pair.lightroom && 'เริ่มจากค่าใน Lightroom', skipped && `ทำตาม Lightroom ไม่ได้: ${skipped}`].filter(Boolean).join('\n');
+    const missing = missingTip(pair.unsupported);
+    const tip = [pair.filename, pair.lightroom && 'เริ่มจากค่าใน Lightroom', missing].filter(Boolean).join('\n');
     return (
       <Tooltip label={tip} delay={TIP_DELAY} side="left">
         <p className="flex items-center gap-1.5 text-[13px] text-muted" data-testid="editor-raw-pair">
           <Aperture className="size-4 shrink-0" aria-hidden />
           แต่งจากไฟล์ RAW คู่
-          {skipped && <span className="text-warn">· Lightroom ไม่ครบ</span>}
+          {missing && <span>· ต่างจาก Lightroom {formatCount(missingParts(pair.unsupported).length)} จุด</span>}
         </p>
       </Tooltip>
     );

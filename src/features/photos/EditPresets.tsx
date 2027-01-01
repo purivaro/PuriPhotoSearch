@@ -9,7 +9,7 @@ import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components
 import { Field, TextInput } from '@/components/ui/Form';
 import { Menu, MenuContent, MenuItem, MenuTrigger, TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
 import { cn } from '@/lib/cn';
-import { errorMessage } from '@/lib/format';
+import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { EditMask, EditPreset } from '@/lib/ipc/types';
 import { isNeutral, type Adjust } from './adjust';
@@ -17,6 +17,7 @@ import { describeEdit, maskName } from './editSummary';
 import { IDENTITY } from './editGeometry';
 import { isPortableMask, maskIsActive } from './masks';
 import { presetIsOn } from './presetUse';
+import { missingParts, missingTip } from './unsupported';
 
 export const PRESETS_KEY = ['edit-presets'] as const;
 /** สถานะของ “แต่งให้เลย” · ขึ้นต้นด้วย 'photos': แต่งหรือคืนรูปที่ไหนก็ตาม จำนวนที่ปุ่มรู้ตามทัน */
@@ -163,7 +164,7 @@ export function EditPresets({ adjust, masks, onApply, onRemove, onPreview }: Edi
             const active = presetIsOn({ adjust, masks }, preset);
             return (
               <li key={preset.id} className={cn('group flex items-stretch rounded-xl border', active ? 'border-action bg-brand-soft' : 'border-line hover:bg-sunken')}>
-                <Tooltip label={active ? 'กดอีกครั้ง = เลิกใช้ กลับเป็นค่าก่อนใช้ preset นี้' : 'กดเพื่อใช้ · แทนค่าแสงและสีทั้งหมดของรูปนี้'} delay={TIP_DELAY} side="left">
+                <Tooltip label={[active ? 'กดอีกครั้ง = เลิกใช้ กลับเป็นค่าก่อนใช้ preset นี้' : 'กดเพื่อใช้ · แทนค่าแสงและสีทั้งหมดของรูปนี้', missingTip(preset.unsupported)].filter(Boolean).join('\n\n')} delay={TIP_DELAY} side="left">
                   <button
                     type="button"
                     aria-pressed={active}
@@ -186,9 +187,8 @@ export function EditPresets({ adjust, masks, onApply, onRemove, onPreview }: Edi
                     <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
                       <span className="shrink-0 rounded bg-sunken px-1.5 py-px font-semibold text-muted group-hover:bg-surface">{preset.source === 'lightroom' ? 'Lightroom' : 'ของฉัน'}</span>
                       {preset.unsupported.length > 0 && (
-                        <span className="flex items-center gap-1 text-warn" title={`นำเข้าไม่ได้: ${preset.unsupported.join(' · ')}`}>
-                          <TriangleAlert className="size-3.5" aria-hidden />
-                          ไม่ครบ {preset.unsupported.length} ส่วน
+                        <span className="truncate" data-testid="preset-missing">
+                          ต่างจาก Lightroom {formatCount(missingParts(preset.unsupported).length)} จุด
                         </span>
                       )}
                     </span>
@@ -271,7 +271,7 @@ export function EditPresets({ adjust, masks, onApply, onRemove, onPreview }: Edi
             {imported.unsupported.length > 0 && (
               <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
                 <span className="block font-semibold">ส่วนที่แอปนี้ยังทำไม่ได้ จึงไม่ได้นำเข้า</span>
-                <span className="mt-1 block">{imported.unsupported.join(' · ')}</span>
+                <span className="mt-1 block whitespace-pre-line">{missingParts(imported.unsupported).join('\n')}</span>
               </InlineNotice>
             )}
           </div>

@@ -245,7 +245,7 @@ export function EventDetailPage() {
               <Button size="sm" icon={<FolderSearch className="size-4" aria-hidden />} busy={relinkPreview.isPending} onClick={() => void chooseNewFolder()} data-testid="event-relink">
                 ระบุตำแหน่งใหม่…
               </Button>
-              <Button size="sm" variant="outline" icon={<FolderMinus className="size-4" aria-hidden />} onClick={removal.askRemoveEvent} data-testid="event-remove-deleted">
+              <Button size="sm" icon={<FolderMinus className="size-4" aria-hidden />} onClick={removal.askRemoveEvent} data-testid="event-remove-deleted">
                 นำออกจากคลัง…
               </Button>
               <HelpLink topic="folder-missing" />
@@ -658,7 +658,6 @@ function PeopleTab({
                   </Button>
                   <Button
                     size="sm"
-                    variant="outline"
                     icon={<SlidersHorizontal className="size-4" aria-hidden />}
                     disabled={item.uneditedPhotoCount === 0}
                     onClick={() => onEditPhotos(item.person.id)}

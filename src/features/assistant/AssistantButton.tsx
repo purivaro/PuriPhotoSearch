@@ -21,7 +21,7 @@ export function AssistantButton({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) 
         onClick={() => setOpen(true)}
         data-testid="assistant-open"
         className={cn(
-          'inline-flex shrink-0 items-center justify-center border border-line-strong text-action transition-colors hover:bg-sunken',
+          'inline-flex shrink-0 items-center justify-center border border-line-strong text-ink transition-colors hover:bg-sunken',
           size === 'sm' ? 'size-8 rounded-lg' : cn('rounded-control bg-surface shadow-card', size === 'lg' ? 'size-11' : 'size-10'),
         )}
       >

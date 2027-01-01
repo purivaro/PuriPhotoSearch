@@ -531,7 +531,7 @@ function BrushSection({
       <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="ระบายหรือลบ">
         <Button
           size="sm"
-          variant={brushing.erase ? 'outline' : 'primary'}
+          variant={brushing.erase ? 'secondary' : 'primary'}
           icon={<Brush className="size-4" aria-hidden />}
           aria-pressed={!brushing.erase}
           onClick={() => start(false)}
@@ -542,7 +542,7 @@ function BrushSection({
         </Button>
         <Button
           size="sm"
-          variant={brushing.erase ? 'primary' : 'outline'}
+          variant={brushing.erase ? 'primary' : 'secondary'}
           icon={<Eraser className="size-4" aria-hidden />}
           aria-pressed={brushing.erase}
           onClick={() => start(true)}

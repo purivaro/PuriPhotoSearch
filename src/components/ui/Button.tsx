@@ -3,7 +3,7 @@ import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { TIP_DELAY, Tooltip } from './Overlay';
 
-type Variant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
+type Variant = 'primary' | 'secondary' | 'on' | 'ghost' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
 
 const VARIANT: Record<Variant, string> = {
@@ -11,8 +11,8 @@ const VARIANT: Record<Variant, string> = {
     'bg-action text-on-action shadow-card hover:bg-action-hover disabled:bg-line-strong disabled:text-surface disabled:shadow-none',
   secondary:
     'bg-surface text-ink border border-line-strong shadow-card hover:bg-sunken disabled:text-faint disabled:bg-surface',
-  outline:
-    'bg-surface text-action border border-action/60 hover:bg-brand-soft disabled:text-faint disabled:border-line',
+  // สีส้มบอกว่า "กำลังเปิดอยู่" (หรือเป็นปุ่มหลัก = primary) — คำสั่งธรรมดาใช้ secondary เสมอ (DECISIONS ข้อ 87)
+  on: 'bg-brand-soft text-action border border-brand-line hover:border-action/60 disabled:text-faint disabled:border-line',
   ghost: 'text-ink hover:bg-sunken disabled:text-faint disabled:hover:bg-transparent',
   danger: 'bg-surface text-danger border border-danger/40 hover:bg-danger-soft disabled:text-faint disabled:border-line',
 };
