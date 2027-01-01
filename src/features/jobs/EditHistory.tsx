@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { ArrowRightLeft, CircleCheck, FolderSync, History, Merge, ScanFace, Undo2, UserCheck, UserX } from 'lucide-react';
+import { ArrowRightLeft, CircleCheck, FolderSync, History, Merge, ScanFace, Undo2, UserCheck, UserX, WandSparkles } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
@@ -33,12 +33,14 @@ function kindIcon(kind: string) {
       return ScanFace;
     case 'relink':
       return FolderSync;
+    case 'auto_edit':
+      return WandSparkles;
     default:
       return History;
   }
 }
 
-/** S19 แท็บ "การแก้ข้อมูล": สิ่งที่แก้กับใบหน้าและบุคคล ใหม่ไปเก่า — ย้อนการแก้ใบหน้า การย้ายใบหน้า และการรวมบุคคลได้จากที่นี่ (DECISIONS ข้อ 59–60) */
+/** S19 แท็บ "การแก้ข้อมูล": สิ่งที่แก้กับใบหน้าและบุคคล (และ “แต่งให้เลย” ทั้งชุด) ใหม่ไปเก่า — ย้อนการแก้ใบหน้า การย้ายใบหน้า และการรวมบุคคลได้จากที่นี่ (DECISIONS ข้อ 59–60) */
 export function EditHistory() {
   const qc = useQueryClient();
   const [undoableOnly, setUndoableOnly] = useState(false);
@@ -90,9 +92,9 @@ export function EditHistory() {
         <ErrorState error={history.error} title="โหลดรายการแก้ข้อมูลไม่สำเร็จ" onRetry={() => void history.refetch()} />
       ) : items.length === 0 ? (
         undoableOnly ? (
-          <EmptyState icon={<Undo2 aria-hidden />} title="ไม่มีรายการที่ย้อนได้" description="การยืนยันใบหน้า การเอาชื่อออก การย้ายใบหน้า และการรวมบุคคลที่ยังย้อนได้จะอยู่ที่นี่ เอาเครื่องหมายออกเพื่อดูการแก้ทั้งหมด" />
+          <EmptyState icon={<Undo2 aria-hidden />} title="ไม่มีรายการที่ย้อนได้" description="การยืนยันใบหน้า การเอาชื่อออก การย้ายใบหน้า และการรวมบุคคล และ “แต่งให้เลย” ที่ยังย้อนได้จะอยู่ที่นี่ เอาเครื่องหมายออกเพื่อดูการแก้ทั้งหมด" />
         ) : (
-          <EmptyState icon={<History aria-hidden />} title="ยังไม่มีการแก้ข้อมูล" description="เมื่อยืนยันใบหน้า แจ้งว่าไม่ใช่ ย้ายใบหน้า หรือรวมบุคคล รายการจะอยู่ที่นี่ และย้อนการแก้ส่วนใหญ่ได้จากรายการ" />
+          <EmptyState icon={<History aria-hidden />} title="ยังไม่มีการแก้ข้อมูล" description="เมื่อยืนยันใบหน้า แจ้งว่าไม่ใช่ ย้ายใบหน้า รวมบุคคล หรือกด “แต่งให้เลย” รายการจะอยู่ที่นี่ และย้อนการแก้ส่วนใหญ่ได้จากรายการ" />
         )
       ) : (
         <>

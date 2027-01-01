@@ -490,12 +490,14 @@ export interface SplitResult {
 
 export interface UndoResult {
   operationId: Id;
-  /** ใบหน้าที่กลับไปเป็นอย่างก่อนรายการนั้น (ย้อนการย้ายใบหน้า หรือการแก้ใบหน้า) */
+  /** ใบหน้าที่กลับไปเป็นอย่างก่อนรายการนั้น (ย้อนการย้ายใบหน้า หรือการแก้ใบหน้า) · รูปที่กลับเป็นยังไม่ได้แต่ง (แต่งให้เลย) */
   restored: number;
   /** บุคคลใหม่ที่รายการนั้นสร้างถูกนำออกด้วย */
   removedPerson: boolean;
   /** คนที่กลับมาอยู่ในรายชื่อ (ย้อนการรวมบุคคล) */
   restoredPeople: number;
+  /** รูปของ “แต่งให้เลย” ที่คงไว้เพราะแต่งต่อหลังจากนั้น */
+  kept: number;
 }
 
 /** บุคคลที่รายการแก้ข้อมูลพูดถึง: name = null เมื่อไม่รู้ชื่อ (ไม่อยู่แล้วและรายการไม่ได้จดชื่อไว้) */
@@ -508,14 +510,14 @@ export interface OperationPerson {
 
 /** available = ย้อนได้จากรายการ · undone = ย้อนแล้ว · unavailable = ชนิดที่ย้อนได้แต่รายการนี้ย้อนไม่ได้ตอนนี้ (เหตุผลที่ `undoBlocked`) · none = ชนิดที่ไม่มีการย้อน หรือรายการที่ไม่ได้เปลี่ยนอะไร */
 export type OperationUndo = 'available' | 'undone' | 'unavailable' | 'none';
-/** เหตุที่ย้อนไม่ได้: บันทึกก่อนรุ่นที่ย้อนได้ · บุคคลในรายการไม่อยู่แล้ว · ใบหน้าถูกแก้ต่อหลังรายการนั้น */
+/** เหตุที่ย้อนไม่ได้: บันทึกก่อนรุ่นที่ย้อนได้ · บุคคลในรายการไม่อยู่แล้ว · ใบหน้า (หรือทุกรูปของ “แต่งให้เลย”) ถูกแก้ต่อหลังรายการนั้น */
 export type OperationUndoBlocked = 'old' | 'gone' | 'edited';
 
 export interface OperationEntry {
   id: Id;
   kind: string;
   createdAt: string;
-  /** ใบหน้าที่แตะ (กิจกรรม สำหรับ relink) */
+  /** ใบหน้าที่แตะ (กิจกรรม สำหรับ relink · รูป สำหรับ auto_edit) */
   count: number;
   /** ใบหน้าที่รายการเปลี่ยนจริง = ที่การย้อนจะคืน (น้อยกว่า count เมื่อมีใบที่เป็นของคนนั้นอยู่แล้ว) */
   changed: number;
@@ -523,6 +525,9 @@ export interface OperationEntry {
   /** คนที่ถูกรวมเข้ามา หรือปลายทางของการย้ายใบหน้า (ว่าง = ไปรอตั้งชื่อ) */
   others: OperationPerson[];
   createdPerson: boolean;
+  /** กิจกรรมและ preset ของ “แต่งให้เลย” (ชนิดอื่น = null) */
+  eventTitle: string | null;
+  presetName: string | null;
   undo: OperationUndo;
   /** มีค่าเมื่อ undo = unavailable */
   undoBlocked: OperationUndoBlocked | null;
@@ -732,6 +737,20 @@ export interface EditPreset {
   source: 'user' | 'lightroom';
   /** ส่วนของ preset ที่นำเข้าไม่ได้ (แสดงตามจริง) */
   unsupported: string[];
+  /** ตัวโปรด: ใช้กับ “แต่งให้เลย” (มีได้ตัวเดียว) */
+  favorite: boolean;
+}
+
+/** “แต่งให้เลย” ของกิจกรรม (DECISIONS ข้อ 79) */
+export interface AutoEditStatus {
+  /** preset ตัวโปรด (null = ยังไม่ได้เลือก) */
+  preset: { id: Id; name: string } | null;
+  /** รูปที่ยังไม่ได้แต่งในแอป (รวมรูปที่แต่งมาจาก Lightroom ซึ่งรู้ตอนอ่านไฟล์) */
+  unedited: number;
+  /** งานล่าสุด ทั้งที่ยังทำอยู่และที่จบแล้ว */
+  job: JobSnapshot | null;
+  /** ครั้งล่าสุดที่ยังเลิกทำได้ · edited = รูปที่การเลิกทำจะคืน */
+  last: { operationId: Id; presetName: string; edited: number; createdAt: string } | null;
 }
 
 /** ค่าที่แต่งของรูปหนึ่ง (ไฟล์ต้นฉบับไม่ถูกแตะ) — DECISIONS ข้อ 17–18 */
@@ -1245,9 +1264,9 @@ export type JobState =
 export interface JobSnapshot {
   id: Id;
   /** model = ดาวน์โหลดตัววิเคราะห์ใบหน้า (counts เป็น MB) */
-  kind: 'catalog' | 'export' | 'model' | 'shrink' | 'cull';
+  kind: 'catalog' | 'export' | 'model' | 'shrink' | 'cull' | 'auto_edit';
   state: JobState;
-  /** catalog: discovery | thumbnail | done; export: copy | done; model: download | verify | done; cull: measure | done */
+  /** catalog: discovery | thumbnail | done; export: copy | done; model: download | verify | done; cull: measure | done; auto_edit: light | done */
   stage: string;
   title: string;
   eventId: Id | null;
@@ -1648,6 +1667,11 @@ export interface Commands {
   /** คืนรายการทั้งหมดหลังเปลี่ยน */
   rename_edit_preset: [{ id: Id; name: string }, EditPreset[]];
   delete_edit_preset: [{ id: Id }, EditPreset[]];
+  /** null = ไม่มีตัวโปรด */
+  set_favorite_preset: [{ id: Id | null }, EditPreset[]];
+  get_auto_edit_status: [{ eventId: Id }, AutoEditStatus];
+  /** null = ไม่มีรูปที่ยังไม่ได้แต่ง */
+  start_auto_edit: [{ eventId: Id }, JobSnapshot | null];
   import_lightroom_preset: [{ path: string }, EditPreset];
   ai_status: [Record<string, never>, AiCliStatus[]];
   /** เปิดหน้าล็อกอินในเบราว์เซอร์และรอจนเสร็จ — ผลอยู่ในเหตุการณ์ `finished` ของ `ai_events` · หยุดด้วย `ai_cancel` */

@@ -269,6 +269,7 @@ fn run_next(inner: &Inner, conn: &Connection) -> Result<bool> {
             crate::subject::run_install(&ctx, job.dedup_key.as_deref())
         }
         "model" => crate::ai::run_install(&ctx),
+        "cull" if crate::auto_edit::is_job(job.dedup_key.as_deref()) => crate::auto_edit::run(&ctx),
         "cull" => crate::cull::run(&ctx),
         other => Err(AppError::internal(format!("ไม่รู้จักชนิดงาน {other}"))),
     };
@@ -1007,8 +1008,9 @@ pub struct JobErrorItem {
     pub message: String,
 }
 
+/// งาน "แต่งให้เลย" เก็บเป็นชนิด `cull` (ชนิดในตารางมีรายชื่อตายตัว) แต่บอก UI เป็นชนิดของตัวเอง — [`crate::auto_edit`]
 const JOB_COLS: &str =
-    "id, kind, state, stage, title, event_id, total, done, failed, skipped, total_known, recovered, \
+    "id, CASE WHEN kind = 'cull' AND substr(dedup_key, 1, 10) = 'auto_edit:' THEN 'auto_edit' ELSE kind END, state, stage, title, event_id, total, done, failed, skipped, total_known, recovered, \
                         blocked_reason, created_at, started_at, finished_at, updated_at";
 
 fn job_from_row(r: &rusqlite::Row) -> rusqlite::Result<JobSnapshot> {

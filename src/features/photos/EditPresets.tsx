@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Check, FileUp, Info, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
+import { Check, FileUp, Info, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Star, Trash2, TriangleAlert } from 'lucide-react';
 import { useFolderChooser } from '@/app/FolderChooser';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
@@ -17,7 +17,9 @@ import { describeEdit, maskName } from './editSummary';
 import { IDENTITY } from './editGeometry';
 import { isPortableMask, maskIsActive } from './masks';
 
-const PRESETS_KEY = ['edit-presets'] as const;
+export const PRESETS_KEY = ['edit-presets'] as const;
+/** สถานะของ “แต่งให้เลย” · ขึ้นต้นด้วย 'photos': แต่งหรือคืนรูปที่ไหนก็ตาม จำนวนที่ปุ่มรู้ตามทัน */
+export const AUTO_EDIT_KEY = ['photos', 'auto-edit'] as const;
 const collator = new Intl.Collator('th', { numeric: true, sensitivity: 'base' });
 
 /** preset ทั้งหมด เรียงแบบพจนานุกรมไทย (สระนำ ใ ไ เ แ โ นับตามพยัญชนะ) และตัวเลขตามค่า */
@@ -27,6 +29,29 @@ export function usePresets() {
     queryFn: () => call('list_edit_presets', {}),
     select: (list) => [...list].sort((a, b) => collator.compare(a.name, b.name)),
   });
+}
+
+/** นำเข้า preset .xmp ของ Lightroom: เลือกไฟล์ → นำเข้า → `onImported` */
+export function useImportPreset(onImported: (preset: EditPreset) => void) {
+  const qc = useQueryClient();
+  const choose = useFolderChooser();
+  const importXmp = useMutation({
+    mutationFn: (path: string) => call('import_lightroom_preset', { path }),
+    onSuccess: async (preset) => {
+      await qc.invalidateQueries({ queryKey: PRESETS_KEY });
+      onImported(preset);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const start = async () => {
+    const path = await choose({
+      title: 'นำเข้า preset ของ Lightroom',
+      hint: 'เลือกไฟล์ .xmp (Lightroom Classic / Lightroom / Camera Raw) — ไฟล์เดิมไม่ถูกแตะ',
+      kind: 'preset',
+    });
+    if (path) importXmp.mutate(path);
+  };
+  return { start, isPending: importXmp.isPending };
 }
 
 /** สรุปค่าใน preset (แสง · สี · Mask ของ AI) */
@@ -51,13 +76,16 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
   // Mask ตัวคนไปกับ preset ได้ (ไม่ผูกกับรูป) · Mask ใบหน้าผูกกับใบหน้าของรูปนี้ จึงไม่เก็บ
   const subjectMasks = masks.filter((m) => isPortableMask(m) && maskIsActive(m));
   const qc = useQueryClient();
-  const choose = useFolderChooser();
   const presets = usePresets();
   const [naming, setNaming] = useState<{ mode: 'save' } | { mode: 'rename'; preset: EditPreset } | null>(null);
   const [deleting, setDeleting] = useState<EditPreset | null>(null);
   const [imported, setImported] = useState<EditPreset | null>(null);
 
-  const setList = (list: EditPreset[]) => qc.setQueryData(PRESETS_KEY, list);
+  const setList = (list: EditPreset[]) => {
+    qc.setQueryData(PRESETS_KEY, list);
+    // ตัวโปรดอาจเปลี่ยน เปลี่ยนชื่อ หรือถูกลบ: ปุ่ม “แต่งให้เลย” ต้องบอก preset ที่จะใช้จริง
+    void qc.invalidateQueries({ queryKey: AUTO_EDIT_KEY });
+  };
 
   const save = useMutation({
     mutationFn: (name: string) => call('save_edit_preset', { name, adjust, masks: subjectMasks }),
@@ -89,23 +117,17 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const importXmp = useMutation({
-    mutationFn: (path: string) => call('import_lightroom_preset', { path }),
-    onSuccess: (preset) => {
-      void qc.invalidateQueries({ queryKey: PRESETS_KEY });
-      setImported(preset);
+  const importer = useImportPreset(setImported);
+
+  // ตัวโปรดของ “แต่งให้เลย” ที่หน้ากิจกรรม (DECISIONS ข้อ 79)
+  const favorite = useMutation({
+    mutationFn: ({ id }: { id: string | null; name: string }) => call('set_favorite_preset', { id }),
+    onSuccess: (list, { id, name }) => {
+      setList(list);
+      toast.success(id ? `ปุ่ม “แต่งให้เลย” ใช้ “${name}” แล้ว` : `“${name}” ไม่ใช่ตัวโปรดแล้ว`);
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
-
-  const startImport = async () => {
-    const path = await choose({
-      title: 'นำเข้า preset ของ Lightroom',
-      hint: 'เลือกไฟล์ .xmp (Lightroom Classic / Lightroom / Camera Raw) — ไฟล์เดิมไม่ถูกแตะ',
-      kind: 'preset',
-    });
-    if (path) importXmp.mutate(path);
-  };
 
   const list = presets.data ?? [];
   const canSave = !isNeutral(adjust) || subjectMasks.length > 0;
@@ -116,7 +138,7 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
         <Button size="sm" icon={<Plus className="size-4" aria-hidden />} disabled={!canSave} onClick={() => setNaming({ mode: 'save' })} data-testid="preset-save">
           บันทึกค่าปัจจุบัน
         </Button>
-        <Button size="sm" icon={<FileUp className="size-4" aria-hidden />} busy={importXmp.isPending} onClick={() => void startImport()} data-testid="preset-import">
+        <Button size="sm" icon={<FileUp className="size-4" aria-hidden />} busy={importer.isPending} onClick={() => void importer.start()} data-testid="preset-import">
           นำเข้า .xmp
         </Button>
       </div>
@@ -154,6 +176,7 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
                 >
                   <span className="flex items-center gap-1.5">
                     <span className="truncate text-sm font-semibold text-ink">{preset.name}</span>
+                    {preset.favorite && <Star className="size-3.5 shrink-0 fill-current text-action" aria-label="ตัวโปรดของแต่งให้เลย" data-testid="preset-favorite" />}
                     {active && <Check className="size-4 shrink-0 text-action" aria-label="ใช้อยู่" />}
                   </span>
                   <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
@@ -173,6 +196,9 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
                     </IconButton>
                   </MenuTrigger>
                   <MenuContent>
+                    <MenuItem icon={<Star />} onSelect={() => favorite.mutate({ id: preset.favorite ? null : preset.id, name: preset.name })} data-testid="preset-favorite-toggle">
+                      {preset.favorite ? 'เลิกเป็นตัวโปรด' : 'ตั้งเป็นตัวโปรด'}
+                    </MenuItem>
                     <MenuItem icon={<Pencil />} onSelect={() => setNaming({ mode: 'rename', preset })}>
                       เปลี่ยนชื่อ
                     </MenuItem>

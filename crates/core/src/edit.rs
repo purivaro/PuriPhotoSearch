@@ -696,13 +696,18 @@ pub fn apply_many(
         db::bump_revision(&tx)?;
         tx.commit()?;
     }
-    for (photo_id, edit_id) in stale {
-        for kind in ["thumb", "view"] {
-            let _ = std::fs::remove_file(cache_path(&app.cache_dir, &photo_id, &edit_id, kind));
-        }
-    }
+    forget_cached(app, &stale);
     app.notify(&["photos"]);
     Ok(result)
+}
+
+/// ลบภาพที่แต่งของการแต่งที่ไม่ใช้แล้ว (รูป, `edit_id`) ออกจาก cache
+pub(crate) fn forget_cached(app: &App, edits: &[(String, String)]) {
+    for (photo_id, edit_id) in edits {
+        for kind in ["thumb", "view"] {
+            let _ = std::fs::remove_file(cache_path(&app.cache_dir, photo_id, edit_id, kind));
+        }
+    }
 }
 
 /// บันทึกการแต่งของรูปหนึ่ง (ไม่ได้แต่งอะไร = ลบการแต่ง) — ไฟล์ต้นฉบับไม่ถูกแตะ

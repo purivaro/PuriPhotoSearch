@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Info, SlidersHorizontal, TriangleAlert } from 'lucide-react';
+import { Info, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
-import { cn } from '@/lib/cn';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { Id, SelectionSpec } from '@/lib/ipc/types';
 import { IDENTITY } from './editGeometry';
-import { presetSummary, usePresets } from './EditPresets';
+import { usePresets } from './EditPresets';
+import { PresetChoices } from './PresetChoices';
 
 interface ApplyPresetDialogProps {
   open: boolean;
@@ -92,42 +92,7 @@ export function ApplyPresetDialog({ open, onOpenChange, selection, count }: Appl
         />
       ) : (
         <div className="space-y-3" data-testid="apply-preset">
-          <div role="radiogroup" aria-label="preset" className="space-y-1.5">
-            {list.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                role="radio"
-                aria-checked={chosen === p.id}
-                onClick={() => setChosen(p.id)}
-                className={cn(
-                  'flex w-full items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left',
-                  chosen === p.id ? 'border-action bg-brand-soft' : 'border-line hover:bg-sunken',
-                )}
-                data-testid="apply-preset-option"
-              >
-                <span
-                  aria-hidden
-                  className={cn('mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2', chosen === p.id ? 'border-action' : 'border-line-strong')}
-                >
-                  {chosen === p.id && <span className="size-2 rounded-full bg-action" />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate text-sm font-semibold text-ink">{p.name}</span>
-                    <span className="shrink-0 rounded bg-sunken px-1.5 py-px text-[12px] font-semibold text-muted">{p.source === 'lightroom' ? 'Lightroom' : 'ของฉัน'}</span>
-                  </span>
-                  <span className="mt-0.5 block text-[12.5px] text-muted">{presetSummary(p.adjust, p.masks)}</span>
-                  {p.unsupported.length > 0 && (
-                    <span className="mt-0.5 flex items-start gap-1 text-[12.5px] text-warn">
-                      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      นำเข้าไม่ได้: {p.unsupported.join(' · ')}
-                    </span>
-                  )}
-                </span>
-              </button>
-            ))}
-          </div>
+          <PresetChoices presets={list} chosen={chosen} onChoose={setChosen} testId="apply-preset-option" />
           <p className="flex items-start gap-1.5 text-[13px] text-muted">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
             แทนค่าแสงและสีของทุกรูปที่เลือก การตัดและหมุนของแต่ละรูปคงเดิม (Mask ตัวคนของ preset ถูกเพิ่มเข้าไป) · เก็บในแอป ไฟล์ต้นฉบับไม่ถูกแตะ ย้อนได้ด้วย “กลับเป็นภาพต้นฉบับ”

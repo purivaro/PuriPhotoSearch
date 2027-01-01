@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OperationEntry, OperationPerson } from '@/lib/ipc/types';
-import { operationTitle, undoBlockedText, undoneMessage, undoPrompt, UNKNOWN_PERSON } from './operationText';
+import { autoEditUndone, operationTitle, undoBlockedText, undoneMessage, undoPrompt, UNKNOWN_PERSON } from './operationText';
 
 const who = (name: string | null, exists = true): OperationPerson => ({ id: name ?? 'gone', name, exists });
 const entry = (kind: string, over: Partial<OperationEntry> = {}): OperationEntry => ({
@@ -12,6 +12,8 @@ const entry = (kind: string, over: Partial<OperationEntry> = {}): OperationEntry
   person: who('คุณกานต์'),
   others: [],
   createdPerson: false,
+  eventTitle: null,
+  presetName: null,
   undo: 'none',
   undoBlocked: null,
   original: null,
@@ -84,7 +86,7 @@ describe('undoPrompt', () => {
 });
 
 describe('undoneMessage', () => {
-  const result = { operationId: 'op', restored: 2, removedPerson: false, restoredPeople: 0 };
+  const result = { operationId: 'op', restored: 2, removedPerson: false, restoredPeople: 0, kept: 0 };
   it('บอกสิ่งที่กลับมาตามชนิดของรายการ', () => {
     expect(undoneMessage(entry('merge_persons'), { ...result, restored: 0, restoredPeople: 1 })).toBe('แยก 1 คนกลับออกจาก คุณกานต์ แล้ว');
     expect(undoneMessage(entry('split_faces', { others: [who('คนใหม่')] }), { ...result, removedPerson: true })).toBe('คืน 2 ใบหน้าให้ คุณกานต์ แล้ว · นำ คนใหม่ ออกจากรายชื่อ');
@@ -101,5 +103,22 @@ describe('undoBlockedText', () => {
     expect(undoBlockedText(entry('assign_faces', { undo: 'unavailable', undoBlocked: 'old' }))).toContain('ทำก่อนรุ่นที่ย้อนได้');
     expect(undoBlockedText(entry('split_faces', { undo: 'unavailable', undoBlocked: 'gone' }))).toContain('ไม่อยู่ในรายชื่อแล้ว');
     expect(undoBlockedText(entry('unassign_faces', { undo: 'unavailable', undoBlocked: 'edited' }))).toContain('ถูกแก้ต่อ');
+  });
+});
+
+describe('แต่งให้เลย', () => {
+  const run = entry('auto_edit', { person: null, count: 120, changed: 120, eventTitle: 'งานบุญ', presetName: 'สดใส', undo: 'available' });
+
+  it('บอกจำนวนรูป กิจกรรม และ preset · ถามก่อนเลิกทำว่ารูปที่แต่งต่อคงไว้', () => {
+    expect(operationTitle(run)).toBe('แต่งให้เลย 120 รูปของ “งานบุญ” ด้วย preset “สดใส”');
+    expect(undoPrompt(run)?.title).toBe('เลิกทำการแต่ง 120 รูปของ “งานบุญ”?');
+    expect(undoPrompt(run)?.effects.join(' ')).toContain('แต่งต่อเองหลังจากนั้นคงไว้');
+    expect(undoBlockedText({ ...run, undo: 'unavailable', undoBlocked: 'edited' })).toContain('ทุกรูปถูกแต่งต่อ');
+  });
+
+  it('ผลการเลิกทำบอกรูปที่คงไว้เมื่อมี', () => {
+    const result = { operationId: 'op', restored: 118, removedPerson: false, restoredPeople: 0, kept: 2 };
+    expect(undoneMessage(run, result)).toBe('เลิกทำแล้ว 118 รูปกลับเป็นยังไม่ได้แต่ง · คงไว้ 2 รูปที่แต่งต่อเอง');
+    expect(autoEditUndone({ ...result, kept: 0 })).toBe('เลิกทำแล้ว 118 รูปกลับเป็นยังไม่ได้แต่ง');
   });
 });

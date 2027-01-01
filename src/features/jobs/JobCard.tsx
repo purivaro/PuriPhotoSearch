@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { ChevronDown, CircleCheck, Download, FileText, FolderOpen, History, Minimize2, Pause, Play, RotateCcw, Sparkles, Square, TriangleAlert, Upload } from 'lucide-react';
+import { ChevronDown, CircleCheck, Download, FileText, FolderOpen, History, Minimize2, Pause, Play, RotateCcw, Sparkles, Square, TriangleAlert, Upload, WandSparkles } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
 import { ErrorState, LoadingBlock, ProgressBar, StatusBadge } from '@/components/ui/Feedback';
@@ -43,7 +43,7 @@ export function JobCard({ job, defaultExpanded = false }: { job: JobSnapshot; de
   const active = isJobActive(job);
   const processed = job.counts.done + job.counts.failed + job.counts.skipped;
   const KindIcon =
-    job.kind === 'export' ? Upload : job.kind === 'model' ? Download : job.kind === 'shrink' ? Minimize2 : job.kind === 'cull' ? Sparkles : FolderOpen;
+    job.kind === 'export' ? Upload : job.kind === 'model' ? Download : job.kind === 'shrink' ? Minimize2 : job.kind === 'cull' ? Sparkles : job.kind === 'auto_edit' ? WandSparkles : FolderOpen;
   const isModel = job.kind === 'model';
 
   return (
@@ -90,7 +90,11 @@ export function JobCard({ job, defaultExpanded = false }: { job: JobSnapshot; de
           {job.state === 'blocked' && job.blockedReason && <p className="mt-2 text-sm text-warn">{job.blockedReason}</p>}
           {/* งานสแกนค้างได้เหตุเดียว คือโฟลเดอร์ต้นทางไม่พร้อม (jobs.rs) — ชี้ไปหัวข้อวิธีแก้ */}
           {job.state === 'blocked' && job.kind === 'catalog' && <HelpLink topic="folder-missing" className="mt-1.5 flex w-fit" />}
-          {job.state === 'paused' && <p className="mt-2 text-[13.5px] text-muted">งานนี้พักไว้ จะทำต่อเมื่อกด “ทำต่อ” เท่านั้น ส่วนที่ทำสำเร็จแล้วยังใช้ได้</p>}
+          {job.state === 'paused' && (
+            <p className="mt-2 text-[13.5px] text-muted">
+              งานนี้พักไว้ จะทำต่อเมื่อกด “ทำต่อ” เท่านั้น {job.kind === 'auto_edit' ? 'ทำต่อแล้วจะคิดใหม่ตั้งแต่รูปแรก' : 'ส่วนที่ทำสำเร็จแล้วยังใช้ได้'}
+            </p>
+          )}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -149,7 +153,9 @@ export function JobCard({ job, defaultExpanded = false }: { job: JobSnapshot; de
               ? 'รูปที่ย่อเสร็จแล้วยังเป็นไฟล์ที่ย่อ (ต้นฉบับขนาดเต็มอยู่ในถังขยะ) รูปที่เหลือไม่ถูกแตะ'
               : job.kind === 'cull'
                 ? 'รูปที่ดูแล้วจะยังใช้คัดได้ รูปที่เหลือยังไม่ถูกคัด สั่งให้ AI ช่วยคัดใหม่เมื่อไรก็ทำต่อจากเดิม'
-                : 'ข้อมูลที่ทำสำเร็จแล้วจะยังอยู่ การยกเลิกงานไม่ใช่การนำกิจกรรมออกจากคลัง และรูปต้นฉบับไม่ถูกแก้ไข'
+                : job.kind === 'auto_edit'
+                  ? 'แอปบันทึกการแต่งพร้อมกันเมื่อคิดครบทุกรูป ยกเลิกตอนนี้จึงไม่มีรูปไหนเปลี่ยน กด “แต่งให้เลย” ใหม่เมื่อไรก็ได้'
+                  : 'ข้อมูลที่ทำสำเร็จแล้วจะยังอยู่ การยกเลิกงานไม่ใช่การนำกิจกรรมออกจากคลัง และรูปต้นฉบับไม่ถูกแก้ไข'
         }
         confirmLabel={isModel ? 'ยกเลิกการดาวน์โหลด' : 'ยกเลิกส่วนที่เหลือ'}
         cancelLabel={isModel ? 'ดาวน์โหลดต่อ' : 'ทำงานต่อ'}
@@ -223,7 +229,7 @@ export function JobStrip({ job }: { job: JobSnapshot }) {
         <ProgressBar value={processed} max={job.counts.total} indeterminate={!job.totalKnown && job.state === 'running'} label={`ความคืบหน้าของ ${job.title}`} />
       </div>
       <p className="shrink-0 text-[13.5px] text-muted">
-        {job.state === 'pausing' ? 'กำลังหยุดหลังรายการปัจจุบัน' : job.kind === 'model' ? 'ระหว่างนี้ใช้แอปได้ตามปกติ' : 'ใช้งานรูปที่พร้อมได้ทันที'}
+        {job.state === 'pausing' ? 'กำลังหยุดหลังรายการปัจจุบัน' : job.kind === 'model' ? 'ระหว่างนี้ใช้แอปได้ตามปกติ' : job.kind === 'auto_edit' ? 'ทุกรูปเปลี่ยนพร้อมกันเมื่อครบ' : 'ใช้งานรูปที่พร้อมได้ทันที'}
       </p>
       <Link
         to={`/activity?job=${job.id}`}

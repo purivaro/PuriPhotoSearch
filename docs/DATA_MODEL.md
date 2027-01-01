@@ -40,7 +40,7 @@ debug build ที่ตั้ง `PURI_DATA_DIR` จะใช้โฟลเด
 | | `person_reference_samples` (v2) | ภาพครอปใบหน้าตัวอย่างที่นำเข้าจากรุ่น Python + เวกเตอร์ที่สร้างใหม่; ไม่นับเป็นรูปกิจกรรม |
 | | `legacy_id_map` (v2) | ระเบียนของรุ่นเดิม → ID ใหม่ กันนำเข้าซ้ำ |
 | | `groups`, `person_groups` | กลุ่มที่ผู้ใช้ตั้ง; คนหนึ่งอยู่ได้หลายกลุ่ม |
-| | `pinned_persons`, `recent_person_views`, `ui_preferences` | ปักหมุด, เปิดล่าสุด, แท็บหน้าหลัก |
+| | `pinned_persons`, `recent_person_views`, `ui_preferences` | ปักหมุด, เปิดล่าสุด, แท็บหน้าหลัก, preset ตัวโปรดของ “แต่งให้เลย” (`favorite_preset` — DECISIONS ข้อ 79) |
 | งาน | `jobs`, `job_errors` | คิวถาวร, ตัวนับ, ข้อผิดพลาดรายไฟล์ · ชนิด `catalog` `export` `model` `shrink` และ `cull` (v12 — วัดรูปของกิจกรรมเพื่อคัด) |
 | ส่งออก | `selections`, `selection_items` | snapshot ของ "เลือกผลค้นหาทั้งหมด" |
 | | `export_runs`, `export_items` | ผลรายรูปของการส่งออกแต่ละครั้ง |
@@ -52,7 +52,7 @@ debug build ที่ตั้ง `PURI_DATA_DIR` จะใช้โฟลเด
 | | `ai_images` | ที่มาของภาพที่ผู้ช่วย AI สร้าง ผูกด้วย SHA-256 ของไฟล์: รูปต้นทาง คำสั่ง แม่แบบ AI ที่ใช้ เวลา (schema v8) — DECISIONS ข้อ 23 |
 | | `watermarks` | โลโก้ลายน้ำที่ผู้ใช้เพิ่ม (PNG ในคลัง ด้านยาวไม่เกิน 2048) · `export_runs.watermark` = ลายน้ำของงานส่งออก — DECISIONS ข้อ 16 |
 | | `shrink_runs`, `shrink_items` | ผลรายรูปของการย่อไฟล์ต้นฉบับ (สถานะ เหตุผลที่ข้าม ตำแหน่งต้นฉบับในถังขยะ) — DECISIONS ข้อ 15 |
-| บันทึก | `operations` | audit ของการแก้ใบหน้า (ยังไม่มี undo) |
+| บันทึก | `operations` | ประวัติการแก้ใบหน้าและบุคคล ย้อนได้ (DECISIONS ข้อ 59–60) และ “แต่งให้เลย” ทั้งชุด (`auto_edit`: คู่ รูป–`edit_id` ใน `summary` — ข้อ 79) |
 | | `requests` | ผลของคำสั่งที่มี request ID สำหรับตอบซ้ำเมื่อ retry |
 | view | `v_confirmed` | ใบหน้าที่ยืนยันแล้วและยังมีผล — ที่มาเดียวของจำนวนรูปของบุคคล, กิจกรรมของบุคคล และ "ปรากฏร่วมในภาพ" |
 

@@ -8,6 +8,7 @@ pub mod ai;
 pub mod api;
 pub mod assets;
 pub mod assistant;
+pub mod auto_edit;
 pub mod availability;
 pub mod backup;
 pub mod base_look;

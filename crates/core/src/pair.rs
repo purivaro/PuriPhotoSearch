@@ -526,27 +526,56 @@ pub enum RawEdit {
 /// คิดค่าเริ่มต้นของรูปคู่ไว้ก่อน โดยอ่านไฟล์ระหว่างที่ไม่ถือฐานข้อมูล (ราว 0.3 วินาทีต่อรูป ครั้งเดียว) — เรียกก่อน
 /// [`raw_edit`] จากคำสั่งของ UI · ไม่มีคู่ / คิดไว้แล้ว / ไฟล์ไม่พร้อม = ไม่ทำอะไร ([`raw_edit`] รายงานเหตุเอง)
 pub fn ensure_start(app: &crate::App, photo_id: &str) -> Result<()> {
-    let (pair, dims, jpeg_path) = {
-        let conn = app.db();
-        let Some(pair) = load(&conn, photo_id)? else { return Ok(()) };
-        if pair.start.is_some() || !pair.available {
-            return Ok(());
-        }
-        let dims: (u32, u32) = conn.query_row(
-            "SELECT r.width, r.height FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id WHERE p.id = ?1",
-            [photo_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        (pair, dims, crate::catalog::photo_path(&conn, photo_id).ok())
-    };
-    if dims.0 == 0 || dims.1 == 0 {
-        return Ok(());
+    let work = { start_work(&app.db(), photo_id)? };
+    match work.and_then(|w| w.compute()) {
+        Some(start) => start.store(&app.db(), photo_id),
+        None => Ok(()),
     }
-    let Ok(raw) = crate::media::read_file(&pair.raw_path) else { return Ok(()) };
-    let jpeg = jpeg_path.and_then(|p| crate::media::read_file(Path::new(&p)).ok());
-    let lightroom = fresh_lightroom(pair.lightroom.as_ref(), jpeg.as_deref());
-    let start = compute_start(&raw, lightroom.as_ref(), dims, jpeg.as_deref());
-    store_start(&app.db(), photo_id, &pair.raw_path, &start, lightroom.as_ref())
+}
+
+/// สิ่งที่ต้องอ่านเพื่อคิดค่าเริ่มต้นของรูปคู่ — แยกจากการคิด ให้คิดหลายรูปพร้อมกันได้โดยไม่ถือฐานข้อมูล
+pub(crate) struct StartWork {
+    pair: Pair,
+    dims: (u32, u32),
+    jpeg_path: Option<String>,
+}
+
+/// ค่าเริ่มต้นที่คิดแล้ว รอเก็บ
+pub(crate) struct ComputedStart {
+    raw_path: PathBuf,
+    start: Start,
+    lightroom: Option<Lightroom>,
+}
+
+/// None = ไม่มีอะไรให้คิด (ไม่มีคู่ / คิดไว้แล้ว / ไฟล์ไม่พร้อม / ยังไม่รู้ขนาดภาพ)
+pub(crate) fn start_work(conn: &Connection, photo_id: &str) -> Result<Option<StartWork>> {
+    let Some(pair) = load(conn, photo_id)?.filter(|p| p.start.is_none() && p.available) else { return Ok(None) };
+    let dims: (u32, u32) = conn.query_row(
+        "SELECT r.width, r.height FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id WHERE p.id = ?1",
+        [photo_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if dims.0 == 0 || dims.1 == 0 {
+        return Ok(None);
+    }
+    Ok(Some(StartWork { pair, dims, jpeg_path: crate::catalog::photo_path(conn, photo_id).ok() }))
+}
+
+impl StartWork {
+    /// None = อ่านไฟล์ RAW ไม่ได้
+    pub(crate) fn compute(&self) -> Option<ComputedStart> {
+        let raw = crate::media::read_file(&self.pair.raw_path).ok()?;
+        let jpeg = self.jpeg_path.as_ref().and_then(|p| crate::media::read_file(Path::new(p)).ok());
+        let lightroom = fresh_lightroom(self.pair.lightroom.as_ref(), jpeg.as_deref());
+        let start = compute_start(&raw, lightroom.as_ref(), self.dims, jpeg.as_deref());
+        Some(ComputedStart { raw_path: self.pair.raw_path.clone(), start, lightroom })
+    }
+}
+
+impl ComputedStart {
+    pub(crate) fn store(&self, conn: &Connection, photo_id: &str) -> Result<()> {
+        store_start(conn, photo_id, &self.raw_path, &self.start, self.lightroom.as_ref())
+    }
 }
 
 /// เก็บค่าเริ่มต้นที่คิดแล้ว · คิดใหม่เพราะวิธีคิดเปลี่ยนรุ่น ([`START_VERSION`]): ค่าแสงและสมดุลแสงขาวของการแต่งที่บันทึกไว้

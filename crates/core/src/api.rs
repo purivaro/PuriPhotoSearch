@@ -286,6 +286,19 @@ enum Command {
         parts: edit::EditParts,
     },
     ListEditPresets {},
+    /// ตั้ง preset ตัวโปรดของ “แต่งให้เลย” (DECISIONS ข้อ 79)
+    SetFavoritePreset {
+        id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    GetAutoEditStatus {
+        event_id: String,
+    },
+    /// แต่งทุกรูปที่ยังไม่ได้แต่งของกิจกรรมด้วย preset ตัวโปรด + แสงตามใบหน้า
+    #[serde(rename_all = "camelCase")]
+    StartAutoEdit {
+        event_id: String,
+    },
     SaveEditPreset {
         name: String,
         adjust: crate::adjust::Adjust,
@@ -589,6 +602,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "reset_photo_edit",
     "apply_photo_edits",
     "list_edit_presets",
+    "set_favorite_preset",
+    "get_auto_edit_status",
+    "start_auto_edit",
     "save_edit_preset",
     "rename_edit_preset",
     "delete_edit_preset",
@@ -810,6 +826,9 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         ResetPhotoEdit { photo_id } => ok(edit::reset(app, &photo_id)?),
         ApplyPhotoEdits { selection, settings, parts } => ok(edit::apply_many(app, &selection, &settings, parts)?),
         ListEditPresets {} => ok(preset::list(&app.db())?),
+        SetFavoritePreset { id } => ok(preset::set_favorite(app, id.as_deref())?),
+        GetAutoEditStatus { event_id } => ok(crate::auto_edit::status(app, &event_id)?),
+        StartAutoEdit { event_id } => ok(crate::auto_edit::start(app, &event_id)?),
         SaveEditPreset { name, adjust, masks } => ok(preset::save(app, &name, &adjust, &masks)?),
         RenameEditPreset { id, name } => ok(preset::rename(app, &id, &name)?),
         DeleteEditPreset { id } => ok(preset::delete(app, &id)?),

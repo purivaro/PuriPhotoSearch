@@ -74,6 +74,8 @@ pub struct RawInfo {
     pub shot: Shot,
     /// จุดขาว (CIE xy) ของแสงตามที่กล้องบันทึก — คิดจากสมดุลแสงขาวกับเมทริกซ์สีของกล้อง · ไม่มีข้อมูล = None
     pub white_xy: Option<[f64; 2]>,
+    /// แถบอุณหภูมิสีที่ทำให้ได้แสงขาวอัตโนมัติที่กล้องวัดไว้ตอนถ่าย แม้ผู้ใช้ตั้งค่าตายตัว (ลบ = เย็นกว่าที่ตั้ง) — None = กล้องไม่ได้บอก
+    pub auto_temperature: Option<f64>,
     /// ความโค้งของเลนส์ที่กล้องบันทึกไว้ให้แก้ (DECISIONS ข้อ 34) — None = ไม่มีข้อมูลหรือกล้องไม่ได้สั่งให้แก้
     pub lens: Option<crate::lens::Radial>,
 }
@@ -90,6 +92,16 @@ pub struct Shot {
     /// รูปแบบ EXIF `YYYY:MM:DD HH:MM:SS`
     pub date_time_original: Option<String>,
     pub offset_time_original: Option<String>,
+}
+
+impl Shot {
+    /// ความสว่างของฉากแบบ EV ที่ ISO 100 จากค่าที่กล้องใช้ถ่าย (แดดจัดราว 12–15 ในร่มราว 5–9)
+    pub fn exposure_value(&self) -> Option<f64> {
+        let ratio = |v: Option<(u32, u32)>| v.map(|(n, d)| f64::from(n) / f64::from(d)).filter(|v| *v > 0.0);
+        let (f, t) = (ratio(self.fnumber)?, ratio(self.exposure_time)?);
+        let iso = f64::from(self.iso.filter(|i| *i > 0)?);
+        Some((f * f / t * 100.0 / iso).log2())
+    }
 }
 
 fn shot_of(md: &RawMetadata) -> Shot {
@@ -116,12 +128,28 @@ impl RawInfo {
         let (w, h) = if exif.orientation >= 5 { (h, w) } else { (w, h) };
         let shot = shot_of(&md);
         let white_xy = white_of(raw, sensor.white);
-        RawInfo { width: w as u32, height: h as u32, exif, make: md.make, model: md.model, shot, white_xy, lens: None }
+        RawInfo {
+            width: w as u32,
+            height: h as u32,
+            exif,
+            make: md.make,
+            model: md.model,
+            shot,
+            white_xy,
+            auto_temperature: None,
+            lens: None,
+        }
     }
 
-    /// อ่านข้อมูลแก้เลนส์จากไบต์ของไฟล์ (ไม่ต้องถอดรหัสภาพ)
+    /// อ่านข้อมูลแก้เลนส์และแสงขาวที่กล้องวัดจากไบต์ของไฟล์ (ไม่ต้องถอดรหัสภาพ)
     fn with_lens(mut self, bytes: &[u8]) -> RawInfo {
         self.lens = crate::lens::Radial::from_raw_bytes(bytes, self.width, self.height);
+        self.auto_temperature =
+            is_a7c2(&self.make, &self.model).then(|| crate::sony::white_balance(bytes)).flatten().map(|w| {
+                // แถบคูณแดง (1 + 0.25t) น้ำเงิน (1 − 0.25t): t ที่ได้อัตราส่วนแดงต่อน้ำเงินของค่าอัตโนมัติ
+                let q = f64::from((w.auto[0] / w.shot[0]) / (w.auto[2] / w.shot[2]));
+                400.0 * (q - 1.0) / (q + 1.0)
+            });
         self
     }
 
@@ -366,6 +394,11 @@ fn superpixel(mut raw: RawImage) -> Result<(Vec<[f32; 3]>, usize, usize)> {
     Ok((out, w2, h2))
 }
 
+/// กล้องที่ตรวจข้อมูลเฉพาะของผู้ผลิตกับไฟล์จริงแล้ว (DECISIONS ข้อ 77)
+fn is_a7c2(make: &str, model: &str) -> bool {
+    (make, model) == ("Sony", "ILCE-7CM2")
+}
+
 /// วิธีอ่านค่าจากเซนเซอร์ของไฟล์หนึ่ง — กล้องที่ข้อมูลในไฟล์บอกไม่ครบใช้ค่าที่วัดจากไฟล์จริง (DECISIONS ข้อ 77)
 #[derive(Debug, PartialEq)]
 struct Sensor {
@@ -385,7 +418,7 @@ impl Sensor {
         let known = r.is_finite() && g.is_finite() && b.is_finite() && g > 0.0;
         let wb = if known { [r / g, 1.0, b / g] } else { [1.0; 3] };
         let sensor = Sensor { wb, white: wb, clip: 1.0, gain: 1.0 };
-        if (md.make.as_str(), md.model.as_str()) != ("Sony", "ILCE-7CM2") {
+        if !is_a7c2(&md.make, &md.model) {
             return sensor;
         }
         // ISO ต่ำกว่า 100: เซนเซอร์รับแสงแบบ ISO 100 แล้วกล้องลดความสว่างทีหลัง ข้อมูลในไฟล์จึงสว่างเกินตามอัตราส่วน

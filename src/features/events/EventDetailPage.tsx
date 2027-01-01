@@ -16,6 +16,7 @@ import { PeopleExportBar } from '@/features/people/PeopleExportBar';
 import { ThumbSizeSlider } from '@/features/photos/ThumbSizeSlider';
 import { EditFilterSelect, EditProgress, progressPhrase } from '@/features/photos/EditProgress';
 import { FlagFilterSelect, FlagSummary } from '@/features/photos/PhotoFlags';
+import { AutoEditButton } from '@/features/photos/AutoEdit';
 import { CullDialog } from '@/features/photos/CullDialog';
 import { PhotoResults } from '@/features/photos/PhotoResults';
 import { parseEditFilter, parseFlagFilter } from '@/features/search/searchParams';
@@ -430,6 +431,7 @@ function PhotosTab({
             AI ช่วยคัด
           </Button>
           <CullDialog eventId={event.id} open={cullOpen} onOpenChange={setCullOpen} onShowPicked={() => onFiltersChange({ fl: 'picked' })} />
+          <AutoEditButton key={event.id} eventId={event.id} />
           {/* การเรียงและขนาดภาพเป็นเรื่องการแสดงผล ไม่ใช่ตัวกรอง: ชิดขวาของแถว */}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <Select value={sort} onChange={(e) => setSort(e.target.value as SearchParams['sort'])} aria-label="เรียงรูปตาม">

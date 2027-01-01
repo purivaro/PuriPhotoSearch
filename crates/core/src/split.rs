@@ -11,7 +11,7 @@
 use crate::catalog::PersonRef;
 use crate::error::{AppError, Result};
 use crate::import::{remember, replay};
-use crate::{db, faces, people, review, util, App};
+use crate::{db, edit, faces, people, review, util, App};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -19,7 +19,7 @@ use std::collections::HashSet;
 /// ใบหน้าที่ย้ายได้ต่อครั้ง และรูปที่ส่งมาดูตัวอย่างได้ต่อครั้ง
 const MAX_FACES: usize = 500;
 const KIND: &str = "split_faces";
-const UNDO_KIND: &str = "undo_operation";
+pub(crate) const UNDO_KIND: &str = "undo_operation";
 
 /// ปลายทางของใบหน้าที่แยกออก
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -351,6 +351,9 @@ pub struct UndoResult {
     /// คนที่กลับมาอยู่ในรายชื่อเมื่อย้อนการรวมบุคคล (0 สำหรับรายการชนิดอื่น)
     #[serde(default)]
     pub restored_people: usize,
+    /// รูปของ “แต่งให้เลย” ที่คงไว้เพราะผู้ใช้แต่งต่อหลังจากนั้น (0 สำหรับรายการชนิดอื่น)
+    #[serde(default)]
+    pub kept: usize,
 }
 
 fn person_exists(conn: &Connection, id: &str) -> Result<bool> {
@@ -358,11 +361,12 @@ fn person_exists(conn: &Connection, id: &str) -> Result<bool> {
 }
 
 /// ย้อนรายการที่บันทึกไว้: การแยกใบหน้า (`split_faces`) · การรวมบุคคล (`merge_persons` — กติกาอยู่ที่ [`people::undo_merge`]) ·
-/// การแก้ใบหน้า (`assign_faces` `unassign_faces` `ignore_faces` — [`faces::undo_edit`])
+/// การแก้ใบหน้า (`assign_faces` `unassign_faces` `ignore_faces` — [`faces::undo_edit`]) ·
+/// แต่งให้เลย (`auto_edit` — [`crate::auto_edit::undo`] รูปที่แต่งต่อแล้วคงไว้)
 ///
 /// ย้อนไม่ได้ตอบ `VERSION_CONFLICT` และไม่เปลี่ยนอะไร (ไม่ย้อนครึ่งชุด) · ย้อนซ้ำได้ผลเดิม
 pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
-    let (result, merge) = {
+    let (result, merge, edits) = {
         let mut conn = app.db();
         let tx = conn.transaction()?;
         let (kind, summary): (String, String) = tx
@@ -373,7 +377,8 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
             .ok_or_else(|| AppError::not_found("รายการที่จะย้อน"))?;
         let merge = kind == people::MERGE_KIND;
         let face_edit = faces::undoable_kind(&kind);
-        if kind != KIND && !merge && !face_edit {
+        let auto_edit = kind == crate::auto_edit::KIND;
+        if kind != KIND && !merge && !face_edit && !auto_edit {
             return Err(AppError::invalid("รายการนี้ย้อนจากที่นี่ไม่ได้"));
         }
         let done: Option<String> = tx
@@ -388,12 +393,24 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
         }
         let undo_op = util::new_id();
         let now = util::now();
-        let result = if merge {
+        let mut edits = vec![];
+        let result = if auto_edit {
+            let kept;
+            (edits, kept) = crate::auto_edit::undo(&tx, &summary)?;
+            UndoResult {
+                operation_id: operation_id.to_string(),
+                restored: edits.len(),
+                removed_person: false,
+                restored_people: 0,
+                kept,
+            }
+        } else if merge {
             UndoResult {
                 operation_id: operation_id.to_string(),
                 restored: 0,
                 removed_person: false,
                 restored_people: people::undo_merge(&tx, operation_id, &summary)?,
+                kept: 0,
             }
         } else if face_edit {
             faces::undo_edit(&tx, &kind, operation_id, &summary, &undo_op, &now)?
@@ -404,11 +421,14 @@ pub fn undo(app: &App, operation_id: &str) -> Result<UndoResult> {
             "INSERT INTO operations(id, kind, summary, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![undo_op, UNDO_KIND, serde_json::to_string(&result).map_err(AppError::internal)?, now],
         )?;
-        db::bump_decision(&tx)?;
+        if !auto_edit {
+            db::bump_decision(&tx)?;
+        }
         db::bump_revision(&tx)?;
         tx.commit()?;
-        (result, merge)
+        (result, merge, edits)
     };
+    edit::forget_cached(app, &edits);
     if merge {
         // ใบหน้าตัวอย่างกลับไปหาเจ้าของเดิม: ผลจับคู่ต้องคิดใหม่
         app.worker.wake();
@@ -542,5 +562,6 @@ fn undo_split(tx: &Connection, operation_id: &str, summary: &str, undo_op: &str,
         restored: record.face_ids.len(),
         removed_person,
         restored_people: 0,
+        kept: 0,
     })
 }
