@@ -1587,10 +1587,8 @@
       // แต่งรูปนี้แล้วให้อีกรูปเหมือนกัน: บันทึกรูปนี้ก่อนเอง ไม่ออกจากหน้าแต่งภาพ
       await click(tid('viewer-edit'), 'แต่งภาพ');
       const editor = await see('photo-editor');
-      await waitFor(() => !tid('editor-before').disabled || tid('editor-exposure') || tid('editor-tab-light'), 'หน้าแต่งภาพพร้อม');
-      press('Equal', '=');
-      press('Equal', '=');
-      await waitFor(() => tid('editor-keyed') && text(tid('editor-keyed')).includes('0.20'), 'ค่าแสง +0.20');
+      if (!tid('editor-exposure')) await click(tid('editor-tab-light'), 'แท็บแสงและสี');
+      await type(await see('editor-exposure'), '0.2');
       clickWith(film(rejectedId, editor), mod);
       await pickedCount(2, editor);
       await click(tid('film-match-edit', editor), 'แต่งเหมือนรูปนี้');
