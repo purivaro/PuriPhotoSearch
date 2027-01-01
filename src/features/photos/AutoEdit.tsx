@@ -12,11 +12,10 @@ import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { AutoEditStatus, Id, JobSnapshot } from '@/lib/ipc/types';
 import { isJobActive, qk } from '@/lib/queries';
-import { PRESETS_KEY, useImportPreset, usePresets } from './EditPresets';
+import { AUTO_EDIT_KEY, PRESETS_KEY, useImportPreset, usePresets } from './EditPresets';
 import { PresetChoices } from './PresetChoices';
 
-/** ขึ้นต้นด้วย 'photos': แต่งหรือคืนรูปที่ไหนก็ตาม จำนวนที่ปุ่มรู้ตามทัน */
-const statusKey = (eventId: Id) => ['photos', 'auto-edit', eventId] as const;
+const statusKey = (eventId: Id) => [...AUTO_EDIT_KEY, eventId] as const;
 
 /** ข้อความบนปุ่ม */
 function buttonLabel(job: JobSnapshot | null): string {
@@ -213,7 +212,9 @@ function FavoritePresetDialog({
     if (!mode) return;
     setShown(mode);
     setPicked(current);
-  }, [mode, current]);
+    // preset อาจเพิ่มหรือลบจากที่อื่นหลังเปิดหน้ากิจกรรม
+    void qc.invalidateQueries({ queryKey: PRESETS_KEY });
+  }, [mode, current, qc]);
   const chosen = list.find((p) => p.id === picked)?.id ?? null;
 
   const importer = useImportPreset((preset) => setPicked(preset.id));

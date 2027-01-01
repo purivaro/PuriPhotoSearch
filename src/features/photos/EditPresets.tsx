@@ -18,6 +18,8 @@ import { IDENTITY } from './editGeometry';
 import { isPortableMask, maskIsActive } from './masks';
 
 export const PRESETS_KEY = ['edit-presets'] as const;
+/** สถานะของ “แต่งให้เลย” · ขึ้นต้นด้วย 'photos': แต่งหรือคืนรูปที่ไหนก็ตาม จำนวนที่ปุ่มรู้ตามทัน */
+export const AUTO_EDIT_KEY = ['photos', 'auto-edit'] as const;
 const collator = new Intl.Collator('th', { numeric: true, sensitivity: 'base' });
 
 /** preset ทั้งหมด เรียงแบบพจนานุกรมไทย (สระนำ ใ ไ เ แ โ นับตามพยัญชนะ) และตัวเลขตามค่า */
@@ -79,7 +81,11 @@ export function EditPresets({ adjust, masks, onApply, onPreview }: EditPresetsPr
   const [deleting, setDeleting] = useState<EditPreset | null>(null);
   const [imported, setImported] = useState<EditPreset | null>(null);
 
-  const setList = (list: EditPreset[]) => qc.setQueryData(PRESETS_KEY, list);
+  const setList = (list: EditPreset[]) => {
+    qc.setQueryData(PRESETS_KEY, list);
+    // ตัวโปรดอาจเปลี่ยน เปลี่ยนชื่อ หรือถูกลบ: ปุ่ม “แต่งให้เลย” ต้องบอก preset ที่จะใช้จริง
+    void qc.invalidateQueries({ queryKey: AUTO_EDIT_KEY });
+  };
 
   const save = useMutation({
     mutationFn: (name: string) => call('save_edit_preset', { name, adjust, masks: subjectMasks }),
