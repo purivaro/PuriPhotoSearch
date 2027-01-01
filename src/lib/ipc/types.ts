@@ -441,6 +441,8 @@ export interface CullPreview {
   levels: CullLevelCount[];
   /** ผลของระดับที่ขอ เฉพาะรูปที่ผู้ใช้ยังไม่ได้คัดเอง */
   decisions: CullDecision[];
+  /** ชื่อไฟล์ของทุกรูปในกิจกรรม */
+  filenames: Record<Id, string>;
   unmeasured: number;
   userFlagged: number;
 }

@@ -12,13 +12,11 @@ export function toggled(changes: ReadonlyMap<Id, boolean>, id: Id, ai: boolean):
 /** จำนวนที่เก็บหลังรวมรูปที่กดเปลี่ยนเอง และจำนวนรูปที่เปลี่ยน */
 export function withChanges(decisions: CullDecision[], changes: ReadonlyMap<Id, boolean>) {
   let keep = 0;
-  let changed = 0;
   for (const d of decisions) {
-    const own = changes.get(d.photoId);
-    if (own ?? d.flag === 'pick') keep += 1;
-    if (own !== undefined) changed += 1;
+    if (changes.get(d.photoId) ?? d.flag === 'pick') keep += 1;
   }
-  return { keep, changed };
+  // รูปที่คัดเองไว้ก่อนแล้วไม่อยู่ใน decisions แต่กดเปลี่ยนในหน้าต่างนี้ได้ (เป็นตัวแทนของช่วง) จึงนับจากที่กดจริง
+  return { keep, changed: changes.size };
 }
 
 /** ช่วงที่ถ่ายต่อเนื่อง (ใบที่เก็บ + ใบที่ไม่เอาเพราะซ้ำหรือตาหลับ) และรูปที่เบลอ */
@@ -33,7 +31,7 @@ export function grouped(decisions: CullDecision[]) {
   // เรียงช่วงตามลำดับรูปที่เก็บ (decisions เรียงตามเวลาถ่ายแล้ว)
   const order = new Map(decisions.map((d, i) => [d.photoId, i]));
   const groups = [...dupes.entries()]
-    .map(([keep, others]) => ({ keep, others }))
+    .map(([keep, others]) => ({ keep, own: !order.has(keep), others }))
     .sort((a, b) => (order.get(a.keep) ?? 0) - (order.get(b.keep) ?? 0));
   return { groups, blurry };
 }
@@ -42,6 +40,8 @@ export function grouped(decisions: CullDecision[]) {
 export interface CullPhoto {
   id: Id;
   ai: boolean;
+  /** ผู้ใช้เลือกไว้เองก่อนแล้ว (ไม่ใช่ผลของ AI) */
+  own?: boolean;
   eyesShut: boolean;
 }
 
@@ -55,7 +55,7 @@ export interface CullSet {
 export function setsOf({ groups, blurry }: ReturnType<typeof grouped>): CullSet[] {
   const sets: CullSet[] = groups.map((g) => ({
     kind: 'similar',
-    photos: [{ id: g.keep, ai: true, eyesShut: false }, ...g.others.map((o) => ({ ...o, ai: false }))],
+    photos: [{ id: g.keep, ai: true, own: g.own, eyesShut: false }, ...g.others.map((o) => ({ ...o, ai: false }))],
   }));
   if (blurry.length > 0) sets.push({ kind: 'blurry', photos: blurry.map((id) => ({ id, ai: false, eyesShut: false })) });
   return sets;

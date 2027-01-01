@@ -11,6 +11,7 @@ const GAP = 10;
 
 interface CullCompareProps {
   sets: CullSet[];
+  filenames: Record<Id, string>;
   index: number;
   /** ไปชุดที่มีรูปนี้ */
   onGo: (photoId: Id) => void;
@@ -22,7 +23,7 @@ interface CullCompareProps {
  * มุมมองเทียบรูปใหญ่ทีละชุด: ใบที่ตรึงอยู่ซ้ายสุด ใบที่เหลือเลื่อนซ้ายขวามาเทียบ (ล้อเมาส์ก็ได้) เก็บได้หลายใบต่อชุด
  * แถวล่างเป็นภาพย่อของทุกชุด กดเพื่อข้ามไป
  */
-export function CullCompare({ sets, index, onGo, changes, onToggle }: CullCompareProps) {
+export function CullCompare({ sets, filenames, index, onGo, changes, onToggle }: CullCompareProps) {
   const set = sets[index] as CullSet;
   const root = useRef<HTMLDivElement>(null);
   // ใบที่ผู้ใช้ตรึงเองของแต่ละชุด (คีย์ = ใบแรกของชุด) — ไม่ได้ตรึงเอง = ใบที่ AI เก็บ
@@ -49,8 +50,8 @@ export function CullCompare({ sets, index, onGo, changes, onToggle }: CullCompar
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     const target = e.target as HTMLElement | null;
-    // ช่องเลือกและแท็บใช้ลูกศรของตัวเอง · กล่องยืนยันที่เปิดซ้อนอยู่ไม่ใช่ของมุมมองนี้
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || target?.closest('select, input, [role="tablist"], [role="alertdialog"]')) return;
+    // ช่องเลือกใช้ลูกศรของตัวเอง (แท็บรับเฉพาะ ← → และกันไว้เองแล้ว) · กล่องยืนยันที่เปิดซ้อนอยู่ไม่ใช่ของมุมมองนี้
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || target?.closest('select, input, [role="alertdialog"]')) return;
     const list = buttons();
     const at = list.indexOf(document.activeElement as HTMLButtonElement);
     if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') show(list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + (e.code === 'ArrowRight' ? 1 : -1)))]);
@@ -81,13 +82,15 @@ export function CullCompare({ sets, index, onGo, changes, onToggle }: CullCompar
             เก็บ {formatCount(kept)} จาก {formatCount(set.photos.length)} รูป
           </span>
         </p>
-        <p className="text-[13px] text-muted">กดที่รูปเพื่อเก็บหรือไม่เอา เก็บหลายใบก็ได้ · ← → เลือกรูป · เลข 1–9 เก็บ/ไม่เอา · ↑ ↓ เปลี่ยนชุด</p>
+        <p className="text-[13px] text-muted">กดที่รูปเพื่อเก็บหรือไม่เอา เก็บหลายใบก็ได้ · ← → เลือกรูป · เลข 1–9 เก็บ/ไม่เอา</p>
         <div className="ml-auto flex gap-2">
-          <Button size="sm" icon={<ChevronLeft className="size-4" aria-hidden />} disabled={index === 0} onClick={() => go(index - 1)} data-testid="cull-set-prev">
+          <Button size="sm" icon={<ChevronLeft className="size-4" aria-hidden />} disabled={index === 0} onClick={() => go(index - 1)} aria-keyshortcuts="ArrowUp PageUp" data-testid="cull-set-prev">
             ชุดก่อน
+            <Key>↑</Key>
           </Button>
-          <Button size="sm" variant="outline" disabled={index >= sets.length - 1} onClick={() => go(index + 1)} data-testid="cull-set-next">
+          <Button size="sm" variant="outline" disabled={index >= sets.length - 1} onClick={() => go(index + 1)} aria-keyshortcuts="ArrowDown PageDown" data-testid="cull-set-next">
             ชุดถัดไป
+            <Key>↓</Key>
             <ChevronRight className="size-4" aria-hidden />
           </Button>
         </div>
@@ -96,6 +99,7 @@ export function CullCompare({ sets, index, onGo, changes, onToggle }: CullCompar
       <Stage
         key={setKey}
         photos={set.photos}
+        filenames={filenames}
         pinned={pinned}
         blurry={set.kind === 'blurry'}
         onPin={(id) => setPins((prev) => new Map(prev).set(setKey, id))}
@@ -107,8 +111,18 @@ export function CullCompare({ sets, index, onGo, changes, onToggle }: CullCompar
   );
 }
 
+/** แป้นลัดบนปุ่ม */
+function Key({ children }: { children: string }) {
+  return (
+    <kbd className="rounded-md border border-line bg-sunken px-1.5 font-sans text-[12px] font-semibold text-muted" aria-hidden>
+      {children}
+    </kbd>
+  );
+}
+
 interface StageProps {
   photos: CullPhoto[];
+  filenames: Record<Id, string>;
   pinned: CullPhoto | undefined;
   blurry: boolean;
   onPin: (id: Id) => void;
@@ -116,7 +130,7 @@ interface StageProps {
   onToggle: (id: Id, ai: boolean) => void;
 }
 
-function Stage({ photos, pinned, blurry, onPin, changes, onToggle }: StageProps) {
+function Stage({ photos, filenames, pinned, blurry, onPin, changes, onToggle }: StageProps) {
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -141,7 +155,7 @@ function Stage({ photos, pinned, blurry, onPin, changes, onToggle }: StageProps)
   }, []);
 
   // ความสูงของภาพ = พื้นที่ทั้งหมดลบแถบชื่อใต้ภาพ
-  const columns = columnsFor(size.w, size.h - 44, aspect, photos.length);
+  const columns = columnsFor(size.w, size.h - 48, aspect, photos.length);
   const overflow = photos.length > columns;
   const slot = (size.w - GAP * (columns - 1)) / columns;
   // มีรูปล้นออกไป: แคบลงเล็กน้อยให้เห็นขอบของใบถัดไป จะได้รู้ว่าเลื่อนได้
@@ -170,6 +184,7 @@ function Stage({ photos, pinned, blurry, onPin, changes, onToggle }: StageProps)
     <BigPhoto
       key={p.id}
       photo={p}
+      filename={filenames[p.id] ?? ''}
       // เลขประจำรูปในชุด: ตรึงใบอื่นแล้วเลขไม่เปลี่ยน
       number={photos.indexOf(p) + 1}
       width={width}
@@ -226,6 +241,7 @@ function Slide({ side, onClick }: { side: 'left' | 'right'; onClick: () => void 
 
 interface BigPhotoProps {
   photo: CullPhoto;
+  filename: string;
   number: number;
   width: number;
   blurry: boolean;
@@ -238,9 +254,9 @@ interface BigPhotoProps {
   onAspect?: (aspect: number) => void;
 }
 
-function BigPhoto({ photo, number, width, blurry, pin, onPin, keep, changed, onToggle, onAspect }: BigPhotoProps) {
+function BigPhoto({ photo, filename, number, width, blurry, pin, onPin, keep, changed, onToggle, onAspect }: BigPhotoProps) {
   const [sharp, setSharp] = useState<'loading' | 'ready' | 'failed'>('loading');
-  const notes = [photo.ai && 'AI แนะนำ', photo.eyesShut && 'ตาหลับ', blurry && 'เบลอ', changed && 'เปลี่ยนเอง', sharp === 'failed' && 'เปิดไฟล์เต็มไม่ได้'].filter(Boolean).join(' · ');
+  const notes = [photo.ai && (photo.own ? 'เลือกเองไว้' : 'AI แนะนำ'), photo.eyesShut && 'ตาหลับ', blurry && 'เบลอ', changed && 'เปลี่ยนเอง', sharp === 'failed' && 'เปิดไฟล์เต็มไม่ได้'].filter(Boolean).join(' · ');
   return (
     <div className={cn('flex h-full shrink-0 flex-col overflow-hidden rounded-xl border-2 bg-sunken', keep ? 'border-ok' : 'border-line')} style={{ width }}>
       <button
@@ -249,7 +265,7 @@ function BigPhoto({ photo, number, width, blurry, pin, onPin, keep, changed, onT
         data-photo-id={photo.id}
         data-testid={keep ? 'cull-big-keep' : 'cull-big-drop'}
         aria-pressed={keep}
-        aria-label={`รูปที่ ${number} ${keep ? 'เก็บ' : 'ไม่เอา'}${notes ? ` (${notes})` : ''}`}
+        aria-label={`รูปที่ ${number} ${filename} ${keep ? 'เก็บ' : 'ไม่เอา'}${notes ? ` (${notes})` : ''}`}
         title={keep ? 'กดเพื่อไม่เอารูปนี้' : 'กดเพื่อเก็บรูปนี้'}
         onClick={onToggle}
         className="relative min-h-0 w-full flex-1 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-action"
@@ -274,12 +290,18 @@ function BigPhoto({ photo, number, width, blurry, pin, onPin, keep, changed, onT
           className={cn('absolute inset-0 size-full object-contain', sharp !== 'ready' && 'opacity-0')}
         />
       </button>
-      <div className="flex h-10 shrink-0 items-center gap-2 px-2.5 text-[13px]">
+      <div className="flex h-11 shrink-0 items-center gap-2 px-2.5 text-[13px]">
         <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-white', keep ? 'bg-ok' : 'bg-black/65')}>
           {keep ? <Check className="size-3.5" aria-hidden /> : <Ban className="size-3.5" aria-hidden />}
           {number} {keep ? 'เก็บ' : 'ไม่เอา'}
         </span>
-        <span className={cn('min-w-0 truncate', photo.eyesShut ? 'font-semibold text-warn' : 'text-muted')}>{notes}</span>
+        {/* สองบรรทัด: คอลัมน์แคบก็ยังเห็นทั้งชื่อไฟล์และเหตุผล (เช่น ตาหลับ) */}
+        <span className="flex min-w-0 flex-col leading-[18px]">
+          <span className="truncate text-ink" title={filename} data-testid="cull-filename">
+            {filename}
+          </span>
+          {notes && <span className={cn('truncate text-[12px]', photo.eyesShut ? 'font-semibold text-warn' : 'text-muted')}>{notes}</span>}
+        </span>
         {pin === 'pinned' && (
           <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-muted" data-testid="cull-pinned">
             <Pin className="size-3.5" fill="currentColor" aria-hidden /> ตรึงอยู่

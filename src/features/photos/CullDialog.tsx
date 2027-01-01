@@ -277,6 +277,7 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
   // ชุดที่ดูอยู่ในมุมมองเทียบ จำด้วยรูป ไม่ใช่ลำดับ: เลื่อนระดับแล้วชุดเปลี่ยนจำนวน ยังอยู่ที่รูปเดิม
   const [at, setAt] = useState<Id | null>(null);
   const last = useRef(0);
+  const levelByPointer = useRef(false);
   const index = setIndex(sets, at, last.current);
   useEffect(() => {
     last.current = index;
@@ -331,7 +332,17 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
           <label className="flex items-center gap-2 text-sm font-semibold text-ink">
             ระดับการคัด
             <span className="w-52">
-              <Select value={level} onChange={(e) => onLevel(Number(e.target.value))} data-testid="cull-level-select">
+              <Select
+                value={level}
+                onPointerDown={() => (levelByPointer.current = true)}
+                onKeyDown={() => (levelByPointer.current = false)}
+                onChange={(e) => {
+                  onLevel(Number(e.target.value));
+                  // เลือกด้วยเมาส์แล้วคืนแป้นลูกศรให้การเปลี่ยนชุด · เลือกด้วยแป้นพิมพ์ยังอยู่ที่ช่องนี้
+                  if (levelByPointer.current) e.target.blur();
+                }}
+                data-testid="cull-level-select"
+              >
                 {CULL_LEVELS.map((l) => (
                   <option key={l.level} value={l.level}>
                     {l.label} (เก็บ {formatCount(preview.levels.find((x) => x.level === l.level)?.keep ?? 0)})
@@ -344,7 +355,7 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
         </div>
         {notice}
         {nothing}
-        {sets.length > 0 && <CullCompare sets={sets} index={index} onGo={setAt} changes={changes} onToggle={onToggle} />}
+        {sets.length > 0 && <CullCompare sets={sets} filenames={preview.filenames} index={index} onGo={setAt} changes={changes} onToggle={onToggle} />}
       </div>
     );
   }

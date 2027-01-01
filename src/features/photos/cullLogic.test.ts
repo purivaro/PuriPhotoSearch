@@ -28,10 +28,15 @@ describe('กดเปลี่ยนผลการคัดเอง', () => {
 });
 
 describe('จัดกลุ่มผลการคัดสำหรับแสดง', () => {
+  it('ใบที่ผู้ใช้เลือกไว้ก่อนเป็นตัวแทนของช่วง (ไม่อยู่ในผลของ AI) ไม่เรียกว่า AI แนะนำ', () => {
+    const { groups } = grouped([{ photoId: 'x2', flag: 'reject', reason: { kind: 'duplicate', of: 'x1' } }]);
+    expect(groups).toEqual([{ keep: 'x1', own: true, others: [{ id: 'x2', eyesShut: false }] }]);
+    expect(setsOf({ groups, blurry: [] })[0]?.photos[0]).toMatchObject({ id: 'x1', ai: true, own: true });
+  });
   it('รูปที่ตาหลับอยู่ในช่วงเดียวกับใบที่เก็บ พร้อมเหตุผล — ไม่มีรูปที่ไม่เอาหายจากหน้าต่าง', () => {
     const withEyes: CullDecision[] = [...decisions, { photoId: 'd', flag: 'reject', reason: { kind: 'eyes', of: 'a' } }];
     const { groups, blurry } = grouped(withEyes);
-    expect(groups).toEqual([{ keep: 'a', others: [{ id: 'b', eyesShut: false }, { id: 'd', eyesShut: true }] }]);
+    expect(groups).toEqual([{ keep: 'a', own: false, others: [{ id: 'b', eyesShut: false }, { id: 'd', eyesShut: true }] }]);
     expect(blurry).toEqual(['c']);
     expect(groups.flatMap((g) => g.others).length + blurry.length).toBe(withEyes.filter((d) => d.flag === 'reject').length);
   });

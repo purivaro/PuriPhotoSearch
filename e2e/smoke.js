@@ -1749,6 +1749,8 @@
       const big = (n) => tid('cull-stage').querySelector(`[data-cull-photo="${n}"]`);
       await waitFor(() => big(1)?.querySelector('img[data-sharp="ready"]'), 'ภาพใหญ่ใบแรกโหลดเสร็จ');
       expect(tid('cull-pinned') && big(1).getAttribute('aria-pressed') === 'true', 'ใบที่ AI เก็บตรึงอยู่ซ้ายสุด');
+      const named = tids('cull-filename').map(text);
+      expect(named.length === 5 && new Set(named).size === 5 && named.every((n) => /^IMG_040[1-5]\.jpg$/.test(n)), `ชื่อไฟล์ใต้รูปใหญ่ (ได้ ${named})`);
       // ล้อเมาส์บนใบที่ตรึง = ใบที่เหลือเลื่อนซ้ายขวา ใบที่ตรึงอยู่กับที่
       const scroller = tid('cull-scroller');
       expect(scroller.scrollWidth > scroller.clientWidth, 'มีรูปล้นออกไปให้เลื่อน');
@@ -1762,6 +1764,9 @@
       await keeps(2);
       document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit3', key: '3', bubbles: true, cancelable: true }));
       await keeps(3);
+      // ไม่มีชุดถัดไป: ↓ อยู่ที่เดิม ไม่พัง
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowDown', key: 'ArrowDown', bubbles: true, cancelable: true }));
+      expect(text(tid('cull-set-title')).includes('ชุดที่ 1 จาก 1'), 'ชุดเดียว ไม่เลื่อนไปไหน');
       // ตรึงใบอื่น: ขึ้นมาซ้ายสุด เลขประจำรูปไม่เปลี่ยน
       const pinId = big(4).dataset.photoId;
       await click(tid('cull-pin', big(4).parentElement), 'ตรึงใบที่ 4');
