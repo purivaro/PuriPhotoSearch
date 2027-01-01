@@ -41,9 +41,8 @@ function kindIcon(kind: string) {
 }
 
 /** S19 แท็บ "การแก้ข้อมูล": สิ่งที่แก้กับใบหน้าและบุคคล (และ “แต่งให้เลย” ทั้งชุด) ใหม่ไปเก่า — ย้อนการแก้ใบหน้า การย้ายใบหน้า และการรวมบุคคลได้จากที่นี่ (DECISIONS ข้อ 59–60) */
-export function EditHistory() {
+export function EditHistory({ undoableOnly, onUndoableOnlyChange: setUndoableOnly }: { undoableOnly: boolean; onUndoableOnlyChange: (on: boolean) => void }) {
   const qc = useQueryClient();
-  const [undoableOnly, setUndoableOnly] = useState(false);
   // รายการที่ถามค้างไว้แม้หน้าต่างปิดแล้ว ให้ข้อความไม่หายระหว่างหน้าต่างเลื่อนปิด
   const [asking, setAsking] = useState<OperationEntry | null>(null);
   const [confirming, setConfirming] = useState(false);

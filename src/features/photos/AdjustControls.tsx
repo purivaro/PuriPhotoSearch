@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Tabs } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
+import { useRemembered } from '@/lib/useRemembered';
 import type { Levels, Wheel } from '@/lib/ipc/types';
 import {
   GRADING_NEUTRAL,
@@ -83,16 +84,18 @@ export function SliderRow({ id, label, value, min, max, step, ends, format, defa
   );
 }
 
-/** หัวข้อที่พับได้ — เปิดเองเมื่อส่วนนั้นมีค่าที่ปรับไว้ */
+/** หัวข้อที่พับได้ — เปิดเองเมื่อส่วนนั้นมีค่าที่ปรับไว้ จนกว่าจะเคยกดเปิด/พับเอง แล้วใช้ตามนั้นกับทุกรูป */
 function Collapsible({ title, active, onReset, children, testId }: { title: string; active: boolean; onReset: () => void; children: ReactNode; testId: string }) {
-  const [open, setOpen] = useState(active);
+  const [choice, setChoice] = useRemembered<'auto' | 'open' | 'closed'>(`section.${testId}`, 'auto');
+  const [auto] = useState(active);
+  const open = choice === 'auto' ? auto : choice === 'open';
   return (
     <section className="rounded-xl border border-line">
       <div className="flex items-center gap-1 pr-2">
         <button
           type="button"
           aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => setChoice(open ? 'closed' : 'open')}
           className="flex min-h-10 flex-1 items-center gap-1.5 rounded-xl px-3 text-left text-sm font-semibold text-ink"
           data-testid={`${testId}-toggle`}
         >
@@ -118,6 +121,8 @@ const CHANNELS: { value: Channel; label: string; color: string }[] = [
   { value: 'green', label: 'เขียว', color: '#3fa34d' },
   { value: 'blue', label: 'น้ำเงิน', color: '#3b6fd8' },
 ];
+
+const isChannel = (v: Channel) => CHANNELS.some((c) => c.value === v);
 
 /** ฮิสโตแกรมของภาพที่แสดง (หลังแต่ง) — ช่องแดง เขียว น้ำเงินซ้อนกัน แบบ Lightroom */
 export function HistogramView({ data }: { data: Histogram | null }) {
@@ -147,7 +152,7 @@ const LEVEL_KEYS: Record<Channel, 'levels' | 'levelsRed' | 'levelsGreen' | 'leve
 
 /** Levels แบบ Photoshop: รวมทุกช่อง หรือแยกช่องแดง/เขียว/น้ำเงิน */
 export function LevelsPanel({ adjust, onChange }: { adjust: Adjust; onChange: (patch: Partial<Adjust>) => void }) {
-  const [channel, setChannel] = useState<Channel>('rgb');
+  const [channel, setChannel] = useRemembered<Channel>('editor.levels', 'rgb', isChannel);
   const key = LEVEL_KEYS[channel];
   const l = adjust[key];
   const set = (patch: Partial<Levels>) => onChange({ [key]: { ...l, ...patch } });
@@ -375,7 +380,7 @@ function CurveEditor({ points, color, onChange }: { points: [number, number][]; 
 }
 
 export function ToneCurvePanel({ adjust, onChange }: { adjust: Adjust; onChange: (patch: Partial<Adjust>) => void }) {
-  const [channel, setChannel] = useState<Channel>('rgb');
+  const [channel, setChannel] = useRemembered<Channel>('editor.curve', 'rgb', isChannel);
   const key = CURVE_KEYS[channel];
   const reset = () => onChange({ parametric: NEUTRAL.parametric, parametricSplit: null, curve: [], curveRed: [], curveGreen: [], curveBlue: [] });
   const point = adjust[key].length >= 2 ? adjust[key] : STRAIGHT;
@@ -414,7 +419,7 @@ export function ToneCurvePanel({ adjust, onChange }: { adjust: Adjust; onChange:
 type HslMode = 'hue' | 'sat' | 'lum';
 
 export function HslPanel({ adjust, onChange }: { adjust: Adjust; onChange: (patch: Partial<Adjust>) => void }) {
-  const [mode, setMode] = useState<HslMode>('lum');
+  const [mode, setMode] = useRemembered<HslMode>('editor.hsl', 'lum', (v) => ['hue', 'sat', 'lum'].includes(v));
   return (
     <Collapsible title="สีแยกช่วง (HSL)" active={hasHsl(adjust)} onReset={() => onChange({ hue: NEUTRAL.hue, sat: NEUTRAL.sat, lum: NEUTRAL.lum })} testId="editor-hsl">
       <Tabs<HslMode>
@@ -523,7 +528,7 @@ type Zone = 'shadows' | 'midtones' | 'highlights' | 'global';
 
 /** Color Grading แบบ Lightroom: เติมสีให้เงา ช่วงกลาง ส่วนสว่าง หรือทั้งภาพ */
 export function ColorGradingPanel({ adjust, onChange }: { adjust: Adjust; onChange: (patch: Partial<Adjust>) => void }) {
-  const [zone, setZone] = useState<Zone>('shadows');
+  const [zone, setZone] = useRemembered<Zone>('editor.grading', 'shadows', (v) => ['shadows', 'midtones', 'highlights', 'global'].includes(v));
   const g = adjust.grading;
   const wheel = g[zone];
   const setWheel = (w: Wheel) => onChange({ grading: { ...g, [zone]: w } });

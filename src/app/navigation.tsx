@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, type Location } from 'react-router';
-import type { Id } from '@/lib/ipc/types';
+import type { Id, PhotoFlag } from '@/lib/ipc/types';
 import { useFolderChooser } from './FolderChooser';
 
 // ── เพิ่มโฟลเดอร์ ───────────────────────────────────────────────
@@ -102,6 +102,8 @@ export interface ViewerSession {
   owner?: string;
   /** ขอให้หน้าที่มาโหลดรูปหน้าถัดไป (มีเมื่อยังโหลดไม่ครบ) */
   requestMore?: () => void;
+  /** รูปในชุดนี้ที่คัดไว้แล้ว แสดงที่แถวภาพย่อ */
+  flags?: ReadonlyMap<Id, PhotoFlag>;
   /** เปิดมาที่หน้าแต่งภาพเลย (แต่งทีละรูป — DECISIONS ข้อ 32) ตัวดูภาพใช้ครั้งเดียวแล้วล้าง */
   edit?: boolean;
 }
@@ -118,9 +120,11 @@ interface ViewerContextValue {
   version: number;
   open: (photoId: Id, session: ViewerSession) => void;
   /** หน้าที่มาเรียกเมื่อชุดผลของตนโหลดรูปเพิ่ม */
-  sync: (owner: string, patch: Pick<ViewerSession, 'ids' | 'total' | 'requestMore'>) => void;
+  sync: (owner: string, patch: Pick<ViewerSession, 'ids' | 'total' | 'requestMore' | 'flags'>) => void;
   /** คืน focus ไปยังจุดที่เปิดตัวดูภาพ (เรียกเมื่อปิด) */
   restoreFocus: () => void;
+  /** ไปดูรูปอื่นแล้ว: ปิดเมื่อไรให้ focus ไปที่รูปนั้นแทนจุดที่เปิดตอนแรก */
+  returnTo: (element: HTMLElement) => void;
 }
 
 const ViewerContext = createContext<ViewerContextValue | null>(null);
@@ -155,13 +159,17 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
     if (el && document.contains(el)) el.focus({ preventScroll: true });
   }, []);
 
+  const returnTo = useCallback((element: HTMLElement) => {
+    returnFocus.current = element;
+  }, []);
+
   const sync = useCallback<ViewerContextValue['sync']>((owner, patch) => {
     if (session.current.owner !== owner) return;
     session.current = { ...session.current, ...patch };
     setVersion((v) => v + 1);
   }, []);
 
-  const value = useMemo(() => ({ session, version, open, sync, restoreFocus }), [version, open, sync, restoreFocus]);
+  const value = useMemo(() => ({ session, version, open, sync, restoreFocus, returnTo }), [version, open, sync, restoreFocus, returnTo]);
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;
 }
 
@@ -186,6 +194,12 @@ export function useRealLocation(): Location {
 
 export function useViewerOpen(): boolean {
   return useRealLocation().pathname.startsWith('/photos/');
+}
+
+/** รูปที่เปิดอยู่ในตัวดูภาพ (null = ตัวดูภาพปิดอยู่) */
+export function useViewingPhotoId(): Id | null {
+  const id = useRealLocation().pathname.match(/^\/photos\/([^/]+)/)?.[1];
+  return id ? decodeURIComponent(id) : null;
 }
 
 /**

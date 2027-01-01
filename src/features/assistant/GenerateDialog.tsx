@@ -7,6 +7,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { InlineNotice } from '@/components/ui/Feedback';
 import { Field, TextArea } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
+import { useRemembered } from '@/lib/useRemembered';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { SelectionSpec } from '@/lib/ipc/types';
@@ -40,8 +41,9 @@ export function GenerateDialog({ open, onOpenChange, selection, count }: Generat
   const status = useQuery({ queryKey: ['ai-status'], queryFn: () => call('ai_status', {}), staleTime: 60_000, enabled: open });
   const info = useQuery({ queryKey: ['ai-generate-info'], queryFn: () => call('ai_generate_info', {}), enabled: open });
   const codex = status.data?.find((s) => s.provider === 'codex');
-  const [template, setTemplate] = useState<string | null>(TEMPLATES[0]!.name);
-  const [prompt, setPrompt] = useState(TEMPLATES[0]!.prompt);
+  // คำสั่งที่พิมพ์ไว้อยู่จนปิดแอป (ปิดหน้าต่างไปดูรูปก่อนแล้วกลับมาได้)
+  const [draft, setDraft] = useRemembered('generate.draft', { template: TEMPLATES[0]!.name as string | null, prompt: TEMPLATES[0]!.prompt }, (v) => typeof v.prompt === 'string', 'session');
+  const { template, prompt } = draft;
   const [busy, setBusy] = useState(false);
   const max = info.data?.maxPhotos ?? 10;
   const tooMany = count > max;
@@ -113,8 +115,7 @@ export function GenerateDialog({ open, onOpenChange, selection, count }: Generat
                 role="radio"
                 aria-checked={template === t.name}
                 onClick={() => {
-                  setTemplate(t.name);
-                  setPrompt(t.prompt);
+                  setDraft({ template: t.name, prompt: t.prompt });
                 }}
                 className={cn(
                   'min-h-10 rounded-lg border px-2.5 py-1.5 text-left text-[13px] font-semibold',
@@ -135,8 +136,8 @@ export function GenerateDialog({ open, onOpenChange, selection, count }: Generat
               rows={3}
               maxLength={2000}
               onChange={(e) => {
-                setPrompt(e.target.value);
-                if (TEMPLATES.find((t) => t.name === template)?.prompt !== e.target.value) setTemplate(null);
+                const same = TEMPLATES.find((t) => t.name === template)?.prompt === e.target.value;
+                setDraft({ template: same ? template : null, prompt: e.target.value });
               }}
               data-testid="generate-prompt"
             />

@@ -12,17 +12,28 @@ import { useUi } from '@/stores/ui';
 import { canGoBack, useBackgroundLocation, useHistoryNav, useStartImport } from './navigation';
 import { isMac, MOD_KEY } from '@/lib/platform';
 
-const scrollMemory = new Map<string, number>();
+/** ตำแหน่งเลื่อนของแต่ละขั้นใน history (ย้อนกลับ/ไปข้างหน้า) */
+const scrollByEntry = new Map<string, number>();
+/** ตำแหน่งเลื่อนล่าสุดของแต่ละหน้า/แท็บ: กลับเข้ามาทางไหนก็ถึงที่เดิม ตราบที่ตัวกรองและการเรียงยังเหมือนเดิม */
+const scrollByPlace = new Map<string, { search: string; top: number }>();
+
+function placeOf(pathname: string, search: string) {
+  const params = new URLSearchParams(search);
+  params.sort(); // ลำดับพารามิเตอร์ต่างกันแต่เป็นมุมมองเดียวกัน
+  return { place: `${pathname}|${params.get('tab') ?? ''}|${params.get('group') ?? ''}`, search: params.toString() };
+}
 
 /**
  * แถบบนของหน้าที่กว้างเต็มพื้นที่เลื่อน แม้เนื้อหาจะกว้างไม่เกิน 1520px: จอกว้างจับลากหน้าต่างได้ตลอดแนว
- * (50cqw = ครึ่งความกว้างของพื้นที่เลื่อนใน `Page`, 50% = ครึ่งความกว้างของคอลัมน์เนื้อหา)
+ * (50cqw = ครึ่งความกว้างของ `@container/page` ใน `Page`, 50% = ครึ่งความกว้างของคอลัมน์เนื้อหา)
  */
 export const FULL_WIDTH_BAR = 'mx-[calc(50%-50cqw)] px-[calc(50cqw-50%)]';
 
+const USER_INPUT = ['wheel', 'pointerdown', 'keydown'] as const;
+
 /**
  * โครงของหนึ่งหน้า: คอลัมน์เนื้อหาที่เลื่อนได้ + แผงด้านขวา (ถ้ามี)
- * จำตำแหน่งเลื่อนต่อ history entry แล้วคืนให้เมื่อย้อนกลับมา
+ * จำตำแหน่งเลื่อนไว้จนปิดแอป แล้วคืนให้เมื่อกลับมา ไม่ว่าจะด้วยปุ่มย้อนกลับ เมนูซ้าย หรือการ์ด
  */
 export function Page({ children, aside, className }: { children: ReactNode; aside?: ReactNode; className?: string }) {
   const location = useBackgroundLocation();
@@ -30,39 +41,56 @@ export function Page({ children, aside, className }: { children: ReactNode; asid
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const key = location.key;
+  const { pathname } = location;
+  const { place, search } = placeOf(pathname, location.search);
+  const shownPath = useRef(pathname);
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     const content = contentRef.current;
     if (!scroller || !content) return;
-    const target = navigationType === 'POP' ? scrollMemory.get(key) : undefined;
+    const left = scrollByPlace.get(place);
+    const target = (navigationType === 'POP' ? scrollByEntry.get(key) : undefined) ?? (left?.search === search ? left.top : undefined);
+    // ไปกิจกรรม/บุคคลอื่นโดยหน้าชนิดเดิมยังอยู่: เริ่มจากบนสุด ไม่ค้างที่ตำแหน่งของหน้าก่อน
+    if (shownPath.current !== pathname && target === undefined) scroller.scrollTop = 0;
+    shownPath.current = pathname;
+
     let observer: ResizeObserver | undefined;
     let timer: number | undefined;
+    const stop = () => observer?.disconnect();
     if (target) {
-      // เนื้อหาโหลดทีหลัง: ลองคืนตำแหน่งทุกครั้งที่ความสูงเปลี่ยน จนถึงเป้าหรือหมดเวลา
+      // เนื้อหาโหลดทีหลัง: ลองคืนตำแหน่งทุกครั้งที่ความสูงเปลี่ยน จนถึงเป้า หมดเวลา หรือผู้ใช้เลื่อน/กดอะไรเอง
       const restore = () => {
         scroller.scrollTop = target;
-        if (scroller.scrollTop >= target - 2) observer?.disconnect();
+        if (scroller.scrollTop >= target - 2) stop();
       };
       observer = new ResizeObserver(restore);
       observer.observe(content);
       restore();
-      timer = window.setTimeout(() => observer?.disconnect(), 2500);
+      timer = window.setTimeout(stop, 2500);
     }
-    const remember = () => scrollMemory.set(key, scroller.scrollTop);
+    const remember = () => {
+      scrollByEntry.set(key, scroller.scrollTop);
+      scrollByPlace.set(place, { search, top: scroller.scrollTop });
+    };
     scroller.addEventListener('scroll', remember, { passive: true });
+    for (const type of USER_INPUT) window.addEventListener(type, stop, { passive: true, capture: true });
     return () => {
       scroller.removeEventListener('scroll', remember);
-      observer?.disconnect();
+      for (const type of USER_INPUT) window.removeEventListener(type, stop, { capture: true });
+      stop();
       if (timer) window.clearTimeout(timer);
     };
-  }, [key, navigationType]);
+  }, [key, navigationType, pathname, place, search]);
 
   return (
     <div className="flex h-full min-w-0">
-      <div ref={scrollRef} data-page-scroll className="scroll-thin @container/page min-w-0 flex-1 overflow-y-auto">
-        <div ref={contentRef} className={cn('mx-auto w-full max-w-[1520px] px-7 pb-10', className)}>
-          {children}
+      <div ref={scrollRef} data-page-scroll className="scroll-thin min-w-0 flex-1 overflow-y-auto">
+        {/* วัดความกว้างที่ชั้นใน ไม่ใช่ที่ตัวเลื่อน: แถบเลื่อนที่กินที่ (Windows · Mac ที่ต่อเมาส์) ต้องไม่ถูกนับรวม ไม่งั้นแถบบนล้นออกข้าง */}
+        <div className="@container/page">
+          <div ref={contentRef} className={cn('mx-auto w-full max-w-[1520px] px-7 pb-10', className)}>
+            {children}
+          </div>
         </div>
       </div>
       {aside}

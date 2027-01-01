@@ -49,13 +49,12 @@ const SUGGESTIONS = [
 export function AssistantPanel() {
   const qc = useQueryClient();
   const close = () => useUi.getState().setAssistantOpen(false);
-  const { provider, tools, messages, running, setProvider, setTools, send, stop, clear, reference, setReference } = useAssistant();
+  const { provider, tools, messages, running, draft, setDraft, setProvider, setTools, send, stop, clear, reference, setReference } = useAssistant();
   const status = useQuery({ queryKey: ['ai-status'], queryFn: () => call('ai_status', {}), staleTime: 60_000 });
   const cli = status.data?.find((s) => s.provider === provider);
   const location = useRealLocation();
   const openPhotoId = location.pathname.startsWith('/photos/') ? decodeURIComponent(location.pathname.split('/')[2] ?? '') : null;
   const openPhoto = useQuery({ queryKey: qk.photo(openPhotoId ?? ''), queryFn: () => call('get_photo_details', { photoId: openPhotoId! }), enabled: Boolean(openPhotoId) });
-  const [draft, setDraft] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const product = PROVIDERS.find((p) => p.value === provider)!;
   const ready = Boolean(cli?.installed) && cli?.signedIn !== false;

@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Info, SlidersHorizontal } from 'lucide-react';
@@ -6,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { errorMessage, formatCount } from '@/lib/format';
+import { useRemembered } from '@/lib/useRemembered';
 import { call } from '@/lib/ipc/client';
 import type { Id, SelectionSpec } from '@/lib/ipc/types';
 import { IDENTITY } from './editGeometry';
@@ -25,12 +25,9 @@ export function ApplyPresetDialog({ open, onOpenChange, selection, count }: Appl
   const qc = useQueryClient();
   const presets = usePresets();
   const list = presets.data ?? [];
-  const [chosen, setChosen] = useState<Id | null>(null);
+  // ตั้งไว้ที่ preset ที่ใช้ล่าสุด (ยังต้องกดยืนยัน) · ลบไปแล้ว = ไม่มีอันไหนถูกเลือก
+  const [chosen, setChosen] = useRemembered<Id>('preset.last', '');
   const preset = list.find((p) => p.id === chosen) ?? null;
-
-  useEffect(() => {
-    if (open) setChosen(null);
-  }, [open]);
 
   const apply = useMutation({
     mutationFn: () =>

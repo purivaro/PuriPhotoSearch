@@ -7,6 +7,7 @@ import { Button, IconButton } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
+import { useRemembered } from '@/lib/useRemembered';
 import { errorMessage, formatCount, newRequestId } from '@/lib/format';
 import { MOD_KEY, isMac } from '@/lib/platform';
 import { assetUrl, call, renderPreview } from '@/lib/ipc/client';
@@ -14,7 +15,7 @@ import type { BrushStroke, CropSuggestion, EditMask, EditSettings, Id, PhotoDeta
 import { NEUTRAL, histogram, isNeutral, type Adjust, type Histogram } from './adjust';
 import { ColorGradingPanel, DenoisePanel, HistogramView, HslPanel, LevelsPanel, SharpenPanel, ToneCurvePanel, VignettePanel } from './AdjustControls';
 import { BrushOverlay } from './BrushOverlay';
-import { BRUSH_DEFAULTS, canAddStroke, resizeBrush, type BrushSettings, type Brushing } from './brushes';
+import { BRUSH_DEFAULTS, BRUSH_SIZE, canAddStroke, resizeBrush, type BrushSettings, type Brushing } from './brushes';
 import { EditPresets } from './EditPresets';
 import { GradientOverlay, type GradientTool } from './GradientOverlay';
 import { isGradient, mapper, type GradientArea } from './gradients';
@@ -22,7 +23,7 @@ import { Loupe } from './Loupe';
 import { MaskPanel, SubjectProgress } from './MaskPanel';
 import { addMasks, isPeopleMask, isSkyMask, isSubjectMask } from './masks';
 import { RemovePanel, type RemoveTool } from './RemovePanel';
-import { MIN_DRAG_PX, brushToSource, sourceToView, viewToSource } from './removals';
+import { MIN_DRAG_PX, REMOVE_BRUSH, brushToSource, sourceToView, viewToSource } from './removals';
 import { flagForKey } from './PhotoFlags';
 import { RetouchPanel } from './RetouchPanel';
 import { bodyAmount, retouchIsActive } from './retouch';
@@ -31,6 +32,8 @@ import { useEditHistory, type EditHistoryState } from './useEditHistory';
 import { useEditorZoom } from './useEditorZoom';
 import { useFullView } from './useFullView';
 import { usePixelRatio } from './usePixelRatio';
+import { ViewToggle } from './ViewToggle';
+import { tooSoon } from './viewerKeys';
 import { useRemovals } from './useRemovals';
 import { useSubjectMap } from './useSubjectMap';
 import {
@@ -70,6 +73,11 @@ const ASPECTS: { value: Aspect; label: string; ratio: number | null }[] = [
   { value: '3:2', label: '3:2', ratio: 3 / 2 },
   { value: '16:9', label: '16:9', ratio: 16 / 9 },
 ];
+
+const validBrush = (b: BrushSettings) => b.size >= BRUSH_SIZE.min && b.size <= BRUSH_SIZE.max && b.feather >= 0 && b.feather <= 100 && b.flow > 0 && b.flow <= 100;
+
+/** ตำแหน่งที่เลื่อนไว้ของแผงเครื่องมือแต่ละแท็บ: หน้าแต่งภาพสร้างใหม่ทุกรูป ไปรูปถัดไปแล้วแถบที่ใช้อยู่ต้องไม่เลื่อนหาย */
+const toolScroll: Partial<Record<Tab, number>> = {};
 
 const NO_REMOVALS: NonNullable<EditSettings['removals']> = [];
 
@@ -146,6 +154,8 @@ interface PhotoEditorProps {
   /** ไปรูปก่อนหน้า/ถัดไป โดยหน้าแต่งภาพยังเปิดอยู่ (เรียกหลังบันทึกรูปนี้แล้ว) */
   onStep: (by: 1 | -1) => void;
   onGoTo: (id: Id) => void;
+  /** ไปรูปแรก/รูปสุดท้ายของชุด */
+  onEdge: (end: 'first' | 'last') => void;
   /** คัดรูปนี้ · advance = แล้วไปรูปถัดไป */
   onFlag: (flag: PhotoFlag | null, advance: boolean) => void;
   onSaved: (details: PhotoDetails) => void;
@@ -155,6 +165,8 @@ interface PhotoEditorProps {
   onExit: () => void;
   /** แถวภาพย่อของรูปใกล้เคียง */
   filmstrip: (onPick: (id: Id) => void) => ReactNode;
+  /** เปิดมาจากรายการรูป: มีปุ่มสลับกลับไปดูเป็นตาราง */
+  fromList: boolean;
   initialPanel: EditorPanel;
   onPanelChange: (panel: EditorPanel) => void;
   /** ขั้นที่เลิกทำได้ของรูปนี้ ที่เก็บไว้ตอนไปรูปอื่น */
@@ -176,11 +188,13 @@ export function PhotoEditor({
   hasNext,
   onStep,
   onGoTo,
+  onEdge,
   onFlag,
   onSaved,
   onDone,
   onExit,
   filmstrip,
+  fromList,
   initialPanel,
   onPanelChange,
   history: kept,
@@ -196,6 +210,8 @@ export function PhotoEditor({
   const saved = details.edit?.settings ?? unedited;
   const history = useEditHistory<{ aspect: Aspect; portrait: boolean }>(saved, { aspect: 'free', portrait: false }, sameSettings, kept);
   const { settings, setSettings, reset, ask, setFrame, undo, redo } = history;
+  /** ค่าล่าสุดที่หน้านี้ส่งไปบันทึกเอง */
+  const stored = useRef(saved);
   const { aspect, portrait } = history.frame;
   const [panel, setPanel] = useState<EditorPanel>(initialPanel);
   const { tab } = panel;
@@ -204,6 +220,10 @@ export function PhotoEditor({
     setPanel(next);
     onPanelChange(next);
   };
+  const tools = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (tools.current) tools.current.scrollTop = toolScroll[tab] ?? 0;
+  }, [tab]);
   const setCropOpen = (crop: boolean) => {
     if (crop) {
       setPicking(false);
@@ -246,14 +266,14 @@ export function PhotoEditor({
   const [gradientTool, setGradientTool] = useState<GradientTool | null>(null);
   // ระบายด้วยแปรงบน Mask ที่เลือก (DECISIONS ข้อ 46): แปรง และแสดงบริเวณเป็นสีแดงระหว่างระบาย
   const [brushing, setBrushing] = useState<Brushing | null>(null);
-  const [brush, setBrush] = useState<BrushSettings>(BRUSH_DEFAULTS);
+  const [brush, setBrush] = useRemembered<BrushSettings>('editor.brush', BRUSH_DEFAULTS, validBrush);
   const [brushOverlay, setBrushOverlay] = useState(true);
   // Mask ตัวคน (DECISIONS ข้อ 40): Rust หาตัวคนของรูปนี้ครั้งแรกที่ต้องใช้ แล้วตัวอย่างสดวาดใหม่
   // ตัวผอม (ข้อ 41) ใช้ภาพน้ำหนักเดียวกัน + ฉากหลังที่เติมจากภาพต้นทางของตัวอย่างสด
   // ลบคน/สิ่งของ (ข้อ 42): ลากกรอบบนภาพ · ชี้ที่รายการแล้วแสดงกรอบนั้น
   const [drawing, setDrawing] = useState<RemoveTool | null>(null);
   // ขนาดแปรงบนจอ (เส้นผ่านศูนย์กลาง พิกเซล)
-  const [brushSize, setBrushSize] = useState(36);
+  const [brushSize, setBrushSize] = useRemembered('editor.removeBrush', 36, (v) => v >= REMOVE_BRUSH.min && v <= REMOVE_BRUSH.max);
   const [hoverRemoval, setHoverRemoval] = useState<string | null>(null);
   const removals = useMemo(() => settings.removals ?? [], [settings.removals]);
   const removing = useRemovals(details.id, settled ? removals : NO_REMOVALS, fromRaw);
@@ -280,6 +300,14 @@ export function PhotoEditor({
   const frameAspect = r.w / r.h;
   const out = outputSize(W, H, settings);
 
+  // รูปนี้ถูกแต่งจากที่อื่นระหว่างเปิดอยู่ (ผู้ช่วย AI ในแผงข้าง ๆ): ใช้ค่าใหม่เป็นอีกหนึ่งขั้น เลิกทำได้ — ไม่งั้นตอนออกจากรูปนี้ค่าเก่าจะไปทับ
+  const known = useRef(saved);
+  useEffect(() => {
+    if (sameSettings(saved, known.current)) return;
+    known.current = saved;
+    if (!sameSettings(saved, stored.current)) setSettings(saved, { step: true });
+  }, [saved, setSettings]);
+
   const ratioOf = (a: Aspect, upright = portrait): number | null => {
     if (a === 'original') return frameAspect;
     const base = ASPECTS.find((x) => x.value === a)?.ratio ?? null;
@@ -293,23 +321,42 @@ export function PhotoEditor({
     onError: (e) => toast.error(errorMessage(e)),
   });
   const leaving = useRef(false);
+  const gone = useRef(false);
   const leave = async (go: () => void, { tell = false } = {}) => {
     if (leaving.current) return;
     onKeepHistory(history.state);
     if (!dirty) return go();
     leaving.current = true;
+    stored.current = settings;
     try {
       const result = await save.mutateAsync();
       onSaved(result);
+      // ผู้ใช้ไปหน้าอื่นแล้วระหว่างรอ: ไม่พากลับมา
+      if (gone.current) return;
       if (tell) toast.success(result.edit ? 'บันทึกการแต่งแล้ว ไฟล์ต้นฉบับไม่ถูกแตะ' : 'กลับเป็นภาพต้นฉบับแล้ว');
       go();
     } catch {
-      // แจ้งเหตุแล้วใน onError
+      stored.current = saved; // แจ้งเหตุแล้วใน onError
     } finally {
       leaving.current = false;
     }
   };
   const done = () => void leave(onDone, { tell: true });
+  // ไปหน้าอื่นโดยไม่ผ่านปุ่มในนี้ (เมนูซ้าย ⌘K ลิงก์ในผู้ช่วย AI): หน้าแต่งภาพถูกถอดไปเลย — บันทึกให้เหมือนกัน การแต่งไม่หาย
+  const onGone = useRef(() => {});
+  onGone.current = () => {
+    onKeepHistory(history.state);
+    if (!dirty || sameSettings(settings, stored.current)) return;
+    stored.current = settings;
+    call('save_photo_edit', { photoId: details.id, settings }).then(onSaved, (e: unknown) => toast.error(`บันทึกการแต่งของ ${details.filename} ไม่สำเร็จ: ${errorMessage(e)}`));
+  };
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      onGone.current();
+    };
+  }, []);
 
   // Esc ระหว่างใช้หลอดดูดสี/ลากเส้นให้ตรง = เลิกโหมดนั้น ไม่ใช่ออกจากหน้าแต่งภาพ
   const dismiss = () => {
@@ -342,8 +389,9 @@ export function PhotoEditor({
     if (first !== early) return;
     const flag = flagForKey(event);
     if (flag !== undefined) void leave(() => onFlag(flag, flag !== null));
-    else if (event.key === 'ArrowLeft') void (hasPrevious && leave(() => onStep(-1)));
-    else if (event.key === 'ArrowRight') void (hasNext && leave(() => onStep(1)));
+    else if (event.key === 'ArrowLeft') void (hasPrevious && !tooSoon(event) && leave(() => onStep(-1)));
+    else if (event.key === 'ArrowRight') void (hasNext && !tooSoon(event) && leave(() => onStep(1)));
+    else if (!early && (event.key === 'Home' || event.key === 'End')) void leave(() => onEdge(event.key === 'Home' ? 'first' : 'last'));
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -387,12 +435,12 @@ export function PhotoEditor({
       const bigger = event.code === 'BracketRight' || event.key === ']';
       if ((bigger || event.code === 'BracketLeft' || event.key === '[') && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
-        setBrush((b) => ({ ...b, size: resizeBrush(b.size, bigger) }));
+        setBrush({ ...brush, size: resizeBrush(brush.size, bigger) });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [brushing]);
+  }, [brushing, brush, setBrush]);
 
   // เลิกทำ ⌘Z · ทำซ้ำ ⇧⌘Z หรือ Ctrl+Y (DECISIONS ข้อ 75) — ช่องพิมพ์และกล่องที่เปิดซ้อนอยู่ใช้ ⌘Z ของตัวเอง
   useEffect(() => {
@@ -633,6 +681,7 @@ export function PhotoEditor({
           <Button size="sm" icon={<ArrowLeft className="size-4" aria-hidden />} disabled={save.isPending} onClick={() => void leave(onExit)} title="บันทึกรูปนี้แล้วกลับไปหน้าที่มา" data-testid="editor-exit">
             {originLabel}
           </Button>
+          {fromList && <ViewToggle view="large" onChange={() => void leave(onExit)} />}
           <p className="min-w-0 truncate text-sm font-semibold text-ink" title={details.filename} data-testid="editor-filename">
             {details.filename}
           </p>
@@ -793,7 +842,7 @@ export function PhotoEditor({
               fill
             />
           </div>
-          <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+          <div ref={tools} onScroll={(e) => (toolScroll[tab] = e.currentTarget.scrollTop)} className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-4" data-testid="editor-tools">
             {pair && <RawPairNotice pair={pair} fromRaw={fromRaw} />}
             {details.rawStart && !details.edit && (
               <InlineNotice tone="brand" icon={<Aperture aria-hidden />}>
@@ -1091,7 +1140,7 @@ export function PhotoEditor({
                     brushing={activeBrushing}
                     onBrushing={chooseBrushing}
                     brush={brush}
-                    onBrush={(patch) => setBrush((b) => ({ ...b, ...patch }))}
+                    onBrush={(patch) => setBrush({ ...brush, ...patch })}
                     brushOverlay={brushOverlay}
                     onBrushOverlay={setBrushOverlay}
                     onUndoStroke={undoStroke}

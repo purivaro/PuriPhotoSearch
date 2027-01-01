@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Ban, Flag } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import type { Id } from '@/lib/ipc/types';
-import { FILM_ITEM, FILM_PITCH, filmRange } from './largeLogic';
+import type { Id, PhotoFlag } from '@/lib/ipc/types';
+import { FILM_ITEM, FILM_PITCH, filmRange } from './filmLogic';
 import { useWheelSideways } from './useWheelSideways';
 
 /** สิ่งที่ต้องจำข้ามการสร้างแถวใหม่ (หน้าแต่งภาพสร้างใหม่ทุกครั้งที่ไปรูปอื่น) — เก็บที่ตัวดูภาพ */
@@ -16,6 +17,8 @@ interface FilmstripProps {
   ids: Id[];
   photoId: Id;
   srcOf: (id: Id) => string;
+  /** คัดไว้แล้วหรือยัง — เห็นทั้งชุดว่าเหลือรูปไหนที่ยังไม่ได้คัด */
+  flagOf: (id: Id) => PhotoFlag | null;
   onPick: (id: Id) => void;
   /** ใกล้ท้ายของรูปที่โหลดแล้ว: โหลดเพิ่ม */
   onNearEnd: () => void;
@@ -26,7 +29,7 @@ interface FilmstripProps {
  * แถวภาพย่อของ "ทุกรูป" ในชุดนี้ใต้ภาพใหญ่ (ตัวดูภาพและหน้าแต่งภาพ): เกินความกว้างก็เลื่อนด้วยล้อเมาส์หรือแถบเลื่อน
  * รูปที่ดูอยู่เลื่อนมากลางเองเมื่อไปรูปอื่นด้วย ← → · สร้างเฉพาะช่องที่เห็น ชุดหลายพันรูปจึงไม่หน่วง
  */
-export function Filmstrip({ ids, photoId, srcOf, onPick, onNearEnd, memory }: FilmstripProps) {
+export function Filmstrip({ ids, photoId, srcOf, flagOf, onPick, onNearEnd, memory }: FilmstripProps) {
   const box = useRef<HTMLDivElement>(null);
   useWheelSideways(box, box);
   const [view, setView] = useState({ left: memory.left ?? 0, width: 0 });
@@ -74,22 +77,34 @@ export function Filmstrip({ ids, photoId, srcOf, onPick, onNearEnd, memory }: Fi
       className="scroll-thin mx-3 shrink-0 overflow-x-auto overflow-y-hidden pt-1 pb-1.5"
     >
       <ul aria-label="รูปทั้งหมดในชุดนี้" className="relative mx-auto h-[66px]" style={{ width: full }}>
-        {ids.slice(from, to).map((id, k) => (
-          <li key={id} className="absolute top-1" style={{ left: (from + k) * FILM_PITCH + (FILM_PITCH - FILM_ITEM) / 2 }}>
-            <button
-              type="button"
-              aria-label={id === photoId ? 'รูปที่กำลังดู' : 'เปิดรูปนี้'}
-              aria-current={id === photoId || undefined}
-              onClick={() => onPick(id)}
-              data-testid="film-thumb"
-              data-photo-id={id}
-              style={{ width: FILM_ITEM }}
-              className={cn('block h-[58px] overflow-hidden rounded-lg bg-white/5', id === photoId ? 'ring-[3px] ring-brand' : 'opacity-70 hover:opacity-100')}
-            >
-              <FilmThumb id={id} src={srcOf(id)} loaded={memory.loaded} />
-            </button>
-          </li>
-        ))}
+        {ids.slice(from, to).map((id, k) => {
+          const flag = flagOf(id);
+          return (
+            <li key={id} className="absolute top-1" style={{ left: (from + k) * FILM_PITCH + (FILM_PITCH - FILM_ITEM) / 2 }}>
+              <button
+                type="button"
+                aria-label={`${id === photoId ? 'รูปที่กำลังดู' : 'เปิดรูปนี้'}${flag ? ` (${flag === 'pick' ? 'เลือกไว้' : 'ไม่เอา'})` : ''}`}
+                aria-current={id === photoId || undefined}
+                onClick={() => onPick(id)}
+                data-testid="film-thumb"
+                data-photo-id={id}
+                data-flag={flag ?? undefined}
+                style={{ width: FILM_ITEM }}
+                className={cn(
+                  'relative block h-[58px] overflow-hidden rounded-lg bg-white/5',
+                  id === photoId ? 'ring-[3px] ring-brand' : flag === 'reject' ? 'opacity-35 hover:opacity-80' : 'opacity-70 hover:opacity-100',
+                )}
+              >
+                <FilmThumb id={id} src={srcOf(id)} loaded={memory.loaded} />
+                {flag && (
+                  <span className={cn('absolute top-1 right-1 flex size-[18px] items-center justify-center rounded-md text-white', flag === 'pick' ? 'bg-ok' : 'bg-black/70')} aria-hidden>
+                    {flag === 'pick' ? <Flag className="size-2.5" fill="currentColor" /> : <Ban className="size-3" />}
+                  </span>
+                )}
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

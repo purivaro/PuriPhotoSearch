@@ -16,6 +16,7 @@ import { assetUrl, call } from '@/lib/ipc/client';
 import type { Id, PhotoDetails, PhotoFlag } from '@/lib/ipc/types';
 import { qk } from '@/lib/queries';
 import { useEditClipboard } from '@/stores/editClipboard';
+import { useRemembered } from '@/lib/useRemembered';
 import { PasteEditDialog } from './PasteEditDialog';
 import { aiFlagReason, FLAG_LABEL, flagForKey, useSetPhotoFlags } from './PhotoFlags';
 import { AssistantButton } from '@/features/assistant/AssistantButton';
@@ -25,10 +26,21 @@ import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
 import { Filmstrip, type FilmMemory } from './Filmstrip';
 import { PhotoEditor, type EditorHistory, type EditorPanel } from './PhotoEditor';
-import { isTypingTarget, overlayOpen } from './viewerKeys';
+import { ViewToggle } from './ViewToggle';
+import { isTypingTarget, overlayOpen, tooSoon } from './viewerKeys';
 import { ViewerInspector } from './ViewerInspector';
 import { ViewerStage, type ViewerStageHandle } from './ViewerStage';
 import { FILE_MANAGER } from '@/lib/platform';
+
+// หน้าแต่งภาพจำไว้จนปิดแอป: แท็บ/ส่วนที่เปิดไว้ และขั้นที่เลิกทำได้ของแต่ละรูป (ออกไปที่ตารางแล้วกลับมาก็ยังอยู่)
+let editorPanel: EditorPanel = { tab: 'light', crop: false };
+const editorHistory = new Map<Id, EditorHistory>();
+const MAX_HISTORIES = 200;
+function keepHistory(id: Id, history: EditorHistory) {
+  editorHistory.delete(id);
+  editorHistory.set(id, history);
+  if (editorHistory.size > MAX_HISTORIES) editorHistory.delete(editorHistory.keys().next().value as Id);
+}
 
 /**
  * S15 — ตัวดูภาพ วางทับพื้นที่เนื้อหาโดยหน้าที่มายังอยู่ข้างหลัง
@@ -47,7 +59,7 @@ export function PhotoViewer() {
   const facesOn = useSettings((s) => s.showFaces);
   const setFacesOn = useSettings((s) => s.setShowFaces);
   const [drawMode, setDrawMode] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useRemembered('viewer.inspector', true);
   const [selectedFaceId, setSelectedFaceId] = useState<Id | null>(null);
   const showFaces = facesOn || drawMode || selectedFaceId !== null;
   const [zoom, setZoom] = useState(1);
@@ -59,7 +71,11 @@ export function PhotoViewer() {
   }, []);
   const atActual = actual !== null && Math.abs(zoom - actual) <= actual * 0.005;
   const [exporting, setExporting] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditingHere] = useState(false);
+  const setEditing = useCallback((on: boolean) => {
+    setEditingHere(on);
+    useUi.getState().setPhotoEditing(on);
+  }, []);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const [pasting, setPasting] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -84,9 +100,6 @@ export function PhotoViewer() {
   const nextId = beside(photoId, 1);
 
   // โหมดแต่งภาพ (DECISIONS ข้อ 81) ค้างไว้จนกด "เสร็จ": ไปรูปอื่นแล้วแผงเครื่องมือยังอยู่ · เปิดมาที่โหมดนี้เลยได้ (แต่งทีละรูป — ข้อ 32)
-  // แท็บ/ส่วนที่เปิดไว้ และขั้นที่เลิกทำได้ของแต่ละรูป อยู่จนปิดตัวดูภาพ
-  const editorPanel = useRef<EditorPanel>({ tab: 'light', crop: false });
-  const editorHistory = useRef(new Map<Id, EditorHistory>());
   const sessionRef = viewer.session;
   useEffect(() => {
     setDrawMode(false);
@@ -95,7 +108,7 @@ export function PhotoViewer() {
     if (!opened.edit) return;
     sessionRef.current = { ...opened, edit: false };
     setEditing(true);
-  }, [photoId, sessionRef]);
+  }, [photoId, sessionRef, setEditing]);
 
   // บันทึกการแต่งแล้ว: ใช้ข้อมูลใหม่ทันที และให้ภาพย่อในหน้าที่มาเปลี่ยนตาม
   const applyEdited = useCallback(
@@ -133,6 +146,7 @@ export function PhotoViewer() {
   const besideNow = useRef(beside);
   besideNow.current = beside;
   const step = useCallback((by: 1 | -1) => goTo(besideNow.current(viewerPhotoIdNow() ?? '', by)), [goTo]);
+  const edge = useCallback((end: 'first' | 'last') => goTo(sessionRef.current.ids.at(end === 'first' ? 0 : -1)), [goTo, sessionRef]);
 
   // โหมดแต่งภาพ: โหลดข้อมูลของรูปข้างเคียงไว้ก่อน ไปต่อแล้วแผงเครื่องมือจึงไม่หายไปชั่วครู่
   useQuery({ queryKey: qk.photo(nextId ?? ''), queryFn: () => call('get_photo_details', { photoId: nextId as Id }), enabled: editing && Boolean(nextId) });
@@ -150,12 +164,21 @@ export function PhotoViewer() {
   const mutateFlags = useRef(setFlags.mutate);
   mutateFlags.current = setFlags.mutate;
   const sessionNow = viewer.session;
+  // การคัดบนแถวภาพย่อ: ที่เพิ่งกดในนี้ขึ้นทันที จนกว่ารายการของหน้าที่มาจะโหลดใหม่ (ซึ่งรวมการคัดนี้แล้ว)
+  const justFlagged = useRef(new Map<Id, PhotoFlag | null>());
+  const listFlags = viewer.session.current.flags;
+  useEffect(() => justFlagged.current.clear(), [listFlags]);
+  const flagOf = (id: Id): PhotoFlag | null => {
+    const now = justFlagged.current.get(id);
+    return now !== undefined ? now : listFlags ? (listFlags.get(id) ?? null) : (qc.getQueryData<PhotoDetails>(qk.photo(id))?.flag ?? null);
+  };
   const applyFlag = useCallback(
     (flag: PhotoFlag | null, advance: boolean) => {
       const id = viewerPhotoIdNow();
       if (!id) return;
       const current = qc.getQueryData<PhotoDetails>(qk.photo(id));
       if (current) qc.setQueryData(qk.photo(id), { ...current, flag });
+      justFlagged.current.set(id, flag);
       mutateFlags.current({ selection: { kind: 'explicit', photoIds: [id] }, flag });
       const name = current?.filename ?? 'รูปนี้';
       toast.success(flag ? `${FLAG_LABEL[flag]} ${name}` : `ล้างการคัด ${name}`, { id: 'photo-flags' });
@@ -170,8 +193,17 @@ export function PhotoViewer() {
   const close = useCallback(() => {
     if (state?.pushed) navigate(-1);
     else navigate({ pathname: state?.backgroundLocation.pathname ?? '/home', search: state?.backgroundLocation.search ?? '' }, { replace: true });
-    window.setTimeout(() => viewer.restoreFocus(), 0);
-  }, [state, navigate, viewer]);
+  }, [state, navigate]);
+  // คืน focus หลังตัวดูภาพหายไปแล้วจริง ๆ: ระหว่างที่ยังอยู่ หน้าข้างหลังรับ focus ไม่ได้ (inert)
+  const { restoreFocus } = viewer;
+  useEffect(
+    () => () => {
+      window.setTimeout(() => {
+        if (!viewerPhotoIdNow()) restoreFocus();
+      }, 0);
+    },
+    [restoreFocus],
+  );
   // ย้อนกลับด้วยปุ่มข้างของเมาส์ / ⌘[ = ปิดตัวดูภาพทางเดียวกับปุ่ม "กลับ" (คืน focus ให้จุดที่เปิด)
   useHistoryGuard((direction) => {
     if (direction !== 'back') return false;
@@ -203,12 +235,14 @@ export function PhotoViewer() {
       }
       switch (event.key) {
         case 'ArrowLeft':
-          event.preventDefault();
-          step(-1);
-          break;
         case 'ArrowRight':
           event.preventDefault();
-          step(1);
+          if (!tooSoon(event)) step(event.key === 'ArrowLeft' ? -1 : 1);
+          break;
+        case 'Home':
+        case 'End':
+          event.preventDefault();
+          edge(event.key === 'Home' ? 'first' : 'last');
           break;
         case 'Escape':
           event.preventDefault();
@@ -238,7 +272,7 @@ export function PhotoViewer() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [step, close, drawMode, applyFlag]);
+  }, [step, edge, close, drawMode, applyFlag]);
 
   const reveal = useMutation({
     mutationFn: () => call('reveal_photo', { photoId }),
@@ -269,6 +303,7 @@ export function PhotoViewer() {
           const known = id === photoId ? data : qc.getQueryData<PhotoDetails>(qk.photo(id));
           return assetUrl('thumb', id, known ? (known.editId ?? known.revisionId) : undefined);
         }}
+        flagOf={flagOf}
         onPick={onPick}
         onNearEnd={() => viewer.session.current.requestMore?.()}
         memory={filmMemory.current}
@@ -277,210 +312,215 @@ export function PhotoViewer() {
 
   return (
     <div role="dialog" aria-modal="false" aria-label="ตัวดูภาพ" data-testid="photo-viewer" className="anim-fade absolute inset-0 z-30 flex flex-col bg-canvas">
-      <div data-tauri-drag-region="deep" className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-surface px-4 py-2">
-        <Button size="sm" icon={<ArrowLeft className="size-4" aria-hidden />} onClick={close} data-testid="viewer-close">
-          {viewer.session.current.originLabel}
-        </Button>
-        {/* ชื่อไฟล์: แสดงเมื่อจอกว้างพอให้ปุ่มทั้งหมดอยู่แถวเดียว (แผงรายละเอียดเปิดอยู่ก็มีชื่อที่หัวแผงแล้ว) ·
-            หดตามที่ว่าง (basis-0) ไม่ดันปุ่มอื่นให้ตกแถว */}
-        <p
-          className={cn(
-            'hidden max-w-[240px] min-w-16 shrink grow-[3] basis-0 truncate text-sm font-semibold text-ink',
-            inspectorOpen ? 'min-[1700px]:block' : 'min-[1500px]:block',
+      <div className="@container/bar shrink-0">
+        <div data-tauri-drag-region="deep" className="flex min-h-[60px] flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-surface px-4 py-2">
+          <Button size="sm" icon={<ArrowLeft className="size-4" aria-hidden />} onClick={close} data-testid="viewer-close">
+            {viewer.session.current.originLabel}
+          </Button>
+          {viewer.session.current.owner && <ViewToggle view="large" onChange={close} />}
+          {/* ชื่อไฟล์: แสดงเมื่อจอกว้างพอให้ปุ่มทั้งหมดอยู่แถวเดียว (แผงรายละเอียดเปิดอยู่ก็มีชื่อที่หัวแผงแล้ว) ·
+              หดตามที่ว่าง (basis-0) ไม่ดันปุ่มอื่นให้ตกแถว */}
+          <p
+            className={cn(
+              'hidden max-w-[240px] min-w-16 shrink grow-[3] basis-0 truncate text-sm font-semibold text-ink',
+              inspectorOpen ? 'min-[1700px]:block' : 'min-[1500px]:block',
+            )}
+            title={data?.filename}
+          >
+            {data?.filename ?? ' '}
+          </p>
+          {index >= 0 && ids.length > 1 && (
+            <div className="flex items-center gap-1">
+              <IconButton label="รูปก่อนหน้า (ลูกศรซ้าย)" size="sm" disabled={!previousId} onClick={() => goTo(previousId)} data-testid="viewer-prev" className="border border-line-strong">
+                <ChevronLeft className="size-4" aria-hidden />
+              </IconButton>
+              <span className="min-w-[76px] text-center text-[13.5px] text-muted tabular-nums" aria-live="polite">
+                {formatCount(index + 1)} / {formatCount(total)}
+              </span>
+              <IconButton label="รูปถัดไป (ลูกศรขวา)" size="sm" disabled={!nextId} onClick={() => goTo(nextId)} data-testid="viewer-next" className="border border-line-strong">
+                <ChevronRight className="size-4" aria-hidden />
+              </IconButton>
+            </div>
           )}
-          title={data?.filename}
-        >
-          {data?.filename ?? ' '}
-        </p>
-        {index >= 0 && ids.length > 1 && (
-          <div className="flex items-center gap-1">
-            <IconButton label="รูปก่อนหน้า (ลูกศรซ้าย)" size="sm" disabled={!previousId} onClick={() => goTo(previousId)} data-testid="viewer-prev" className="border border-line-strong">
-              <ChevronLeft className="size-4" aria-hidden />
+
+          <div className="flex items-center gap-1" role="group" aria-label="คัดรูป">
+            <IconButton
+              label={data?.flag === 'pick' ? 'เลือกไว้แล้ว — กดอีกครั้งเพื่อล้าง (U)' : 'เลือกรูปนี้ (P)'}
+              size="sm"
+              disabled={!data}
+              aria-pressed={data?.flag === 'pick'}
+              onClick={() => applyFlag(data?.flag === 'pick' ? null : 'pick', false)}
+              data-testid="viewer-flag-pick"
+              className={cn('border', data?.flag === 'pick' ? 'border-ok bg-ok text-white hover:bg-ok hover:text-white' : 'border-line-strong')}
+            >
+              <Flag className="size-4" fill={data?.flag === 'pick' ? 'currentColor' : 'none'} aria-hidden />
             </IconButton>
-            <span className="min-w-[76px] text-center text-[13.5px] text-muted tabular-nums" aria-live="polite">
-              {formatCount(index + 1)} / {formatCount(total)}
-            </span>
-            <IconButton label="รูปถัดไป (ลูกศรขวา)" size="sm" disabled={!nextId} onClick={() => goTo(nextId)} data-testid="viewer-next" className="border border-line-strong">
-              <ChevronRight className="size-4" aria-hidden />
+            <IconButton
+              label={data?.flag === 'reject' ? 'ไม่เอาแล้ว — กดอีกครั้งเพื่อล้าง (U)' : 'ไม่เอารูปนี้ (X) — ไฟล์ไม่ถูกลบ'}
+              size="sm"
+              disabled={!data}
+              aria-pressed={data?.flag === 'reject'}
+              onClick={() => applyFlag(data?.flag === 'reject' ? null : 'reject', false)}
+              data-testid="viewer-flag-reject"
+              className={cn('border', data?.flag === 'reject' ? 'border-ink bg-ink text-surface hover:bg-ink hover:text-surface' : 'border-line-strong')}
+            >
+              <Ban className="size-4" aria-hidden />
             </IconButton>
           </div>
-        )}
 
-        <div className="flex items-center gap-1" role="group" aria-label="คัดรูป">
-          <IconButton
-            label={data?.flag === 'pick' ? 'เลือกไว้แล้ว — กดอีกครั้งเพื่อล้าง (U)' : 'เลือกรูปนี้ (P)'}
-            size="sm"
-            disabled={!data}
-            aria-pressed={data?.flag === 'pick'}
-            onClick={() => applyFlag(data?.flag === 'pick' ? null : 'pick', false)}
-            data-testid="viewer-flag-pick"
-            className={cn('border', data?.flag === 'pick' ? 'border-ok bg-ok text-white hover:bg-ok hover:text-white' : 'border-line-strong')}
-          >
-            <Flag className="size-4" fill={data?.flag === 'pick' ? 'currentColor' : 'none'} aria-hidden />
-          </IconButton>
-          <IconButton
-            label={data?.flag === 'reject' ? 'ไม่เอาแล้ว — กดอีกครั้งเพื่อล้าง (U)' : 'ไม่เอารูปนี้ (X) — ไฟล์ไม่ถูกลบ'}
-            size="sm"
-            disabled={!data}
-            aria-pressed={data?.flag === 'reject'}
-            onClick={() => applyFlag(data?.flag === 'reject' ? null : 'reject', false)}
-            data-testid="viewer-flag-reject"
-            className={cn('border', data?.flag === 'reject' ? 'border-ink bg-ink text-surface hover:bg-ink hover:text-surface' : 'border-line-strong')}
-          >
-            <Ban className="size-4" aria-hidden />
-          </IconButton>
-        </div>
+          <div className="min-w-2 flex-1" />
 
-        <div className="min-w-2 flex-1" />
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={showFaces}
-          onClick={() => {
-            setFacesOn(!showFaces);
-            setDrawMode(false);
-            setSelectedFaceId(null);
-          }}
-          data-testid="viewer-toggle-faces"
-          className={cn(
-            'inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[13px] font-semibold',
-            showFaces ? 'border-brand-line bg-brand-soft text-action' : 'border-line-strong bg-surface text-muted',
-          )}
-        >
-          <ScanFace className="size-4" aria-hidden />
-          แสดงใบหน้า
-          <span className={cn('relative h-4 w-7 rounded-full transition-colors', showFaces ? 'bg-brand' : 'bg-line-strong')} aria-hidden>
-            <span className={cn('absolute top-0.5 size-3 rounded-full bg-white transition-all', showFaces ? 'left-3.5' : 'left-0.5')} />
-          </span>
-        </button>
-
-        <div className="flex items-center rounded-lg border border-line-strong">
-          <IconButton label="ย่อ (−)" size="sm" onClick={() => stage.current?.zoomBy(1 / 1.4)} disabled={zoom <= 1.001}>
-            <Minus className="size-4" aria-hidden />
-          </IconButton>
           <button
             type="button"
-            onClick={() => stage.current?.fit()}
-            title="พอดีหน้าต่าง (0)"
-            className="h-8 min-w-[96px] border-x border-line-strong px-2 text-[13px] font-semibold text-ink hover:bg-sunken"
-            data-testid="viewer-fit"
-          >
-            {zoom <= 1.001 ? 'พอดีหน้าต่าง' : `${Math.round((actual ? zoom / actual : zoom) * 100)}%`}
-          </button>
-          <IconButton label="ขยาย (+)" size="sm" onClick={() => stage.current?.zoomBy(1.4)}>
-            <Plus className="size-4" aria-hidden />
-          </IconButton>
-          <button
-            type="button"
-            onClick={() => stage.current?.toggleActual()}
-            disabled={actual === null || actual <= 1.001}
-            aria-pressed={atActual}
-            title={
-              actual !== null && actual <= 1.001
-                ? 'รูปนี้เล็กกว่าพื้นที่ แสดงเกิน 100% อยู่แล้ว'
-                : atActual
-                  ? 'กลับไปพอดีหน้าต่าง (Z)'
-                  : 'ดูขนาดจริง 100% — 1 พิกเซลของภาพเท่ากับ 1 พิกเซลของจอ ใช้ดูความคมและนอยส์ (Z หรือดับเบิลคลิกบนภาพ)'
-            }
+            role="switch"
+            aria-checked={showFaces}
+            onClick={() => {
+              setFacesOn(!showFaces);
+              setDrawMode(false);
+              setSelectedFaceId(null);
+            }}
+            title="แสดงใบหน้า"
+            data-testid="viewer-toggle-faces"
             className={cn(
-              'h-8 border-l border-line-strong px-2.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-45',
-              atActual ? 'bg-brand-soft text-action' : 'text-ink hover:bg-sunken',
+              'inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[13px] font-semibold',
+              showFaces ? 'border-brand-line bg-brand-soft text-action' : 'border-line-strong bg-surface text-muted',
             )}
-            data-testid="viewer-actual"
           >
-            100%
+            <ScanFace className="size-4" aria-hidden />
+            {/* จอแคบ: เหลือไอคอนกับสวิตช์ ให้ปุ่มทั้งหมดอยู่แถวเดียว */}
+            <span className="sr-only @[1270px]/bar:not-sr-only">แสดงใบหน้า</span>
+            <span className={cn('relative h-4 w-7 rounded-full transition-colors', showFaces ? 'bg-brand' : 'bg-line-strong')} aria-hidden>
+              <span className={cn('absolute top-0.5 size-3 rounded-full bg-white transition-all', showFaces ? 'left-3.5' : 'left-0.5')} />
+            </span>
           </button>
-        </div>
 
-        <Button
-          size="sm"
-          variant="outline"
-          icon={<SlidersHorizontal className="size-4" aria-hidden />}
-          onClick={() => setEditing(true)}
-          disabled={!data || data.width <= 0 || !data.originalAvailable}
-          title={data && !data.originalAvailable ? 'แต่งภาพได้เมื่อไฟล์ต้นฉบับพร้อม' : undefined}
-          data-testid="viewer-edit"
-        >
-          แต่งภาพ
-        </Button>
-
-        <Button size="sm" variant="outline" icon={<Upload className="size-4" aria-hidden />} onClick={() => setExporting(true)} disabled={!data} data-testid="viewer-export">
-          ส่งออกสำเนา
-        </Button>
-
-        <Menu>
-          <MenuTrigger asChild>
-            <IconButton label="คำสั่งเพิ่มเติมของรูปนี้" size="sm" disabled={!data} className="border border-line-strong">
-              <EllipsisVertical className="size-4" aria-hidden />
+          <div className="flex items-center rounded-lg border border-line-strong">
+            <IconButton label="ย่อ (−)" size="sm" onClick={() => stage.current?.zoomBy(1 / 1.4)} disabled={zoom <= 1.001}>
+              <Minus className="size-4" aria-hidden />
             </IconButton>
-          </MenuTrigger>
-          <MenuContent>
-            <MenuItem icon={<FolderOpen />} disabled={!data?.originalAvailable} onSelect={() => reveal.mutate()}>
-              เปิดใน {FILE_MANAGER}
-            </MenuItem>
-            <MenuItem icon={<ExternalLink />} disabled={!data?.originalAvailable} onSelect={() => openOriginal.mutate()}>
-              เปิดต้นฉบับด้วยแอปของระบบ
-            </MenuItem>
-            <MenuItem icon={<ImageIcon />} onSelect={() => setCover.mutate()}>
-              ใช้เป็นภาพปกกิจกรรม
-            </MenuItem>
-            <MenuItem
-              icon={<ScanFace />}
-              onSelect={() => setDrawMode(true)}
+            <button
+              type="button"
+              onClick={() => stage.current?.fit()}
+              title="พอดีหน้าต่าง (0)"
+              className="h-8 min-w-[96px] border-x border-line-strong px-2 text-[13px] font-semibold text-ink hover:bg-sunken"
+              data-testid="viewer-fit"
             >
-              เพิ่มกรอบใบหน้า
-            </MenuItem>
-            <MenuItem
-              icon={<Copy />}
-              disabled={!data?.edit}
-              onSelect={() => {
-                if (!data?.edit) return;
-                clipboard.copy(data.edit.settings, data.filename);
-                toast.success('คัดลอกการแต่งแล้ว เลือกรูปอื่นแล้วกด “วางการแต่ง”');
-              }}
+              {zoom <= 1.001 ? 'พอดีหน้าต่าง' : `${Math.round((actual ? zoom / actual : zoom) * 100)}%`}
+            </button>
+            <IconButton label="ขยาย (+)" size="sm" onClick={() => stage.current?.zoomBy(1.4)}>
+              <Plus className="size-4" aria-hidden />
+            </IconButton>
+            <button
+              type="button"
+              onClick={() => stage.current?.toggleActual()}
+              disabled={actual === null || actual <= 1.001}
+              aria-pressed={atActual}
+              title={
+                actual !== null && actual <= 1.001
+                  ? 'รูปนี้เล็กกว่าพื้นที่ แสดงเกิน 100% อยู่แล้ว'
+                  : atActual
+                    ? 'กลับไปพอดีหน้าต่าง (Z)'
+                    : 'ดูขนาดจริง 100% — 1 พิกเซลของภาพเท่ากับ 1 พิกเซลของจอ ใช้ดูความคมและนอยส์ (Z หรือดับเบิลคลิกบนภาพ)'
+              }
+              className={cn(
+                'h-8 border-l border-line-strong px-2.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-45',
+                atActual ? 'bg-brand-soft text-action' : 'text-ink hover:bg-sunken',
+              )}
+              data-testid="viewer-actual"
             >
-              คัดลอกการแต่ง
-            </MenuItem>
-            <MenuItem icon={<ClipboardPaste />} disabled={!clipboard.copied} onSelect={() => setPasting(true)}>
-              วางการแต่ง
-            </MenuItem>
-            <MenuItem icon={<Sparkles />} onSelect={() => setGenerating(true)}>
-              สร้างภาพด้วย AI…
-            </MenuItem>
-            <MenuItem
-              icon={<Palette />}
-              disabled={!data}
-              onSelect={() => {
-                if (!data) return;
-                useAssistant.getState().setReference({ reference: { kind: 'photo', photoId }, label: data.filename });
-                useUi.getState().setAssistantOpen(true);
-                toast.success('ตั้งเป็นภาพตัวอย่างในผู้ช่วย AI แล้ว — บอก AI ได้เลยว่าจะให้แต่งรูปไหนตามภาพนี้');
-              }}
-            >
-              ใช้เป็นภาพตัวอย่างในผู้ช่วย AI
-            </MenuItem>
-            {data?.edit && (
-              <MenuItem icon={<Undo2 />} onSelect={() => setConfirmRevert(true)} data-testid="viewer-revert">
-                กลับเป็นภาพต้นฉบับ
-              </MenuItem>
-            )}
-          </MenuContent>
-        </Menu>
+              100%
+            </button>
+          </div>
 
-        <IconButton
-          label={inspectorOpen ? 'ซ่อนรายละเอียดภาพ' : 'แสดงรายละเอียดภาพ'}
-          size="sm"
-          aria-pressed={inspectorOpen}
-          onClick={() => setInspectorOpen((v) => !v)}
-          className={cn('border', inspectorOpen ? 'border-brand-line bg-brand-soft text-action' : 'border-line-strong')}
-        >
-          <PanelRight className="size-4" aria-hidden />
-        </IconButton>
-        <AssistantButton size="sm" />
-        <IconButton label="ปิดตัวดูภาพ (Esc)" size="sm" onClick={close} data-testid="viewer-close-x">
-          <X className="size-5" aria-hidden />
-        </IconButton>
+          <Button
+            size="sm"
+            variant="outline"
+            icon={<SlidersHorizontal className="size-4" aria-hidden />}
+            onClick={() => setEditing(true)}
+            disabled={!data || data.width <= 0 || !data.originalAvailable}
+            title={data && !data.originalAvailable ? 'แต่งภาพได้เมื่อไฟล์ต้นฉบับพร้อม' : undefined}
+            data-testid="viewer-edit"
+          >
+            แต่งภาพ
+          </Button>
+
+          <Button size="sm" variant="outline" icon={<Upload className="size-4" aria-hidden />} onClick={() => setExporting(true)} disabled={!data} data-testid="viewer-export">
+            ส่งออกสำเนา
+          </Button>
+
+          <Menu>
+            <MenuTrigger asChild>
+              <IconButton label="คำสั่งเพิ่มเติมของรูปนี้" size="sm" disabled={!data} className="border border-line-strong">
+                <EllipsisVertical className="size-4" aria-hidden />
+              </IconButton>
+            </MenuTrigger>
+            <MenuContent>
+              <MenuItem icon={<FolderOpen />} disabled={!data?.originalAvailable} onSelect={() => reveal.mutate()}>
+                เปิดใน {FILE_MANAGER}
+              </MenuItem>
+              <MenuItem icon={<ExternalLink />} disabled={!data?.originalAvailable} onSelect={() => openOriginal.mutate()}>
+                เปิดต้นฉบับด้วยแอปของระบบ
+              </MenuItem>
+              <MenuItem icon={<ImageIcon />} onSelect={() => setCover.mutate()}>
+                ใช้เป็นภาพปกกิจกรรม
+              </MenuItem>
+              <MenuItem
+                icon={<ScanFace />}
+                onSelect={() => setDrawMode(true)}
+              >
+                เพิ่มกรอบใบหน้า
+              </MenuItem>
+              <MenuItem
+                icon={<Copy />}
+                disabled={!data?.edit}
+                onSelect={() => {
+                  if (!data?.edit) return;
+                  clipboard.copy(data.edit.settings, data.filename);
+                  toast.success('คัดลอกการแต่งแล้ว เลือกรูปอื่นแล้วกด “วางการแต่ง”');
+                }}
+              >
+                คัดลอกการแต่ง
+              </MenuItem>
+              <MenuItem icon={<ClipboardPaste />} disabled={!clipboard.copied} onSelect={() => setPasting(true)}>
+                วางการแต่ง
+              </MenuItem>
+              <MenuItem icon={<Sparkles />} onSelect={() => setGenerating(true)}>
+                สร้างภาพด้วย AI…
+              </MenuItem>
+              <MenuItem
+                icon={<Palette />}
+                disabled={!data}
+                onSelect={() => {
+                  if (!data) return;
+                  useAssistant.getState().setReference({ reference: { kind: 'photo', photoId }, label: data.filename });
+                  useUi.getState().setAssistantOpen(true);
+                  toast.success('ตั้งเป็นภาพตัวอย่างในผู้ช่วย AI แล้ว — บอก AI ได้เลยว่าจะให้แต่งรูปไหนตามภาพนี้');
+                }}
+              >
+                ใช้เป็นภาพตัวอย่างในผู้ช่วย AI
+              </MenuItem>
+              {data?.edit && (
+                <MenuItem icon={<Undo2 />} onSelect={() => setConfirmRevert(true)} data-testid="viewer-revert">
+                  กลับเป็นภาพต้นฉบับ
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
+
+          <IconButton
+            label={inspectorOpen ? 'ซ่อนรายละเอียดภาพ' : 'แสดงรายละเอียดภาพ'}
+            size="sm"
+            aria-pressed={inspectorOpen}
+            onClick={() => setInspectorOpen(!inspectorOpen)}
+            className={cn('border', inspectorOpen ? 'border-brand-line bg-brand-soft text-action' : 'border-line-strong')}
+          >
+            <PanelRight className="size-4" aria-hidden />
+          </IconButton>
+          <AssistantButton size="sm" />
+          <IconButton label="ปิดตัวดูภาพ (Esc)" size="sm" onClick={close} data-testid="viewer-close-x">
+            <X className="size-5" aria-hidden />
+          </IconButton>
+        </div>
       </div>
 
       <div className="flex min-h-0 flex-1 gap-3 p-3">
@@ -589,15 +629,17 @@ export function PhotoViewer() {
               hasNext={Boolean(nextId)}
               onStep={step}
               onGoTo={goTo}
+              onEdge={edge}
               onFlag={applyFlag}
               onSaved={applyEdited}
               onDone={() => setEditing(false)}
               onExit={close}
               filmstrip={filmstrip}
-              initialPanel={editorPanel.current}
-              onPanelChange={(panel) => (editorPanel.current = panel)}
-              history={editorHistory.current.get(editorData.id)}
-              onKeepHistory={(h) => editorHistory.current.set(editorData.id, h)}
+              fromList={Boolean(viewer.session.current.owner)}
+              initialPanel={editorPanel}
+              onPanelChange={(panel) => (editorPanel = panel)}
+              history={editorHistory.get(editorData.id)}
+              onKeepHistory={(h) => keepHistory(editorData.id, h)}
             />
           </div>
         </WithoutHelpLinks>

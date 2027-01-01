@@ -1,9 +1,10 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { CircleCheck, ImageUp, Info, RefreshCw, ScanFace, ScanSearch, SearchX, Sparkles, TriangleAlert } from 'lucide-react';
 import { useFolderChooser } from '@/app/FolderChooser';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, Spinner, StatusBadge } from '@/components/ui/Feedback';
 import { FaceModelNotice } from '@/features/faces/FaceModelNotice';
@@ -20,7 +21,8 @@ import { hasDateFilter, parseFilters, type SearchFilters } from './searchParams'
 /** สิ่งที่ใช้ค้น: ใบหน้าหนึ่งใบในภาพตัวอย่างนอกคลัง หรือใบหน้าหนึ่งใบในคลัง */
 type Target = { queryId: string; faceIndex: number } | { faceId: string };
 
-const SCOPE_KEYS = ['e', 'df', 'from', 'to', 'unk'] as const;
+// ภาพตัวอย่างอยู่ในหน่วยความจำของแอปจนปิดแอป การค้นครั้งล่าสุดจึงจำไว้เท่านั้นเช่นกัน
+const VIEW = { session: ['face', 'q', 'f', 'e', 'df', 'from', 'to', 'unk'], followLinks: true } as const;
 
 /** ลิงก์ค้นรูปที่มีใบหน้าคล้ายใบหน้าในคลังใบนี้ */
 export function faceSearchPath(faceId: string): string {
@@ -37,7 +39,7 @@ export function FaceSearchPage() {
   const choose = useFolderChooser();
   const capabilities = useCapabilities();
   const engine = capabilities.data?.faceAnalysis;
-  const [params, setParams] = useSearchParams();
+  const [params, patch] = useViewParams('face-search', VIEW);
 
   const queryId = params.get('q');
   const faceId = params.get('face');
@@ -50,31 +52,25 @@ export function FaceSearchPage() {
   const scope = useMemo(() => parseFilters(params), [params]);
 
   /** เปลี่ยนสิ่งที่ค้น (คงตัวกรองกิจกรรม/วันที่ไว้) */
-  const go = (next: Target | { queryId: string } | null, replace = false) => {
-    const out = new URLSearchParams();
-    for (const key of SCOPE_KEYS) {
-      const value = params.get(key);
-      if (value) out.set(key, value);
-    }
-    if (next && 'faceId' in next) out.set('face', next.faceId);
-    if (next && 'queryId' in next) {
-      out.set('q', next.queryId);
-      if ('faceIndex' in next) out.set('f', String(next.faceIndex));
-    }
-    setParams(out, { replace });
-  };
-  const updateScope = (patch: Partial<SearchFilters>) => {
-    const next = { ...scope, ...patch };
-    const out = new URLSearchParams(params);
-    for (const key of SCOPE_KEYS) out.delete(key);
-    if (next.eventIds.length) out.set('e', next.eventIds.join(','));
-    if (hasDateFilter(next)) {
-      if (next.dateField === 'event_date') out.set('df', 'event_date');
-      if (next.from) out.set('from', next.from);
-      if (next.to) out.set('to', next.to);
-      if (next.includeUnknownDate) out.set('unk', '1');
-    }
-    setParams(out, { replace: true });
+  const go = (next: Target | { queryId: string } | null, replace = false) =>
+    patch(
+      {
+        face: next && 'faceId' in next ? next.faceId : null,
+        q: next && 'queryId' in next ? next.queryId : null,
+        f: next && 'faceIndex' in next ? String(next.faceIndex) : null,
+      },
+      { push: !replace },
+    );
+  const updateScope = (changes: Partial<SearchFilters>) => {
+    const next = { ...scope, ...changes };
+    const dated = hasDateFilter(next);
+    patch({
+      e: next.eventIds.join(','),
+      df: dated && next.dateField === 'event_date' ? 'event_date' : null,
+      from: next.from,
+      to: next.to,
+      unk: dated && next.includeUnknownDate ? '1' : null,
+    });
   };
   const scoped = scope.eventIds.length > 0 || hasDateFilter(scope);
 

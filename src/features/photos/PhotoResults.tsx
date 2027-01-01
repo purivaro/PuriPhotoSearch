@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { ListChecks, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import { useRealLocation, useViewer } from '@/app/navigation';
-import { useSettings } from '@/stores/settings';
+import { useViewer, useViewingPhotoId } from '@/app/navigation';
+import { useUi } from '@/stores/ui';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { ShrinkDialog } from '@/features/export/ShrinkDialog';
@@ -19,8 +20,8 @@ import { usePhotoList, type PhotoQuery } from '@/lib/queries';
 import { PhotoGrid } from './PhotoGrid';
 import { FLAG_LABEL, useSetPhotoFlags } from './PhotoFlags';
 import { SelectionBar } from './SelectionBar';
-import { PhotoLarge } from './PhotoLarge';
-import { PhotoViewControls } from './PhotoViewControls';
+import { ThumbSizeSlider } from './ThumbSizeSlider';
+import { ViewToggle } from './ViewToggle';
 import { EMPTY_SELECTION, isSelected, selectSnapshot, selectionCount, toSelectionSpec, type Selection } from './selection';
 
 export interface PhotoResultsMeta {
@@ -48,11 +49,23 @@ interface PhotoResultsProps {
   summary?: (meta: PhotoResultsMeta) => ReactNode;
   /** ปุ่มเพิ่มในแถบเลือกหลายรูป; `photos` คือรูปที่ติ๊กเลือกเอง หรือ null เมื่อเลือกแบบ "ผลทั้งหมด" (ไม่ได้โหลดครบ) */
   selectionActions?: (ctx: { photos: PhotoResult[] | null; clear: () => void }) => ReactNode;
-  /** แสดงปุ่มสลับมุมมองและแถบปรับขนาดรูปในแถวหัว (ปิดได้เมื่อหน้านั้นวางแถบไว้ในแถบเครื่องมือของตัวเอง) */
+  /** แสดงแถบปรับขนาดรูปในแถวหัว (ปิดได้เมื่อหน้านั้นวางแถบไว้ในแถบเครื่องมือของตัวเอง) */
   sizeControl?: boolean;
   /** "แต่งรูปของคนนี้": เมื่อผลของเงื่อนไขปัจจุบันโหลดเสร็จ เปิดรูปแรกในหน้าแต่งภาพ แล้วแจ้งว่าเปิดได้หรือไม่ (ไม่มีรูปเหลือ) */
   autoEdit?: boolean;
   onAutoEditHandled?: (opened: boolean) => void;
+}
+
+/** รูปที่ดูล่าสุดของแต่ละหน้า (จำจนปิดแอป): ปุ่ม "ดูรูปใหญ่" เปิดรูปนั้นต่อ */
+const lastViewed = new Map<string, Id>();
+
+/** พื้นที่ที่เห็นการ์ดได้จริง: ใต้แถบบนของหน้า และเหนือแถบเลือกหลายรูปที่ลอยอยู่ข้างล่าง */
+function clearArea(inside: Element): { top: number; bottom: number } {
+  const page = inside.closest('[data-page-scroll]');
+  const area = page?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+  const header = page?.querySelector('[data-testid="page-header"]')?.getBoundingClientRect().bottom ?? area.top;
+  const bar = page?.querySelector('[data-testid="selection-bar"]')?.getBoundingClientRect().top ?? area.bottom;
+  return { top: header, bottom: Math.min(area.bottom, bar) };
 }
 
 /**
@@ -103,23 +116,33 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
       },
     });
 
-  // มุมมองรูปใหญ่: รูปที่ดูอยู่จำไว้ที่นี่ จึงยังเป็นรูปเดิมเมื่อสลับไปตารางแล้วกลับมา · เปลี่ยนตามรูปล่าสุดที่เปิดในตัวดูภาพด้วย
-  const view = useSettings((s) => s.photoView);
-  const [largeId, setLargeId] = useState<Id | null>(null);
-  const viewing = useRealLocation().pathname.match(/^\/photos\/([^/]+)/)?.[1];
-  useEffect(() => {
-    if (viewing) setLargeId(viewing);
-  }, [viewing]);
-  // สลับมุมมองในหน้านี้ (ไม่ใช่เพิ่งเปิดหน้า): ตารางเลื่อนไปที่รูปที่ดูอยู่ · รูปใหญ่เลื่อนให้เห็นเต็มพื้นที่
-  const shownView = useRef(view);
-  const switched = shownView.current !== view;
+  // ตารางตามรูปที่กำลังดูในตัวดูภาพไปด้วย (อยู่ข้างหลัง): ปิดทางไหนก็กลับมาเห็นรูปที่ดูล่าสุด ไม่ใช่รูปที่เปิดเข้าไปตอนแรก
+  const page = useLocation().pathname;
   const gridBox = useRef<HTMLDivElement>(null);
-  const selectionBar = useRef<HTMLDivElement>(null);
+  const viewing = useViewingPhotoId();
+  const viewed = useRef<Id | null>(null);
+  const { returnTo } = viewer;
   useEffect(() => {
-    if (shownView.current === view) return;
-    shownView.current = view;
-    if (view === 'grid' && largeId) gridBox.current?.querySelector(`[data-photo-id="${CSS.escape(largeId)}"]`)?.scrollIntoView({ block: 'center' });
-  }, [view, largeId]);
+    const cardOf = (id: Id) => gridBox.current?.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(id)}"]`);
+    const reveal = (id: Id) => {
+      const card = cardOf(id);
+      if (!card) return;
+      const box = card.getBoundingClientRect();
+      const area = clearArea(card);
+      if (box.top < area.top || box.bottom > area.bottom) card.scrollIntoView({ block: 'center' });
+    };
+    if (viewing) {
+      viewed.current = viewing;
+      lastViewed.set(page, viewing);
+      const button = cardOf(viewing)?.querySelector<HTMLElement>('[data-testid="photo-card-open"]');
+      if (button) returnTo(button);
+      // กด ← → รัว ๆ: เลื่อนครั้งเดียวเมื่อหยุด
+      const timer = window.setTimeout(() => reveal(viewing), 200);
+      return () => window.clearTimeout(timer);
+    }
+    if (viewed.current) reveal(viewed.current);
+    viewed.current = null;
+  }, [viewing, page, returnTo]);
 
   const lastKey = useRef(selectionKey);
   useEffect(() => {
@@ -139,14 +162,20 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   requestMore.current = () => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   };
+  const flags = useMemo(() => new Map(items.flatMap((p) => (p.flag ? [[p.id, p.flag] as const] : []))), [items]);
   const sync = viewer.sync;
   useEffect(() => {
-    sync(owner, { ids: items.map((p) => p.id), total, requestMore: hasNextPage ? () => requestMore.current() : undefined });
-  }, [sync, owner, items, total, hasNextPage]);
+    sync(owner, { ids: items.map((p) => p.id), total, flags, requestMore: hasNextPage ? () => requestMore.current() : undefined });
+  }, [sync, owner, items, total, flags, hasNextPage]);
 
-  // เปิดรูปตามลำดับของผลชุดนี้ (edit = เปิดมาที่หน้าแต่งภาพ แล้วไปต่อด้วย ← → ได้ทั้งชุด)
-  const openPhoto = (photo: PhotoResult, edit = false) =>
-    viewer.open(photo.id, { ids: items.map((p) => p.id), originLabel, total, owner, requestMore: hasNextPage ? () => requestMore.current() : undefined, edit });
+  // เปิดรูปตามลำดับของผลชุดนี้ (edit = เปิดมาที่หน้าแต่งภาพ แล้วไปต่อด้วย ← → ได้ทั้งชุด · โหมดแต่งภาพที่ค้างไว้ก็เปิดต่อ)
+  const openPhoto = (photo: PhotoResult, edit = useUi.getState().photoEditing) =>
+    viewer.open(photo.id, { ids: items.map((p) => p.id), originLabel, total, owner, flags, requestMore: hasNextPage ? () => requestMore.current() : undefined, edit });
+  // "ดูรูปใหญ่": ต่อจากรูปที่ดูล่าสุดของหน้านี้ · ยังไม่เคยดู (หรือรูปนั้นไม่อยู่ในผลแล้ว) = รูปแรก
+  const openLarge = () => {
+    const photo = items.find((p) => p.id === lastViewed.get(page)) ?? items[0];
+    if (photo) openPhoto(photo);
+  };
   const first = items[0];
   const startEditing = first ? () => openPhoto(first, true) : null;
 
@@ -169,7 +198,7 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
     startEditing,
   };
 
-  // แถวหัว: สรุปผลของแต่ละหน้า + สลับมุมมองและขนาดรูป (แสดงเมื่อมีรูปให้ปรับ)
+  // แถวหัว: สรุปผลของแต่ละหน้า + ขนาดรูปและสลับไปดูรูปใหญ่ (แสดงเมื่อมีรูป)
   const selected = selectionCount(selection);
   const header = (hasPhotos: boolean) => {
     const content = summary?.(meta);
@@ -200,7 +229,8 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
             ส่งออก {formatCount(selected || list.total)} รูป
           </Button>
         </div>
-        {sizeControl && <PhotoViewControls />}
+        {sizeControl && <ThumbSizeSlider />}
+        <ViewToggle view="grid" onChange={openLarge} />
       </div>
     );
   };
@@ -233,42 +263,23 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   return (
     <>
       {header(true)}
-      {view === 'large' ? (
-        <PhotoLarge
+      <div ref={gridBox}>
+        <PhotoGrid
           items={list.items}
           label={label}
-          total={list.total}
-          photoId={largeId}
-          onPhotoChange={setLargeId}
           selection={selection}
           onSelectionChange={setSelection}
-          selectionBar={selectionBar}
-          onOpen={openPhoto}
+          onOpen={(photo) => openPhoto(photo)}
           hasMore={Boolean(list.hasNextPage)}
+          loadingMore={list.isFetchingNextPage}
           onLoadMore={() => requestMore.current()}
           showEvent={showEvent}
-          reveal={switched}
+          total={list.total}
+          onFlag={flagSelected}
         />
-      ) : (
-        <div ref={gridBox}>
-          <PhotoGrid
-            items={list.items}
-            label={label}
-            selection={selection}
-            onSelectionChange={setSelection}
-            onOpen={(photo) => openPhoto(photo)}
-            hasMore={Boolean(list.hasNextPage)}
-            loadingMore={list.isFetchingNextPage}
-            onLoadMore={() => requestMore.current()}
-            showEvent={showEvent}
-            total={list.total}
-            onFlag={flagSelected}
-          />
-        </div>
-      )}
+      </div>
       {list.isError && <ErrorState compact error={list.error} title="โหลดรูปเพิ่มไม่สำเร็จ" onRetry={() => void list.fetchNextPage()} />}
       <SelectionBar
-        ref={selectionBar}
         selection={selection}
         onSelectionChange={setSelection}
         loadedIds={ids}

@@ -1,10 +1,11 @@
 import { useDeferredValue, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import { toast } from 'sonner';
 import { Check, ChevronRight, FolderPlus, Images, Pencil, Plus, Search, SearchX, Trash2, UserMinus, UserPlus, Users, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useTextParam, useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, LoadingBlock, Spinner } from '@/components/ui/Feedback';
@@ -19,6 +20,7 @@ import { groupSearchPath } from '@/features/search/searchParams';
 import { FaceAvatar } from './FaceAvatar';
 
 /** ค่าในช่อง `?group=` ของมุมมอง "ยังไม่จัดกลุ่ม" (คำนวณจากคนที่ไม่มีกลุ่ม ไม่ใช่กลุ่มจริง) */
+const VIEW = { session: ['group', 'q'] } as const;
 const UNGROUPED = 'ungrouped';
 const MAX_GROUP_NAME = 80;
 
@@ -28,7 +30,7 @@ const MAX_GROUP_NAME = 80;
  */
 export function PersonGroupsPage() {
   useDocumentTitle('จัดกลุ่มบุคคล');
-  const [params, setParams] = useSearchParams();
+  const [params, patch] = useViewParams('groups', VIEW);
   const groups = useGroups();
   const active = usePeople();
   const ungroupedCount = (active.data ?? []).filter((p) => p.groups.length === 0).length;
@@ -37,7 +39,8 @@ export function PersonGroupsPage() {
   // ไม่ระบุกลุ่ม: เปิดกลุ่มแรก (ยังไม่มีกลุ่ม = หน้าว่างที่ชวนสร้างกลุ่มแรก)
   const selected = wanted ?? list[0]?.id ?? null;
   const group = selected && selected !== UNGROUPED ? (list.find((g) => g.id === selected) ?? null) : null;
-  const select = (key: string | null, replace = false) => setParams(key ? { group: key } : {}, { replace });
+  const select = (key: string | null, replace = false) => patch({ group: key, q: null }, { push: !replace });
+  const search = { text: params.get('q') ?? '', onChange: (q: string) => patch({ q }) };
 
   return (
     <Page>
@@ -51,9 +54,9 @@ export function PersonGroupsPage() {
           <GroupList groups={list} selected={selected} ungroupedCount={ungroupedCount} onSelect={select} />
           <section className="min-w-0 rounded-2xl border border-line bg-surface p-5 shadow-card" aria-label="บุคคลในกลุ่ม">
             {selected === UNGROUPED ? (
-              <MembersPane key={UNGROUPED} group={null} groups={list} />
+              <MembersPane key={UNGROUPED} group={null} groups={list} search={search} />
             ) : group ? (
-              <MembersPane key={group.id} group={group} groups={list} onDeleted={() => select(null, true)} />
+              <MembersPane key={group.id} group={group} groups={list} search={search} onDeleted={() => select(null, true)} />
             ) : selected ? (
               <EmptyState
                 compact
@@ -337,8 +340,18 @@ function useMembership() {
 }
 
 /** บุคคลในกลุ่มหนึ่ง (หรือมุมมอง "ยังไม่จัดกลุ่ม" เมื่อ group = null) + แถบเลือกหลายคน */
-function MembersPane({ group, groups, onDeleted }: { group: GroupSummary | null; groups: GroupSummary[]; onDeleted?: () => void }) {
-  const [text, setText] = useState('');
+function MembersPane({
+  group,
+  groups,
+  search,
+  onDeleted,
+}: {
+  group: GroupSummary | null;
+  groups: GroupSummary[];
+  search: { text: string; onChange: (text: string) => void };
+  onDeleted?: () => void;
+}) {
+  const [text, setText] = useTextParam(search.text, search.onChange);
   const term = useDeferredValue(text.trim());
   const [selected, setSelected] = useState<Set<Id>>(new Set());
   const [adding, setAdding] = useState(false);

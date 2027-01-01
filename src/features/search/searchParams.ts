@@ -53,6 +53,17 @@ export function parseFlagFilter(value: string | null): FlagFilter {
 export function parseEditFilter(value: string | null): EditFilter {
   return value && (EDIT_FILTERS as string[]).includes(value) ? (value as EditFilter) : 'any';
 }
+
+/** อ่านตัวกรองสถานะใบหน้าจาก URL (ค่าแปลกปลอม = ทั้งหมด) */
+export function parseFaceFilter(value: string | null): SearchParams['faceFilter'] {
+  return value && (FACE_FILTERS as string[]).includes(value) ? (value as SearchParams['faceFilter']) : 'any';
+}
+
+/** อ่านการเรียงจาก URL (ไม่มีหรือค่าแปลกปลอม = ค่าเริ่มต้นของหน้านั้น) */
+export function parseSort(value: string | null, fallback: SearchParams['sort']): SearchParams['sort'] {
+  return value && (SORTS as string[]).includes(value) ? (value as SearchParams['sort']) : fallback;
+}
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function list(value: string | null): Id[] {
@@ -62,8 +73,6 @@ function list(value: string | null): Id[] {
 }
 
 export function parseFilters(search: URLSearchParams): SearchFilters {
-  const sort = search.get('sort') as SearchParams['sort'] | null;
-  const face = search.get('face') as SearchParams['faceFilter'] | null;
   const from = search.get('from') ?? '';
   const to = search.get('to') ?? '';
   return {
@@ -76,8 +85,8 @@ export function parseFilters(search: URLSearchParams): SearchFilters {
     from: ISO_DATE.test(from) ? from : '',
     to: ISO_DATE.test(to) ? to : '',
     includeUnknownDate: search.get('unk') === '1',
-    faceFilter: face && FACE_FILTERS.includes(face) ? face : 'any',
-    sort: sort && SORTS.includes(sort) ? sort : 'taken_desc',
+    faceFilter: parseFaceFilter(search.get('face')),
+    sort: parseSort(search.get('sort'), 'taken_desc'),
     includeAi: search.get('ai') !== '0',
     editFilter: parseEditFilter(search.get('ed')),
     flagFilter: parseFlagFilter(search.get('fl')),

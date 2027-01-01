@@ -12,11 +12,7 @@ const EXPORT_RESIZE_KEY = 'puriphoto.exportResize';
 const SHRINK_RESIZE_KEY = 'puriphoto.shrinkResize';
 const EXPORT_WATERMARK_KEY = 'puriphoto.exportWatermark';
 const CULL_VIEW_KEY = 'puriphoto.cullView';
-const PHOTO_VIEW_KEY = 'puriphoto.photoView';
 const SHOW_FACES_KEY = 'puriphoto.showFaces';
-
-/** มุมมองของรายการรูป: grid = ตาราง · large = รูปใหญ่หนึ่งใบ ภาพย่อเรียงอยู่ข้างล่าง */
-export type PhotoView = 'grid' | 'large';
 
 /** มุมมองของ "AI ช่วยคัด": overview = ทุกชุดเป็นภาพย่อ · compare = ทีละชุดเป็นรูปใหญ่ */
 export type CullView = 'overview' | 'compare';
@@ -93,8 +89,6 @@ interface SettingsState {
   setExportWatermark: (choice: WatermarkChoice) => void;
   cullView: CullView;
   setCullView: (view: CullView) => void;
-  photoView: PhotoView;
-  setPhotoView: (view: PhotoView) => void;
   /** กรอบและชื่อของใบหน้าในตัวดูภาพ (ค่าเริ่มต้น แสดง) */
   showFaces: boolean;
   setShowFaces: (show: boolean) => void;
@@ -148,10 +142,5 @@ export const useSettings = create<SettingsState>((set) => ({
   setCullView: (cullView) => {
     write(CULL_VIEW_KEY, cullView === 'compare' ? cullView : null);
     set({ cullView });
-  },
-  photoView: read(PHOTO_VIEW_KEY) === 'large' ? 'large' : 'grid',
-  setPhotoView: (photoView) => {
-    write(PHOTO_VIEW_KEY, photoView === 'large' ? photoView : null);
-    set({ photoView });
   },
 }));

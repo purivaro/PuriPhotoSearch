@@ -86,3 +86,6 @@ export function brushToSource(
 
 /** กรอบที่ลากเล็กเกินไป (พิกเซลบนจอ) ไม่นับ — คลิกพลาด */
 export const MIN_DRAG_PX = 10;
+
+/** แปรงลบสิ่งของ: เส้นผ่านศูนย์กลางบนจอ (พิกเซล) */
+export const REMOVE_BRUSH = { min: 8, max: 160 };

@@ -61,6 +61,9 @@ interface AssistantState {
   provider: AiProvider;
   tools: boolean;
   messages: ChatMessage[];
+  /** ข้อความที่พิมพ์ค้างไว้ในช่อง — ปิดแผงแล้วเปิดใหม่ยังอยู่ */
+  draft: string;
+  setDraft: (draft: string) => void;
   reference: AttachedReference | null;
   setReference: (reference: AttachedReference | null) => void;
   /** ให้ AI แต่งรูปที่เลือกให้ดูเหมือนภาพตัวอย่าง (ด้วยเครื่องมือแต่งภาพของแอป) */
@@ -154,6 +157,8 @@ export const useAssistant = create<AssistantState>((set, get) => {
     provider: storedProvider(),
     tools: read(TOOLS_KEY) !== 'false',
     messages: [],
+    draft: '',
+    setDraft: (draft) => set({ draft }),
     running: null,
     signingIn: null,
     signInError: null,

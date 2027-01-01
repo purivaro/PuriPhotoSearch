@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { Calendar, Folder, ScanSearch, Search, SearchX, UserPlus, UsersRound, X } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useTextParam, useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { DateField } from '@/components/ui/DateField';
 import { EmptyState, ErrorState, Spinner } from '@/components/ui/Feedback';
@@ -18,29 +19,28 @@ import type { PersonMode, SearchParams } from '@/lib/ipc/types';
 import { PHOTO_PAGE_SIZE, useCapabilities, useEvents, useGroups, usePeople } from '@/lib/queries';
 import { DEFAULT_FILTERS, filterIdentity, filtersToQuery, filtersToSearch, hasActiveFilters, hasDateFilter, parseFilters, type SearchFilters } from './searchParams';
 
+const FILTER_KEYS = ['q', 'p', 'pm', 'g', 'e', 'df', 'from', 'to', 'unk', 'face', 'ai', 'ed', 'fl', 'sort'] as const;
+// การค้นครั้งล่าสุดอยู่จนปิดแอป (รวมที่มาจากลิงก์ เช่น "รูปที่อยู่ด้วยกัน"): ไปหน้าอื่นแล้วกลับมาค้นต่อได้เลย
+const VIEW = { always: ['sort'], session: FILTER_KEYS.filter((key) => key !== 'sort'), followLinks: true } as const;
+
 const CHIP = 'inline-flex h-9 items-center gap-1.5 rounded-full border border-brand-line bg-brand-soft pr-1 text-sm font-semibold text-action';
 
 /** S06 — ค้นหารูปและผลลัพธ์: ค้นข้ามกิจกรรมด้วยคน กิจกรรม วันที่ และชื่อไฟล์ (เงื่อนไขอยู่ใน URL) */
 export function SearchPage() {
   useDocumentTitle('ค้นหารูป');
-  const [params, setParams] = useSearchParams();
+  const [params, patchParams] = useViewParams('search', VIEW);
   const filters = useMemo(() => parseFilters(params), [params]);
-  const [text, setText] = useState(filters.text);
   const people = usePeople({ includeArchived: true });
   const capabilities = useCapabilities();
   const [personOpen, setPersonOpen] = useState(false);
 
-  const update = (patch: Partial<SearchFilters>) => setParams(filtersToSearch({ ...filters, ...patch }), { replace: true });
-
-  // URL เปลี่ยนจากภายนอก (เช่นเลือกจาก ⌘K) → ช่องพิมพ์ตามให้ตรง
-  useEffect(() => setText(filters.text), [filters.text]);
+  const write = (next: SearchFilters) => {
+    const search = filtersToSearch(next);
+    patchParams(Object.fromEntries(FILTER_KEYS.map((key) => [key, search.get(key)])));
+  };
+  const update = (patch: Partial<SearchFilters>) => write({ ...filters, ...patch });
   // พิมพ์แล้วรอจังหวะสั้น ๆ ก่อนค้น; ผลของคำเก่าไม่ทับคำใหม่เพราะ key ของ query ผูกกับเงื่อนไข
-  useEffect(() => {
-    if (text.trim() === filters.text.trim()) return;
-    const timer = window.setTimeout(() => update({ text }), 280);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text]);
+  const [text, setText] = useTextParam(filters.text, (next) => update({ text: next }));
 
   const query = useMemo(() => filtersToQuery(filters, PHOTO_PAGE_SIZE), [filters]);
   const personById = useMemo(() => new Map((people.data ?? []).map((p) => [p.id, p])), [people.data]);
@@ -50,7 +50,7 @@ export function SearchPage() {
   const byPeople = filters.personIds.length > 0 || filters.groupIds.length > 0;
   const clearAll = () => {
     setText('');
-    setParams(filtersToSearch({ ...DEFAULT_FILTERS, sort: filters.sort }), { replace: true });
+    write({ ...DEFAULT_FILTERS, sort: filters.sort });
   };
 
   const dateLabel = dateFilterLabel(filters);

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router';
 import { ClipboardCheck, History } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useViewParams } from '@/app/useViewParams';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
 import { formatCount } from '@/lib/format';
@@ -12,12 +12,14 @@ import { EditHistory } from './EditHistory';
 import { JobCard } from './JobCard';
 
 type ActivityTab = 'current' | 'history' | 'edits';
+const VIEW = { session: ['tab', 'undo'] } as const;
+
 const CURRENT: JobSnapshot['state'][] = ['queued', 'running', 'pausing', 'paused', 'blocked', 'cancel_requested'];
 
 /** S19 — ศูนย์งานและประวัติ: งานเบื้องหลังทั้งหมดจากสถานะที่บันทึกไว้จริง (เปิดแอปใหม่ก็ยังเห็นงานเดิม) และประวัติการแก้ข้อมูล */
 export function ActivityPage() {
   useDocumentTitle('งานและประวัติ');
-  const [params, setParams] = useSearchParams();
+  const [params, patch] = useViewParams('activity', VIEW);
   const focusJob = params.get('job');
   const jobs = useQuery({
     queryKey: qk.jobsAll,
@@ -40,9 +42,7 @@ export function ActivityPage() {
         testId="activity-tab"
         value={tab}
         onChange={(value) => {
-          const next = new URLSearchParams(params);
-          next.set('tab', value);
-          setParams(next, { replace: true });
+          patch({ tab: value });
         }}
         items={[
           { value: 'current', label: `กำลังทำ / รอคิว${current.length ? ` (${formatCount(current.length)})` : ''}` },
@@ -52,7 +52,7 @@ export function ActivityPage() {
         className="mb-4"
       />
       {tab === 'edits' ? (
-        <EditHistory />
+        <EditHistory undoableOnly={params.get('undo') === '1'} onUndoableOnlyChange={(on) => patch({ undo: on ? '1' : null })} />
       ) : jobs.isPending ? (
         <LoadingBlock label="กำลังโหลดรายการงาน…" />
       ) : jobs.isError ? (
