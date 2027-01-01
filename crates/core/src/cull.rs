@@ -1,7 +1,8 @@
 //! AI ช่วยคัดภาพ (DECISIONS ข้อ 37): วัดความคมของแต่ละรูปและความเหมือนระหว่างรูป แล้วเลือกรูปที่ดีที่สุดของแต่ละช่วงที่ถ่ายต่อเนื่อง
 //! และไม่เอารูปที่เบลอกว่ารูปอื่นในกิจกรรมมาก — ระดับการคัด 1 (เบามาก ได้รูปมาก) ถึง 5 (เข้มมาก ได้รูปน้อย)
 //!
-//! คำนวณในเครื่องทั้งหมดจากภาพที่ย่อด้านยาว [`MEASURE_EDGE`] ไม่ส่งรูปออกไปไหน · ไม่ใช้โมเดล AI (ใช้ใบหน้าที่ตัววิเคราะห์ใบหน้าหาไว้ถ้ามี)
+//! คำนวณในเครื่องทั้งหมดจากภาพที่ย่อด้านยาว [`MEASURE_EDGE`] ไม่ส่งรูปออกไปไหน · ใช้ใบหน้าที่ตัววิเคราะห์ใบหน้าหาไว้ถ้ามี
+//! · ตาหลับ ([`crate::eyes`]) ดูเฉพาะเมื่อผู้ใช้ดาวน์โหลดตัวดูตาแล้ว ไม่มีก็คัดได้เหมือนเดิมทุกอย่าง
 
 use image::{imageops, GrayImage, RgbImage};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -36,6 +37,9 @@ const NEIGHBOURS: usize = 6;
 /// ใบหน้าเบลอเมื่อขอบกว้างกว่ารูปข้างเคียง (ความคมจากความกว้างของขอบต่ำกว่าค่ากลางเท่านี้) ด้วย
 const EDGE_BLUR: f32 = 0.8;
 const THUMB_SHORT: u32 = 16;
+/// คะแนนที่เสียเมื่อทุกคนในใบนั้นตาหลับทั้งที่ใบอื่นของช่วงลืมตา (คูณรากที่สองของสัดส่วน — หลับคนเดียวในสิบคนก็ยังมีผล)
+/// เท่ากับความคมทั้งหมด: ใบที่ลืมตาชนะเสมอถ้าไม่เบลอ (ใบที่เบลอถูกตัดออกก่อนแล้ว)
+const SHUT_COST: f32 = 0.6;
 
 /// ผลวัดของรูปหนึ่งรูป (เก็บใน `photo_quality`)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +62,9 @@ pub struct Quality {
     pub portrait: bool,
     /// สีโดยรวม 4×4×4 ช่อง (สัดส่วน × 255)
     pub colors: Vec<u8>,
+    /// ตาของแต่ละใบหน้าที่ใหญ่พอ ([`crate::eyes`]) — None = ยังไม่ได้ดูตา (ยังไม่มีตัวดูตา)
+    #[serde(default)]
+    pub eyes: Option<Vec<crate::eyes::Eyes>>,
 }
 
 /// วัดรูปที่ตั้งตรงแล้ว · `faces` = กรอบใบหน้า [x, y, w, h] เป็นสัดส่วนบนภาพนี้
@@ -138,7 +145,18 @@ pub fn measure(img: &RgbImage, faces: &[[f64; 4]]) -> Quality {
     let total = hist.iter().sum::<u32>().max(1) as f32;
     let colors = hist.iter().map(|&n| (n as f32 / total * 255.0).round() as u8).collect();
 
-    Quality { sharpness, face_sharpness, face_detail, faces: used, brightness, clipped, thumb, portrait, colors }
+    Quality {
+        sharpness,
+        face_sharpness,
+        face_detail,
+        faces: used,
+        brightness,
+        clipped,
+        thumb,
+        portrait,
+        colors,
+        eyes: None,
+    }
 }
 
 /// ความคมของใบหน้าจากความกว้างของขอบ (ตา คิ้ว ปาก ไรผม): ขอบที่คมแคบเสมอไม่ว่าผิวจะเรียบแค่ไหน ขอบที่หลุดโฟกัสกว้าง
@@ -314,6 +332,9 @@ pub enum Reason {
     /// ซ้ำกับรูปที่เลือกไว้ของช่วงเดียวกัน
     #[serde(rename_all = "camelCase")]
     Duplicate { of: String },
+    /// มีคนตาหลับ ใบที่เลือกไว้ของช่วงเดียวกันลืมตา
+    #[serde(rename_all = "camelCase")]
+    Eyes { of: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -413,15 +434,17 @@ pub fn plan(shots: &[Shot], level: u8) -> Vec<Decision> {
         let qs: Vec<&Quality> = g.iter().map(|&i| shots[i].quality.as_ref().expect("วัดแล้ว")).collect();
         let sharp_rank: Vec<f32> = g.iter().map(|&i| rel_all[i]).collect();
         // คะแนนเทียบกันภายในช่วง: คมกว่า · เห็นหน้าครบกว่า · สว่างจ้าน้อยกว่า · ใบหลังของช่วงได้เปรียบเล็กน้อย
-        // (ช่างภาพมักถ่ายซ้ำเมื่อใบแรกยังไม่ได้ — ใบหลังตัวแบบนิ่งแล้ว)
+        // (ช่างภาพมักถ่ายซ้ำเมื่อใบแรกยังไม่ได้ — ใบหลังตัวแบบนิ่งแล้ว) · ตาหลับน้อยกว่า (เทียบกับคนเดิมในใบอื่นของช่วง)
         let top_rank = sharp_rank.iter().copied().fold(f32::MIN, f32::max).max(1e-6);
         let top_faces = qs.iter().map(|q| q.faces).max().unwrap_or(0).max(1) as f32;
         let least_clipped = qs.iter().map(|q| q.clipped).fold(f32::MAX, f32::min);
         let last = (g.len() - 1).max(1) as f32;
+        let shut = crate::eyes::shut(&qs.iter().map(|q| q.eyes.as_deref().unwrap_or_default()).collect::<Vec<_>>());
         let score = |k: usize| {
             let q = qs[k];
             0.6 * sharp_rank[k] / top_rank + 0.25 * q.faces as f32 / top_faces - 2.0 * (q.clipped - least_clipped)
                 + 0.04 * k as f32 / last
+                - SHUT_COST * shut[k].sqrt()
         };
         let user_pick = g.iter().position(|&i| shots[i].user == Some(Flag::Pick));
         let candidates: Vec<usize> = (0..g.len()).filter(|&k| shots[g[k]].user != Some(Flag::Reject)).collect();
@@ -441,9 +464,10 @@ pub fn plan(shots: &[Shot], level: u8) -> Vec<Decision> {
             if shots[i].user.is_some() {
                 continue;
             }
-            // ช่วงนั้นมีรูปที่เก็บไว้แล้ว = ซ้ำ (บอกว่ามีรูปที่ดีกว่าของช่วงเดียวกัน) · ไม่มี = เบลอ
+            // ช่วงนั้นมีรูปที่เก็บไว้แล้ว = ซ้ำ (บอกว่ามีรูปที่ดีกว่าของช่วงเดียวกัน · ตาหลับมากกว่าใบนั้น = บอกว่าตาหลับ) · ไม่มี = เบลอ
             let (flag, reason) = match keeper {
                 Some(b) if b == k => (Flag::Pick, Reason::Best),
+                Some(b) if shut[k] > shut[b] => (Flag::Reject, Reason::Eyes { of: shots[g[b]].photo_id.clone() }),
                 Some(b) => (Flag::Reject, Reason::Duplicate { of: shots[g[b]].photo_id.clone() }),
                 None => (Flag::Reject, Reason::Blur),
             };
@@ -465,8 +489,19 @@ pub struct CullStatus {
     /// ผู้ใช้คัดเองแล้ว (AI ไม่แตะ) / AI คัดไว้
     pub user_flagged: i64,
     pub ai_flagged: i64,
+    /// รูปที่มีใบหน้า (ตัวดูตามีประโยชน์เฉพาะเมื่อมี)
+    pub with_faces: i64,
+    /// ตัวดูตา (หารูปที่ตาหลับ) — ไม่มีก็คัดได้ แค่ไม่รู้เรื่องตา
+    pub eyes: crate::subject::ModelStatus,
     /// งานวัดที่ยังทำอยู่
     pub job: Option<JobSnapshot>,
+}
+
+const HAS_FACES: &str = "EXISTS (SELECT 1 FROM faces f WHERE f.photo_revision_id = r.id AND f.status = 'active')";
+
+/// รูปที่ยังต้องวัด: ยังไม่เคยวัด หรือมีตัวดูตาแล้ว (?3) แต่รูปที่มีใบหน้านี้ยังไม่ได้ดูตา
+fn unmeasured() -> String {
+    format!("(q.revision_id IS NULL OR (?3 AND q.eyes_version IS NOT {} AND {HAS_FACES}))", crate::eyes::VERSION)
 }
 
 const EVENT_PHOTOS: &str = "FROM event_photos ep
@@ -489,21 +524,25 @@ fn active_job(conn: &Connection, event_id: &str) -> Result<Option<JobSnapshot>> 
 }
 
 pub fn status(app: &App, event_id: &str) -> Result<CullStatus> {
+    let eyes = crate::subject::eyes_status(app)?;
     let conn = app.db();
-    let (total, measured, user_flagged, ai_flagged): (i64, i64, i64, i64) = conn.query_row(
+    let (total, missing, user_flagged, ai_flagged, with_faces): (i64, i64, i64, i64, i64) = conn.query_row(
         &format!(
-            "SELECT COUNT(*), COUNT(q.revision_id), COUNT(CASE WHEN pk.source = 'user' THEN 1 END),
-                    COUNT(CASE WHEN pk.source = 'ai' THEN 1 END)
-             {EVENT_PHOTOS} AND l.available = 1"
+            "SELECT COUNT(*), COUNT(CASE WHEN {} THEN 1 END), COUNT(CASE WHEN pk.source = 'user' THEN 1 END),
+                    COUNT(CASE WHEN pk.source = 'ai' THEN 1 END), COUNT(CASE WHEN {HAS_FACES} THEN 1 END)
+             {EVENT_PHOTOS} AND l.available = 1",
+            unmeasured()
         ),
-        params![event_id, VERSION],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        params![event_id, VERSION, eyes.state == "ready"],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     )?;
-    Ok(CullStatus { total, measured, user_flagged, ai_flagged, job: active_job(&conn, event_id)? })
+    let job = active_job(&conn, event_id)?;
+    Ok(CullStatus { total, measured: total - missing, user_flagged, ai_flagged, with_faces, eyes, job })
 }
 
 /// เริ่มงานวัดรูปที่ยังไม่ได้วัดของกิจกรรม (หรือคืนงานเดิมที่ยังทำอยู่) — None = วัดครบแล้ว
 pub fn analyze(app: &App, event_id: &str) -> Result<Option<JobSnapshot>> {
+    let eyes = app.ai.subject.eye_reader().is_some();
     let id = {
         let conn = app.db();
         let title: String = conn
@@ -519,8 +558,8 @@ pub fn analyze(app: &App, event_id: &str) -> Result<Option<JobSnapshot>> {
             job.id
         } else {
             let missing: i64 = conn.query_row(
-                &format!("SELECT COUNT(*) {EVENT_PHOTOS} AND l.available = 1 AND q.revision_id IS NULL"),
-                params![event_id, VERSION],
+                &format!("SELECT COUNT(*) {EVENT_PHOTOS} AND l.available = 1 AND {}", unmeasured()),
+                params![event_id, VERSION, eyes],
                 |r| r.get(0),
             )?;
             if missing == 0 {
@@ -555,12 +594,14 @@ pub(crate) fn run(ctx: &JobCtx) -> Result<Outcome> {
     let conn = ctx.conn;
     let event_id = ctx.job.event_id.clone().ok_or_else(|| AppError::internal("งานคัดภาพไม่ได้ระบุกิจกรรม"))?;
     ctx.stage("measure")?;
+    let reader = ctx.ai().subject.eye_reader();
     let items: Vec<Item> = conn
         .prepare(&format!(
             "SELECT p.id, r.id, l.os_path, l.filename, r.size, r.mtime_ns {EVENT_PHOTOS}
-               AND l.available = 1 AND q.revision_id IS NULL ORDER BY l.filename_key"
+               AND l.available = 1 AND {} ORDER BY l.filename_key",
+            unmeasured()
         ))?
-        .query_map(params![event_id, VERSION], |r| {
+        .query_map(params![event_id, VERSION, reader.is_some()], |r| {
             Ok(Item {
                 photo_id: r.get(0)?,
                 revision_id: r.get(1)?,
@@ -584,8 +625,9 @@ pub(crate) fn run(ctx: &JobCtx) -> Result<Outcome> {
         let faces: Vec<Vec<[f64; 4]>> =
             chunk.iter().map(|it| face_boxes(conn, &it.revision_id)).collect::<Result<_>>()?;
         let results: Vec<Result<Quality>> = std::thread::scope(|s| {
+            let reader = reader.as_deref();
             let handles: Vec<_> =
-                chunk.iter().zip(&faces).map(|(it, f)| s.spawn(move || measure_file(&it.path, f))).collect();
+                chunk.iter().zip(&faces).map(|(it, f)| s.spawn(move || measure_file(&it.path, f, reader))).collect();
             handles
                 .into_iter()
                 .map(|h| h.join().unwrap_or_else(|_| Err(AppError::internal("วัดรูปนี้ไม่สำเร็จ (ตัวประมวลผลภาพหยุดทำงาน)"))))
@@ -623,22 +665,28 @@ fn face_boxes(conn: &Connection, revision_id: &str) -> Result<Vec<[f64; 4]>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn measure_file(path: &std::path::Path, faces: &[[f64; 4]]) -> Result<Quality> {
+fn measure_file(
+    path: &std::path::Path,
+    faces: &[[f64; 4]],
+    reader: Option<&dyn crate::eyes::EyeReader>,
+) -> Result<Quality> {
     let bytes = crate::media::read_file(path)?;
     let img = crate::media::decode_upright(&bytes, MEASURE_EDGE)?.to_rgb8();
-    Ok(measure(&img, faces))
+    let mut q = measure(&img, faces);
+    q.eyes = reader.map(|r| crate::eyes::read(&img, faces, r)).transpose()?;
+    Ok(q)
 }
 
 fn save(conn: &Connection, revision_id: &str, q: &Quality) -> Result<()> {
     conn.execute(
         "INSERT INTO photo_quality(revision_id, version, sharpness, face_sharpness, face_detail, faces, brightness, clipped,
-                                   portrait, thumb, colors, measured_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                                   portrait, thumb, colors, measured_at, eyes, eyes_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT(revision_id) DO UPDATE SET version = excluded.version, sharpness = excluded.sharpness,
            face_sharpness = excluded.face_sharpness, face_detail = excluded.face_detail, faces = excluded.faces,
            brightness = excluded.brightness,
            clipped = excluded.clipped, portrait = excluded.portrait, thumb = excluded.thumb, colors = excluded.colors,
-           measured_at = excluded.measured_at",
+           measured_at = excluded.measured_at, eyes = excluded.eyes, eyes_version = excluded.eyes_version",
         params![
             revision_id,
             VERSION,
@@ -651,7 +699,9 @@ fn save(conn: &Connection, revision_id: &str, q: &Quality) -> Result<()> {
             q.portrait,
             q.thumb,
             q.colors,
-            util::now()
+            util::now(),
+            q.eyes.as_ref().map(serde_json::to_string).transpose().map_err(AppError::internal)?,
+            q.eyes.as_ref().map(|_| crate::eyes::VERSION)
         ],
     )?;
     Ok(())
@@ -662,7 +712,8 @@ fn load_shots(conn: &Connection, event_id: &str) -> Result<Vec<Shot>> {
     let rows = conn
         .prepare(&format!(
             "SELECT p.id, r.taken_at_local, q.sharpness, q.face_sharpness, q.faces, q.brightness, q.clipped, q.portrait,
-                    q.thumb, q.colors, CASE WHEN pk.source = 'user' THEN pk.flag END, q.face_detail
+                    q.thumb, q.colors, CASE WHEN pk.source = 'user' THEN pk.flag END, q.face_detail,
+                    q.eyes
              {EVENT_PHOTOS} AND l.available = 1 ORDER BY r.taken_at_local IS NULL, r.taken_at_local, l.filename_key"
         ))?
         .query_map(params![event_id, VERSION], |r| {
@@ -677,6 +728,7 @@ fn load_shots(conn: &Connection, event_id: &str) -> Result<Vec<Shot>> {
                     portrait: r.get(7)?,
                     thumb: r.get(8)?,
                     colors: r.get(9)?,
+                    eyes: r.get::<_, Option<String>>(12)?.and_then(|t| serde_json::from_str(&t).ok()),
                 }),
                 None => None,
             };
@@ -720,6 +772,8 @@ pub struct LevelCount {
     pub keep: usize,
     pub duplicates: usize,
     pub blurry: usize,
+    /// ไม่เอาเพราะมีคนตาหลับ
+    pub eyes_shut: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -740,6 +794,7 @@ fn count(level: u8, plan: &[Decision]) -> LevelCount {
         keep: plan.iter().filter(|d| d.flag == Flag::Pick).count(),
         duplicates: plan.iter().filter(|d| matches!(d.reason, Reason::Duplicate { .. })).count(),
         blurry: plan.iter().filter(|d| d.reason == Reason::Blur).count(),
+        eyes_shut: plan.iter().filter(|d| matches!(d.reason, Reason::Eyes { .. })).count(),
     }
 }
 
@@ -800,6 +855,7 @@ pub fn apply(app: &App, event_id: &str, level: u8, keep: &[String], drop: &[Stri
                 Reason::Best => ("best", None),
                 Reason::Blur => ("blur", None),
                 Reason::Duplicate { of } => ("duplicate", Some(of.as_str())),
+                Reason::Eyes { of } => ("eyes", Some(of.as_str())),
             };
             out.updated += tx.execute(
                 "INSERT INTO photo_picks(photo_id, flag, updated_at, source, reason, reason_photo_id) VALUES (?1, ?2, ?3, 'ai', ?4, ?5)
@@ -944,6 +1000,44 @@ mod tests {
         let plan = plan(&shots, 3);
         assert!(plan.iter().all(|d| d.photo_id == "a2"), "{plan:?}");
         assert_eq!(plan[0].reason, Reason::Duplicate { of: "a1".into() });
+    }
+
+    #[test]
+    fn shut_eyes_lose_to_an_open_frame_of_the_same_burst_only() {
+        use crate::eyes::Eyes;
+        let face = |x: f32, open: f32| Eyes { x, y: 0.3, w: 0.1, h: 0.15, l: open, r: open };
+        let with = |mut s: Shot, eyes: Vec<Eyes>| {
+            s.quality.as_mut().unwrap().eyes = Some(eyes);
+            s
+        };
+        let other = RgbImage::from_fn(600, 400, |x, y| Rgb([((x * y) % 251) as u8, 90, 40]));
+        let burst = || [shot("a1", 0, &scene(0, 0.0), None), shot("a2", 1, &scene(2, 0.8), None)];
+        let reasons = |shots: &[Shot]| -> Vec<Reason> { plan(shots, 3).into_iter().map(|d| d.reason).collect() };
+        let [a1, a2] = burst();
+        let without = reasons(&[a1, a2]);
+        assert_eq!(without, [Reason::Best, Reason::Duplicate { of: "a1".into() }], "ไม่ได้ดูตา: ใบที่คมกว่า");
+
+        // ใบที่คมกว่าตาหลับ → เลือกใบที่ลืมตา และบอกเหตุผล · รูปเดี่ยวที่ตาหลับไม่ถูกตัด
+        let [a1, a2] = burst();
+        let single = with(shot("b", 300, &other, None), vec![face(0.4, 0.05)]);
+        let shots = [with(a1, vec![face(0.4, 0.08)]), with(a2, vec![face(0.41, 0.3)]), single];
+        assert_eq!(reasons(&shots), [Reason::Eyes { of: "a2".into() }, Reason::Best, Reason::Best]);
+
+        // ตาแคบทุกใบ (นั่งสมาธิ ก้มมอง คนตาเล็ก) · คนละตำแหน่ง · ดูแล้วไม่มีหน้า = ผลเท่ากับไม่ได้ดูตา
+        for (one, two) in [
+            (vec![face(0.4, 0.08)], vec![face(0.4, 0.1)]),
+            (vec![face(0.1, 0.08)], vec![face(0.7, 0.3)]),
+            (vec![], vec![]),
+        ] {
+            let [a1, a2] = burst();
+            assert_eq!(reasons(&[with(a1, one), with(a2, two)]), without);
+        }
+
+        // ผู้ใช้เลือกใบที่ตาหลับเอง = ใบนั้นเป็นตัวแทนของช่วง
+        let [mut a1, a2] = burst();
+        a1.user = Some(Flag::Pick);
+        let shots = [with(a1, vec![face(0.4, 0.08)]), with(a2, vec![face(0.41, 0.3)])];
+        assert_eq!(reasons(&shots), [Reason::Duplicate { of: "a1".into() }]);
     }
 
     #[test]

@@ -397,9 +397,9 @@ export type FlagFilter = 'any' | 'picked' | 'unflagged' | 'rejected';
 /** การคัดของรูป: pick = เลือก, reject = ไม่เอา (ไม่ลบไฟล์) */
 export type PhotoFlag = 'pick' | 'reject';
 
-/** เหตุผลที่ AI คัดรูป (DECISIONS ข้อ 37): best = ดีที่สุดของช่วงนั้น · blur = เบลอ · duplicate = ซ้ำกับ `of` */
+/** เหตุผลที่ AI คัดรูป (DECISIONS ข้อ 37): best = ดีที่สุดของช่วงนั้น · blur = เบลอ · duplicate = ซ้ำกับ `of` · eyes = มีคนตาหลับ `of` ลืมตา */
 export interface AiFlag {
-  reason: 'best' | 'blur' | 'duplicate';
+  reason: 'best' | 'blur' | 'duplicate' | 'eyes';
   of: Id | null;
 }
 
@@ -411,11 +411,15 @@ export interface CullStatus {
   /** ผู้ใช้คัดเองแล้ว (AI ไม่แตะ) / AI คัดไว้ */
   userFlagged: number;
   aiFlagged: number;
+  /** รูปที่มีใบหน้า (ตัวดูตามีประโยชน์เฉพาะเมื่อมี) */
+  withFaces: number;
+  /** ตัวดูตา (หารูปที่ตาหลับ) — ติดตั้งด้วย `install_subject_model` `{ eyes: true }` */
+  eyes: ModelStatus;
   /** งานวัดที่ยังทำอยู่ */
   job: JobSnapshot | null;
 }
 
-export type CullReason = { kind: 'best' } | { kind: 'blur' } | { kind: 'duplicate'; of: Id };
+export type CullReason = { kind: 'best' } | { kind: 'blur' } | { kind: 'duplicate'; of: Id } | { kind: 'eyes'; of: Id };
 
 export interface CullDecision {
   photoId: Id;
@@ -428,6 +432,8 @@ export interface CullLevelCount {
   keep: number;
   duplicates: number;
   blurry: number;
+  /** ไม่เอาเพราะมีคนตาหลับ */
+  eyesShut: number;
 }
 
 export interface CullPreview {
@@ -1700,7 +1706,7 @@ export interface Commands {
   /** Mask ตัวคน (DECISIONS ข้อ 40): สถานะของตัวแยกตัวคน */
   get_subject_status: [Record<string, never>, SubjectStatus];
   /** `fill` = ตัวเติมฉากหลังของตัวผอมด้วย (ดาวน์โหลดตัวแยกตัวคนด้วยถ้ายังไม่มี) */
-  install_subject_model: [{ fill?: boolean; parts?: boolean; sky?: boolean }, JobSnapshot];
+  install_subject_model: [{ fill?: boolean; parts?: boolean; sky?: boolean; eyes?: boolean }, JobSnapshot];
   /**
    * คิดภาพน้ำหนักตัวคนของรูปไว้ก่อน (ราว 7 วินาทีครั้งแรก) · `fill` = เติมฉากหลังของตัวผอมด้วย จากภาพตั้งต้นของการแต่ง
    * (`fromRaw` = ภาพจาก RAW คู่) — ยังไม่ติดตั้ง = MODEL_NOT_READY

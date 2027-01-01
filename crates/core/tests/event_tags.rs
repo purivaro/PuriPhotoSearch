@@ -186,7 +186,8 @@ fn library_at_schema_v12_upgrades_and_can_use_tags() {
     let lib = lib.reopen_after(|base| {
         let conn = rusqlite::Connection::open(base.join("data/library.sqlite")).unwrap();
         conn.execute_batch(
-            "DROP TABLE event_tag_links; DROP TABLE event_tags;
+            "ALTER TABLE photo_quality DROP COLUMN eyes; ALTER TABLE photo_quality DROP COLUMN eyes_version;
+             DROP TABLE event_tag_links; DROP TABLE event_tags;
              ALTER TABLE events DROP COLUMN archived_reason; ALTER TABLE events DROP COLUMN archived_at;
              ALTER TABLE events DROP COLUMN keep_missing;
              PRAGMA user_version = 12;",
@@ -194,7 +195,7 @@ fn library_at_schema_v12_upgrades_and_can_use_tags() {
         .unwrap();
     });
 
-    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 13);
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 14);
     assert_eq!(lib.filenames(json!({})), names);
     assert_eq!((titles(&lib, false), titles(&lib, true)), (active, removed), "กิจกรรมในคลังและที่นำออกอยู่ตามเดิม");
     assert!(arr(&lib.call("list_events", json!({}))).iter().all(|e| arr(&e["tags"]).is_empty()));

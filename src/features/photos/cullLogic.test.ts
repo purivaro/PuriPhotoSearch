@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CullDecision } from '@/lib/ipc/types';
-import { toggled, withChanges } from './cullLogic';
+import { grouped, toggled, withChanges } from './cullLogic';
 
 const decisions: CullDecision[] = [
   { photoId: 'a', flag: 'pick', reason: { kind: 'best' } },
@@ -24,5 +24,15 @@ describe('กดเปลี่ยนผลการคัดเอง', () => {
     expect(withChanges(looser, changes).keep).toBe(3);
     // ระดับใหม่ AI เสนอให้เก็บเหมือนกัน กดอีกครั้ง = ไม่เอา
     expect(toggled(changes, 'b', true).get('b')).toBe(false);
+  });
+});
+
+describe('จัดกลุ่มผลการคัดสำหรับแสดง', () => {
+  it('รูปที่ตาหลับอยู่ในช่วงเดียวกับใบที่เก็บ พร้อมเหตุผล — ไม่มีรูปที่ไม่เอาหายจากหน้าต่าง', () => {
+    const withEyes: CullDecision[] = [...decisions, { photoId: 'd', flag: 'reject', reason: { kind: 'eyes', of: 'a' } }];
+    const { groups, blurry } = grouped(withEyes);
+    expect(groups).toEqual([{ keep: 'a', others: [{ id: 'b', eyesShut: false }, { id: 'd', eyesShut: true }] }]);
+    expect(blurry).toEqual(['c']);
+    expect(groups.flatMap((g) => g.others).length + blurry.length).toBe(withEyes.filter((d) => d.flag === 'reject').length);
   });
 });

@@ -90,6 +90,37 @@ fn fake_subject(base: &Path) -> puri_core::subject::SubjectProvider {
             },
             factory: Arc::new(|_| Ok(Arc::new(FakeSky) as Arc<dyn puri_core::sky::SkySegmenter>)),
         }),
+        eyes: Some(puri_core::eyes::EyesProvider {
+            model: puri_core::subject::SubjectModel {
+                id: "fake-eyes",
+                display_name: "ตัวดูตาทดสอบ",
+                file: "eyes.onnx",
+                sha256: sha(FAKE_EYES_MODEL),
+                download_url: file_url(&base.join("model-source/eyes.onnx")),
+                download_bytes: 1_000_000,
+                download_source: "โฟลเดอร์ทดสอบ",
+                license_note: "ใช้ในเทสต์เท่านั้น",
+            },
+            factory: Arc::new(|_| Ok(Arc::new(FakeEyes) as Arc<dyn puri_core::eyes::EyeReader>)),
+        }),
+    }
+}
+
+pub const FAKE_EYES_MODEL: &[u8] = b"fake eyes weights";
+
+/// ตัวดูตาจำลอง: กลางกรอบใบหน้าเป็นสีน้ำเงินสด = ตาหลับ
+pub struct FakeEyes;
+
+impl puri_core::eyes::EyeReader for FakeEyes {
+    fn landmarks(&self, image: &image::RgbImage, [x, y, w, h]: [f64; 4]) -> Result<Vec<[f32; 2]>, AppError> {
+        let p = image.get_pixel((x + w / 2.0) as u32, (y + h / 2.0) as u32);
+        let half = if p[2] > 180 && p[0] < 90 { 0.5 } else { 3.0 };
+        let mut points = vec![[10.0, 0.0]; 106];
+        for (a, b) in [(35, 39), (89, 93)] {
+            (points[a], points[b]) = ([0.0, 0.0], [20.0, 0.0]);
+            (points[a + 1], points[a + 2]) = ([10.0, half], [10.0, -half]);
+        }
+        Ok(points)
     }
 }
 
@@ -320,6 +351,15 @@ impl Lib {
         publish_fake_model(tmp.path(), false);
         let app = open(tmp.path(), true, false);
         Lib { tmp, app, ai: true, subject: false }
+    }
+
+    /// คลังที่ build มีทั้งตัววิเคราะห์ใบหน้าและตัวดูตา (ยังไม่ติดตั้งทั้งคู่)
+    pub fn with_ai_and_eyes() -> Self {
+        let tmp = TempDir::new().unwrap();
+        publish_fake_model(tmp.path(), false);
+        std::fs::write(tmp.path().join("model-source/eyes.onnx"), FAKE_EYES_MODEL).unwrap();
+        let app = open(tmp.path(), true, true);
+        Lib { tmp, app, ai: true, subject: true }
     }
 
     pub fn install_model(&self) -> Value {

@@ -1921,6 +1921,152 @@ fn ai_cull_keeps_the_best_of_each_burst_and_never_touches_the_users_own_picks() 
     assert_eq!(lib.try_call("start_cull_analysis", json!({ "eventId": "nope" })).unwrap_err().code, "NOT_FOUND");
 }
 
+/// [`cull_scene`] ที่มีจุดสีน้ำเงินตรงกลางกรอบใบหน้าจำลอง = ตาหลับ (`common::FakeEyes`)
+fn eyes_scene(shift: u32, blur: f32, shut: bool) -> Vec<u8> {
+    let mut img = image::load_from_memory(&cull_scene(shift, blur, 0)).unwrap().to_rgb8();
+    if shut {
+        for (x, y) in (262..282).flat_map(|x| (182..202).map(move |y| (x, y))) {
+            img.put_pixel(x, y, image::Rgb([20, 60, 250]));
+        }
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95).encode_image(&img).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn ai_cull_prefers_open_eyes_once_the_eye_model_is_installed() {
+    // ตาหลับ (DECISIONS ข้อ 37): ตัวดูตาเป็นตัวเสริม · ติดตั้งทีหลังแล้วดูตาของรูปที่วัดไว้ก่อนด้วย · เทียบในช่วงเดียวกันเท่านั้น
+    let lib = Lib::with_ai_and_eyes();
+    lib.install_model();
+    let root = lib.photos().join("2027-01-01 ปีใหม่");
+    std::fs::create_dir_all(&root).unwrap();
+    for (name, jpeg, time) in [
+        // ใบแรกคมกว่าแต่ตาหลับ
+        ("a1.jpg", eyes_scene(0, 0.0, true), "2027:01:01 10:00:00"),
+        ("a2.jpg", eyes_scene(3, 0.5, false), "2027:01:01 10:00:01"),
+        // ใบเดี่ยวตาหลับ: ไม่มีใบอื่นให้เทียบ
+        ("b.jpg", eyes_scene(70, 0.0, true), "2027:01:01 11:00:00"),
+    ] {
+        std::fs::write(root.join(name), common::add_exif(&jpeg, 1, time)).unwrap();
+    }
+    lib.import(&root, "single_event", |_| true);
+    lib.run_jobs();
+    let before = tree_state(&root);
+    let id = |name: &str| lib.photo_id(name);
+    let event = lib.query(json!({}))["items"][0]["eventId"].as_str().unwrap().to_string();
+    let status = || lib.call("get_cull_status", json!({ "eventId": event }));
+    let measure = || {
+        let job = lib.call("start_cull_analysis", json!({ "eventId": event }));
+        lib.run_jobs();
+        job["counts"]["total"].as_i64()
+    };
+    let reasons = || {
+        let p = lib.call("preview_cull", json!({ "eventId": event, "level": 2 }));
+        ["a1.jpg", "a2.jpg", "b.jpg"].map(|n| {
+            arr(&p["decisions"])
+                .iter()
+                .find(|d| d["photoId"] == id(n).as_str())
+                .map_or(Value::Null, |d| d["reason"].clone())
+        })
+    };
+
+    // ยังไม่มีตัวดูตา: คัดจากความคมเหมือนเดิม
+    assert_eq!(measure(), Some(3));
+    let s = status();
+    assert_eq!((s["withFaces"].as_i64(), s["eyes"]["state"].as_str()), (Some(3), Some("not_installed")), "{s}");
+    assert_eq!(s["measured"], 3);
+    let best = json!({ "kind": "best" });
+    assert_eq!(reasons(), [best.clone(), json!({ "kind": "duplicate", "of": id("a1.jpg") }), best.clone()]);
+
+    // ติดตั้งตัวดูตาตัวเดียว (ไม่พาตัวแยกตัวคนมาด้วย) → รูปที่วัดไว้แล้วต้องดูตาเพิ่ม → ใบที่ลืมตาชนะ
+    lib.call("install_subject_model", json!({ "eyes": true }));
+    lib.run_jobs();
+    assert_eq!(lib.call("get_subject_status", json!({}))["state"], "not_installed");
+    let s = status();
+    assert_eq!((s["eyes"]["state"].as_str(), s["measured"].as_i64()), (Some("ready"), Some(0)), "{s}");
+    assert_eq!(measure(), Some(3));
+    assert_eq!(status()["measured"], 3);
+    assert_eq!(lib.call("start_cull_analysis", json!({ "eventId": event })), Value::Null, "ดูตาครบแล้วไม่มีงาน");
+    assert_eq!(reasons(), [json!({ "kind": "eyes", "of": id("a2.jpg") }), best.clone(), best]);
+    let preview = lib.call("preview_cull", json!({ "eventId": event, "level": 2 }));
+    let level = &preview["levels"][1];
+    assert_eq!(
+        (level["keep"].as_i64(), level["duplicates"].as_i64(), level["eyesShut"].as_i64()),
+        (Some(2), Some(0), Some(1))
+    );
+
+    // ใช้ผล: เหตุผลติดไปกับรูป · ผู้ใช้เลือกใบที่ตาหลับเองได้ AI ไม่แตะอีก
+    lib.call("apply_cull", json!({ "eventId": event, "level": 2 }));
+    let ai = |name: &str| {
+        arr(&lib.query(json!({}))["items"]).iter().find(|i| i["filename"] == name).unwrap()["flagAi"].clone()
+    };
+    assert_eq!(ai("a1.jpg"), json!({ "reason": "eyes", "of": id("a2.jpg") }));
+    lib.call(
+        "set_photo_flags",
+        json!({ "selection": { "kind": "explicit", "photoIds": [id("a1.jpg")] }, "flag": "pick" }),
+    );
+    lib.call("apply_cull", json!({ "eventId": event, "level": 2 }));
+    assert_eq!(lib.filenames(json!({ "flagFilter": "picked" })), ["a1.jpg", "b.jpg"]);
+    assert_eq!(tree_state(&root), before, "ไฟล์ต้นฉบับไม่ถูกแตะ");
+}
+
+#[test]
+fn a_v13_library_keeps_every_pick_when_upgraded_to_v14() {
+    // v14 สร้างตารางการคัดใหม่ (เพิ่มเหตุผล eyes): การคัดของผู้ใช้และของ AI ต้องอยู่ครบทุกช่อง และผลวัดเดิมยังใช้ได้
+    let lib = Lib::new();
+    let root = lib.photos().join("2026-12-31 ก่อนอัปเกรด");
+    std::fs::create_dir_all(&root).unwrap();
+    for (name, shift, blur) in [("a1.jpg", 0, 1.5), ("a2.jpg", 3, 0.0), ("b.jpg", 200, 0.0), ("c.jpg", 260, 9.0)] {
+        let time = if name.starts_with('a') { "2026:12:31 10:00:00" } else { "2026:12:31 11:00:00" };
+        std::fs::write(root.join(name), common::add_exif(&cull_scene(shift, blur, 0), 1, time)).unwrap();
+    }
+    lib.import(&root, "single_event", |_| true);
+    let event = lib.query(json!({}))["items"][0]["eventId"].as_str().unwrap().to_string();
+    lib.call(
+        "set_photo_flags",
+        json!({ "selection": { "kind": "explicit", "photoIds": [lib.photo_id("b.jpg")] }, "flag": "reject" }),
+    );
+    lib.call("start_cull_analysis", json!({ "eventId": event }));
+    lib.run_jobs();
+    lib.call("apply_cull", json!({ "eventId": event, "level": 2 }));
+    let dump = |base: &std::path::Path| -> Vec<String> {
+        rusqlite::Connection::open(base.join("data/library.sqlite"))
+            .unwrap()
+            .prepare(
+                "SELECT json_array(photo_id, flag, updated_at, source, reason, reason_photo_id) FROM photo_picks ORDER BY photo_id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let before = dump(lib.tmp.path());
+    assert_eq!(before.len(), 4, "{before:?}");
+
+    let lib = lib.reopen_after(|base| {
+        let conn = rusqlite::Connection::open(base.join("data/library.sqlite")).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE photo_quality DROP COLUMN eyes; ALTER TABLE photo_quality DROP COLUMN eyes_version;
+             CREATE TABLE old (
+               photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+               flag TEXT NOT NULL CHECK (flag IN ('pick', 'reject')), updated_at TEXT NOT NULL,
+               source TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user', 'ai')),
+               reason TEXT CHECK (reason IN ('best', 'blur', 'duplicate')), reason_photo_id TEXT);
+             INSERT INTO old SELECT photo_id, flag, updated_at, source, reason, reason_photo_id FROM photo_picks;
+             DROP TABLE photo_picks; ALTER TABLE old RENAME TO photo_picks; PRAGMA user_version = 13;",
+        )
+        .unwrap();
+    });
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 14);
+    assert_eq!(dump(lib.tmp.path()), before);
+    let status = lib.call("get_cull_status", json!({ "eventId": event }));
+    assert_eq!((status["measured"].as_i64(), status["userFlagged"].as_i64()), (Some(4), Some(1)), "ไม่ต้องวัดใหม่");
+    assert_eq!(lib.call("apply_cull", json!({ "eventId": event, "level": 2 }))["updated"], 0, "ผลการคัดเท่าเดิม");
+    assert_eq!(lib.call("get_backup_status", json!({}))["automatic"][0]["schemaVersion"], 13, "สำรองคลังเดิมไว้ก่อน");
+}
+
 #[test]
 fn pick_and_reject_filter_count_and_select_without_touching_files() {
     // คัดก่อนแต่ง (DECISIONS ข้อ 33): เลือก/ไม่เอาแบบ Lightroom เป็นข้อมูลของคลัง ไฟล์ไม่ถูกแตะ
@@ -4301,7 +4447,7 @@ fn library_from_alpha12_with_photos_people_and_jobs_upgrades_in_place() {
     let lib = lib.reopen_after(as_alpha12_library);
 
     // เปิดได้ เป็น schema ล่าสุด ข้อมูลเดิมครบ
-    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 13);
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 14);
     assert_eq!(lib.filenames(json!({})), names);
     assert_eq!(arr(&lib.call("list_events", json!({}))).len(), events);
     assert_eq!(lib.call("list_people", json!({}))[0]["displayName"], "คุณเดิม");

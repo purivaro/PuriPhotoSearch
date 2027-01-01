@@ -147,6 +147,8 @@ pub struct SubjectProvider {
     pub parts: Option<crate::parts::PartsProvider>,
     /// ตัวแยกท้องฟ้า (DECISIONS ข้อ 44) — None = build นี้ไม่มี
     pub sky: Option<crate::sky::SkyProvider>,
+    /// ตัวดูตา (AI ช่วยคัดภาพ — DECISIONS ข้อ 37) ไม่ใช้ตัวแยกตัวคน แค่ติดตั้งด้วยทางเดียวกัน — None = build นี้ไม่มี
+    pub eyes: Option<crate::eyes::EyesProvider>,
 }
 
 /// ตัวโหลดโมเดลจากโฟลเดอร์ของมัน
@@ -214,6 +216,7 @@ pub struct SubjectState {
     fill: Slot<dyn Inpainter>,
     parts: Slot<dyn crate::parts::PartSegmenter>,
     sky: Slot<dyn crate::sky::SkySegmenter>,
+    eyes: Slot<dyn crate::eyes::EyeReader>,
     unsupported_reason: String,
     /// คิดทีละรูป (โมเดลใหญ่ทั้งสองตัวใช้ CPU ทุกแกน)
     busy: Mutex<()>,
@@ -230,20 +233,22 @@ pub struct SubjectState {
 
 impl SubjectState {
     pub fn new(provider: Option<SubjectProvider>, unsupported_reason: &str, models_root: &Path) -> SubjectState {
-        let (segment, fill, parts, sky) = match provider {
+        let (segment, fill, parts, sky, eyes) = match provider {
             Some(p) => (
                 Some((p.model, p.factory)),
                 p.fill.map(|f| (f.model, f.factory)),
                 p.parts.map(|f| (f.model, f.factory)),
                 p.sky.map(|f| (f.model, f.factory)),
+                p.eyes.map(|f| (f.model, f.factory)),
             ),
-            None => (None, None, None, None),
+            None => (None, None, None, None, None),
         };
         SubjectState {
             segment: Slot::new(segment, "subject", "ตัวแยกตัวคน", models_root),
             fill: Slot::new(fill, "fill", "ตัวเติมฉากหลัง", models_root),
             parts: Slot::new(parts, "parts", "ตัวแยกส่วนของคน", models_root),
             sky: Slot::new(sky, "sky", "ตัวแยกท้องฟ้า", models_root),
+            eyes: Slot::new(eyes, "eyes", "ตัวดูตา", models_root),
             unsupported_reason: unsupported_reason.to_string(),
             busy: Mutex::new(()),
             recent: Mutex::new(Vec::new()),
@@ -283,6 +288,11 @@ impl SubjectState {
         self.sky.get()
     }
 
+    /// ตัวดูตาที่พร้อมใช้
+    pub fn eye_reader(&self) -> Option<Arc<dyn crate::eyes::EyeReader>> {
+        self.eyes.get()
+    }
+
     fn remember(&self, revision_id: &str, map: &SubjectMap) {
         let mut recent = lock(&self.recent);
         recent.retain(|(r, _)| r != revision_id);
@@ -296,7 +306,7 @@ impl SubjectState {
 }
 
 /// สถานะของโมเดลหนึ่งตัว
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelStatus {
     /// unsupported | not_installed | installing | ready | failed
@@ -326,7 +336,7 @@ pub struct SubjectStatus {
 /// งานติดตั้งของตัวแยกตัวคน/ตัวเติมฉากหลัง (คนละงานกับตัววิเคราะห์ใบหน้า — ชนิดงาน `model` เหมือนกัน แยกด้วย dedup_key)
 pub(crate) fn is_install_job(dedup_key: Option<&str>) -> bool {
     dedup_key.is_some_and(|k| {
-        ["model:subject:", "model:fill:", "model:parts:", "model:sky:"].iter().any(|p| k.starts_with(p))
+        ["model:subject:", "model:fill:", "model:parts:", "model:sky:", "model:eyes:"].iter().any(|p| k.starts_with(p))
     })
 }
 
@@ -421,6 +431,12 @@ pub fn status(app: &App) -> Result<SubjectStatus> {
 
 const PARTS_UNSUPPORTED: &str = "build นี้ยังไม่มีตัวแยกส่วนของคน Mask ส่วนของคนจึงยังใช้ไม่ได้";
 const SKY_UNSUPPORTED: &str = "build นี้ยังไม่มีตัวแยกท้องฟ้า Mask ท้องฟ้าจึงยังใช้ไม่ได้";
+const EYES_UNSUPPORTED: &str = "build นี้ยังไม่มีตัวดูตา AI จึงยังหารูปที่ตาหลับไม่ได้";
+
+/// สถานะของตัวดูตา (หน้าต่าง "AI ช่วยคัดภาพ")
+pub(crate) fn eyes_status(app: &App) -> Result<ModelStatus> {
+    slot_status(app, &app.ai.subject.eyes, EYES_UNSUPPORTED.to_string(), "พร้อมดูตาบนเครื่องนี้", "ใช้หารูปที่ตาหลับ")
+}
 
 /// เริ่มงานดาวน์โหลดของโมเดลหนึ่งตัว (หรือคืนงานเดิมที่ยังทำอยู่)
 fn start_install<T: ?Sized>(app: &App, slot: &Slot<T>, unsupported: &str) -> Result<String> {
@@ -459,9 +475,12 @@ fn start_install<T: ?Sized>(app: &App, slot: &Slot<T>, unsupported: &str) -> Res
 
 /// เริ่มงานดาวน์โหลดตัวแยกตัวคน (หรือคืนงานเดิมที่ยังทำอยู่) · `fill` = ตัวเติมฉากหลังของตัวผอมด้วย
 /// (เริ่มดาวน์โหลดตัวแยกตัวคนถ้ายังไม่มี แล้วคืนงานของตัวเติมฉากหลัง)
-pub fn install(app: &App, fill: bool, parts: bool, sky: bool) -> Result<JobSnapshot> {
+/// · `eyes` = ตัวดูตาตัวเดียว (ไม่ต้องใช้ตัวแยกตัวคน)
+pub fn install(app: &App, fill: bool, parts: bool, sky: bool, eyes: bool) -> Result<JobSnapshot> {
     let state = &app.ai.subject;
-    let id = if sky {
+    let id = if eyes {
+        start_install(app, &state.eyes, EYES_UNSUPPORTED)?
+    } else if sky {
         if state.sky.model.is_none() {
             return Err(AppError::new("MODEL_NOT_READY", SKY_UNSUPPORTED));
         }
@@ -503,6 +522,8 @@ pub(crate) fn run_install(ctx: &JobCtx, dedup_key: Option<&str>) -> Result<Outco
         install_slot(ctx, &state.parts, "install_subject_model", PARTS_UNSUPPORTED)
     } else if dedup_key.is_some_and(|k| k.starts_with("model:sky:")) {
         install_slot(ctx, &state.sky, "install_subject_model", SKY_UNSUPPORTED)
+    } else if dedup_key.is_some_and(|k| k.starts_with("model:eyes:")) {
+        install_slot(ctx, &state.eyes, "install_subject_model", EYES_UNSUPPORTED)
     } else {
         install_slot(ctx, &state.segment, "install_subject_model", &state.unsupported_reason)
     }
