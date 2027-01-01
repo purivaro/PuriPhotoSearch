@@ -484,6 +484,9 @@ enum Command {
         /// ตัวแยกท้องฟ้าด้วย (Mask ท้องฟ้า — DECISIONS ข้อ 44)
         #[serde(default)]
         sky: bool,
+        /// ตัวดูตาตัวเดียว (AI ช่วยคัดภาพ — DECISIONS ข้อ 37)
+        #[serde(default)]
+        eyes: bool,
     },
     #[serde(rename_all = "camelCase")]
     PrepareSubject {
@@ -896,7 +899,7 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         ClearAiPicks { event_id } => ok(serde_json::json!({ "cleared": crate::cull::clear(app, &event_id)? })),
         SuggestComposition(r) => ok(crate::preview::composition(app, &r)?),
         GetSubjectStatus {} => ok(crate::subject::status(app)?),
-        InstallSubjectModel { fill, parts, sky } => ok(crate::subject::install(app, fill, parts, sky)?),
+        InstallSubjectModel { fill, parts, sky, eyes } => ok(crate::subject::install(app, fill, parts, sky, eyes)?),
         PrepareSubject { photo_id, fill, from_raw, parts, sky } => {
             ok(crate::subject::prepare_photo(app, &photo_id, fill, from_raw, parts, sky)?)
         }

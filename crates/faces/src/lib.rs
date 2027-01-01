@@ -569,6 +569,23 @@ pub mod subject {
         }
     }
 
+    /// ตัวดูตา (AI ช่วยคัดภาพ — DECISIONS ข้อ 37): `2d106det` ของ InsightFace ไฟล์เดียวกับใน `buffalo_l.zip` แต่ดาวน์โหลดแยก
+    /// (ไม่ต้องโหลดทั้งชุด 289 MB ใหม่ — ตรึงรุ่นด้วย commit ของ repo และ SHA-256 ของไฟล์ใน zip ต้นทาง)
+    pub fn eyes_model() -> SubjectModel {
+        SubjectModel {
+            id: "2d106det",
+            display_name: "InsightFace 2d106det",
+            file: "2d106det.onnx",
+            sha256: "f001b856447c413801ef5c42091ed0cd516fcd21f2d6b79635b1e733a7109dbf",
+            download_url: std::env::var("PURI_EYES_MODEL_URL").unwrap_or_else(|_| {
+                "https://huggingface.co/deepghs/insightface/resolve/4e1f33d3fe0e50a0945f3a53ab94ae8977ae7ddb/buffalo_l/2d106det.onnx".into()
+            }),
+            download_bytes: 5_030_888,
+            download_source: "huggingface.co/deepghs/insightface (จาก github.com/deepinsight/insightface)",
+            license_note: "โมเดลของ InsightFace อนุญาตให้ใช้เฉพาะงานที่ไม่ใช่เชิงพาณิชย์ (non-commercial research)",
+        }
+    }
+
     /// ตัวแยกตัวคน (+ ตัวเติมฉากหลัง + ตัวแยกส่วนของคน + ตัวแยกท้องฟ้า) ของ build นี้; None บนแพลตฟอร์มที่ไม่มี ONNX Runtime สำเร็จรูป
     pub fn provider() -> Option<SubjectProvider> {
         #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
@@ -584,6 +601,10 @@ pub mod subject {
                 sky: Some(puri_core::sky::SkyProvider {
                     model: sky_model(),
                     factory: std::sync::Arc::new(super::sky_segmenter::load),
+                }),
+                eyes: Some(puri_core::eyes::EyesProvider {
+                    model: eyes_model(),
+                    factory: std::sync::Arc::new(super::eye_reader::load),
                 }),
             })
         }
@@ -818,6 +839,89 @@ mod sky_segmenter {
             Ok(GrayImage::from_fn(SIDE, SIDE, |x, y| {
                 image::Luma([(data[(y * SIDE + x) as usize].clamp(0.0, 1.0) * 255.0).round() as u8])
             }))
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+pub mod eye_reader {
+    use image::RgbImage;
+    use ort::{environment::Environment, session::Session, value::Tensor};
+    use puri_core::eyes::EyeReader;
+    use puri_core::AppError;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    /// ขนาดภาพที่โมเดลรับ (ตายตัว)
+    const SIDE: usize = 192;
+    /// ภาพที่ส่งให้โมเดลกว้างกว่ากรอบใบหน้าเท่านี้ (ค่าเดียวกับ insightface)
+    const MARGIN: f64 = 1.5;
+
+    struct Landmarks {
+        session: Mutex<Session>,
+        _env: Environment,
+    }
+
+    fn failed(e: impl std::fmt::Display) -> AppError {
+        AppError::new("DECODE_FAILED", format!("ดูตาในรูปนี้ไม่สำเร็จ ({e})"))
+    }
+
+    pub fn load(model_dir: &Path) -> Result<Arc<dyn EyeReader>, AppError> {
+        let path = model_dir.join(super::subject::eyes_model().file);
+        if !path.is_file() {
+            return Err(AppError::new("MODEL_NOT_READY", "ไม่พบไฟล์ตัวดูตา"));
+        }
+        let env = crate::environment().map_err(failed)?;
+        // โมเดลเล็ก (ไม่กี่มิลลิวินาทีต่อหน้า) ใช้ CPU แกนเดียว — งานคัดภาพอ่านหลายรูปพร้อมกันอยู่แล้ว
+        let mut builder = Session::builder(&env)
+            .map_err(failed)?
+            .with_intra_threads(1)
+            .map_err(failed)?
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(failed)?;
+        let session = builder
+            .commit_from_file(&path)
+            .map_err(|e| AppError::new("MODEL_NOT_READY", format!("โหลดตัวดูตาไม่ได้ ({e})")))?;
+        Ok(Arc::new(Landmarks { session: Mutex::new(session), _env: env }))
+    }
+
+    impl EyeReader for Landmarks {
+        fn landmarks(&self, image: &RgbImage, [x, y, w, h]: [f64; 4]) -> Result<Vec<[f32; 2]>, AppError> {
+            // ตัดสี่เหลี่ยมจัตุรัสรอบกลางกรอบใบหน้า ย่อ/ขยายเป็น 192×192 แบบ bilinear นอกภาพเป็นสีดำ (เหมือน cv2.warpAffine)
+            let step = w.max(h) * MARGIN / SIDE as f64;
+            let half = SIDE as f64 / 2.0;
+            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+            let at = |x: i64, y: i64, c: usize| -> f64 {
+                if x < 0 || y < 0 || x >= i64::from(image.width()) || y >= i64::from(image.height()) {
+                    0.0
+                } else {
+                    f64::from(image.get_pixel(x as u32, y as u32)[c])
+                }
+            };
+            let plane = SIDE * SIDE;
+            // ค่าสี 0–255 ตรง ๆ (โมเดลปรับค่าเองข้างใน) ลำดับ RGB
+            let mut input = vec![0f32; 3 * plane];
+            for v in 0..SIDE {
+                for u in 0..SIDE {
+                    let (sx, sy) = (cx + (u as f64 - half) * step, cy + (v as f64 - half) * step);
+                    let (x0, y0) = (sx.floor(), sy.floor());
+                    let (fx, fy) = (sx - x0, sy - y0);
+                    let (x0, y0) = (x0 as i64, y0 as i64);
+                    for c in 0..3 {
+                        let top = at(x0, y0, c) * (1.0 - fx) + at(x0 + 1, y0, c) * fx;
+                        let bottom = at(x0, y0 + 1, c) * (1.0 - fx) + at(x0 + 1, y0 + 1, c) * fx;
+                        input[c * plane + v * SIDE + u] = (top * (1.0 - fy) + bottom * fy) as f32;
+                    }
+                }
+            }
+            let tensor = Tensor::from_array(([1usize, 3, SIDE, SIDE], input)).map_err(failed)?;
+            let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            let outputs = session.run(ort::inputs![tensor]).map_err(failed)?;
+            let (_, data) = outputs[0].try_extract_tensor::<f32>().map_err(failed)?;
+            if data.len() != 212 {
+                return Err(failed(format!("โมเดลคืนผล {} ค่า ไม่ใช่ 212", data.len())));
+            }
+            Ok(data.as_chunks::<2>().0.to_vec())
         }
     }
 }

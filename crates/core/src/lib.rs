@@ -22,6 +22,7 @@ pub mod diagnostics;
 pub mod edit;
 pub mod error;
 pub mod export;
+pub mod eyes;
 pub mod face_search;
 pub mod faces;
 pub mod history;

@@ -38,7 +38,9 @@ fn main() {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-            puri_core::raw::is_raw_ext(&ext) || matches!(ext.as_str(), "jpg" | "jpeg")
+            // `._ชื่อ` = ไฟล์ประกอบที่ macOS วางบนไดรฟ์ exFAT ไม่ใช่รูป
+            let hidden = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+            !hidden && (puri_core::raw::is_raw_ext(&ext) || matches!(ext.as_str(), "jpg" | "jpeg"))
         })
         .collect();
     files.sort();
@@ -49,6 +51,7 @@ fn main() {
             let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
             let mut engine = puri_faces::FaceEngine::load(&models, "det_10g.onnx", "w600k_r50.onnx", threads)
                 .expect("โหลดโมเดลใบหน้า");
+            let eyes = puri_faces::eye_reader::load(&models).expect("โหลดตัวดูตา");
             let started = std::time::Instant::now();
             let mut rows = Vec::new();
             for (n, f) in files.iter().enumerate() {
@@ -73,11 +76,12 @@ fn main() {
                 } else {
                     puri_core::media::read_exif(&bytes).taken_at_local
                 };
-                rows.push(Row {
-                    name: stem(f),
-                    time: taken.as_deref().and_then(cull::seconds),
-                    quality: cull::measure(&img, &faces),
-                });
+                let mut quality = cull::measure(&img, &faces);
+                quality.eyes = Some(puri_core::eyes::read(&img, &faces, eyes.as_ref()).expect("ดูตา"));
+                if let Some(dir) = std::env::var_os("DUMP") {
+                    img.save(PathBuf::from(dir).join(format!("{}.png", stem(f)))).expect("เขียนภาพที่วัด");
+                }
+                rows.push(Row { name: stem(f), time: taken.as_deref().and_then(cull::seconds), quality });
                 eprint!("\rวัดแล้ว {}/{} ({:.1} วินาที)", n + 1, files.len(), started.elapsed().as_secs_f64());
             }
             eprintln!();
@@ -113,6 +117,45 @@ fn main() {
             dup,
             lost.len() - dup
         );
+        // ช่วงที่ถ่ายต่อเนื่องที่ผู้ใช้เก็บไว้: AI เลือกใบเดียวกันไหม — ใช้ค่าตากับไม่ใช้ (การแบ่งช่วงเหมือนกัน)
+        let blind: Vec<Shot> = shots
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s.quality.as_mut().expect("วัดแล้ว").eyes = None;
+                s
+            })
+            .collect();
+        let agreement = |plan: &[Decision]| {
+            let mut bursts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for d in plan {
+                if let Reason::Duplicate { of } | Reason::Eyes { of } = &d.reason {
+                    bursts.entry(of).or_default().push(&d.photo_id);
+                }
+            }
+            let (mut single, mut single_hit, mut any, mut any_hit) = (0, 0, 0, 0);
+            for (keeper, others) in &bursts {
+                let hit = chosen.contains(*keeper);
+                let n = others.iter().filter(|o| chosen.contains(**o)).count() + usize::from(hit);
+                if n == 1 {
+                    single += 1;
+                    single_hit += usize::from(hit);
+                }
+                if n > 0 {
+                    any += 1;
+                    any_hit += usize::from(hit);
+                }
+            }
+            format!("เก็บใบเดียว {single_hit}/{single} · เก็บอย่างน้อยหนึ่งใบ {any_hit}/{any}")
+        };
+        let without = cull::plan(&blind, level);
+        println!("    เลือกใบเดียวกับผู้ใช้ — ไม่ดูตา: {} | ดูตา: {}", agreement(&without), agreement(&plan));
+        for (a, b) in without.iter().zip(&plan).filter(|(a, b)| a.flag != b.flag && b.flag == Flag::Pick) {
+            let mark = |id: &str| if chosen.contains(id) { "*" } else { "" };
+            if let Reason::Duplicate { of } = &a.reason {
+                println!("    เปลี่ยนใบ {of}{} → {}{}", mark(of), b.photo_id, mark(&b.photo_id));
+            }
+        }
         if std::env::var_os("DETAIL").is_some() {
             let by: BTreeMap<&str, &Decision> = plan.iter().map(|d| (d.photo_id.as_str(), d)).collect();
             for r in &rows {

@@ -460,6 +460,8 @@ pub(crate) fn save_analysis(
             params![face_id, space, to_blob(&face.embedding)],
         )?;
     }
+    // ใบหน้าเพิ่งเปลี่ยน: รูปที่วัดเพื่อคัดไว้แล้วต้องดูตาใหม่ (DECISIONS ข้อ 37)
+    conn.execute("UPDATE photo_quality SET eyes = NULL, eyes_version = NULL WHERE revision_id = ?1", [revision_id])?;
     conn.execute("UPDATE photo_revisions SET face_status = 'done' WHERE id = ?1", [revision_id])?;
     db::bump_identity(conn)?;
     Ok(())

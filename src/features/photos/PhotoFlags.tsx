@@ -45,6 +45,7 @@ export function FlagFilterSelect({ value, onChange, className }: { value: FlagFi
 export function aiFlagReason(ai: AiFlag): string {
   if (ai.reason === 'blur') return 'เบลอกว่ารูปอื่นในงานนี้มาก';
   if (ai.reason === 'duplicate') return 'ถ่ายซ้ำกับรูปที่เลือกไว้ของช่วงเดียวกัน';
+  if (ai.reason === 'eyes') return 'มีคนตาหลับ รูปที่เลือกไว้ของช่วงเดียวกันลืมตา';
   return 'ดีที่สุดของช่วงที่ถ่ายต่อเนื่อง';
 }
 

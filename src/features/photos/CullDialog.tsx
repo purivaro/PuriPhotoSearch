@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Ban, Check, Flag, Sparkles, Trash2 } from 'lucide-react';
+import { Ban, Check, Download, Eye, Flag, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
-import { ErrorState, InlineNotice, LoadingBlock, ProgressBar } from '@/components/ui/Feedback';
+import { ErrorState, InlineNotice, LoadingBlock, ProgressBar, Spinner } from '@/components/ui/Feedback';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
-import { toggled, withChanges } from './cullLogic';
-import type { CullDecision, CullPreview, Id } from '@/lib/ipc/types';
+import { grouped, toggled, withChanges } from './cullLogic';
+import type { CullPreview, CullStatus, Id } from '@/lib/ipc/types';
 import { isJobActive, qk } from '@/lib/queries';
 
 /** ระดับการคัด 1–5 (DECISIONS ข้อ 37) — ค่าตั้งต้น 2 เก็บใกล้กับที่หลวงพี่คัดเองที่สุด */
@@ -44,14 +44,18 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
     queryKey: ['cull-status', eventId],
     queryFn: () => call('get_cull_status', { eventId }),
     enabled: open,
-    refetchInterval: (q) => (q.state.data?.job && isJobActive(q.state.data.job) ? 800 : false),
+    refetchInterval: (q) => {
+      if (q.state.data?.job && isJobActive(q.state.data.job)) return 800;
+      return q.state.data?.eyes.state === 'installing' ? 1500 : false;
+    },
   });
   const measuring = Boolean(status.data?.job && isJobActive(status.data.job));
 
   // เปิดหน้าต่างนี้ = อยากให้คัด: สั่งดูรูปที่ยังไม่ได้ดู (ครั้งเดียวต่อการเปิด) · `run.at` = เวลาที่สั่ง — สถานะที่อ่านก่อนเวลานั้นยังไม่รู้ว่ามีงาน
   // จึงยังไม่แสดงผลการคัด (ไม่ให้ผลที่ยังวัดไม่ครบโผล่ขึ้นมาแวบหนึ่ง)
   const [run, setRun] = useState<{ at: number; job: boolean } | null>(null);
-  const asked = useRef(false);
+  // ตัวดูตาเพิ่งดาวน์โหลดเสร็จระหว่างที่หน้าต่างเปิดอยู่ = สั่งอีกครั้ง (รูปที่มีใบหน้ายังไม่ได้ดูตา)
+  const asked = useRef<'no' | 'without-eyes' | 'with-eyes'>('no');
   const analyze = useMutation({
     mutationFn: () => call('start_cull_analysis', { eventId }),
     onSuccess: (job) => {
@@ -63,14 +67,15 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
   });
   useEffect(() => {
     if (!open) {
-      asked.current = false;
+      asked.current = 'no';
       setChanges(NO_CHANGES);
       setRun(null);
       return;
     }
     const s = status.data;
-    if (s && !asked.current && !s.job && s.measured < s.total) {
-      asked.current = true;
+    const ask = s?.eyes.state === 'ready' ? 'with-eyes' : 'without-eyes';
+    if (s && asked.current !== ask && !s.job && s.measured < s.total) {
+      asked.current = ask;
       analyze.mutate();
     }
   }, [open, status.data, analyze]);
@@ -80,7 +85,7 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
   const ready = Boolean(status.data && status.data.total > 0 && !measuring && !analyze.isPending && settled);
 
   const preview = useQuery({
-    queryKey: ['cull-preview', eventId, level, status.data?.measured],
+    queryKey: ['cull-preview', eventId, level, status.data?.measured, status.data?.eyes.state, run?.at],
     queryFn: () => call('preview_cull', { eventId, level }),
     enabled: open && ready,
     placeholderData: (prev) => prev,
@@ -112,6 +117,12 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
       setConfirmClear(false);
       toast.success(`ล้างการคัดของ AI แล้ว ${formatCount(r.cleared)} รูป — การคัดที่ทำเองอยู่ครบ`);
     },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const installEyes = useMutation({
+    mutationFn: () => call('install_subject_model', { eyes: true }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['cull-status', eventId] }),
     onError: (e) => toast.error(errorMessage(e)),
   });
 
@@ -181,6 +192,7 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
           )
         ) : (
           <CullResult
+            notice={<EyesNotice status={s} busy={installEyes.isPending} onInstall={() => installEyes.mutate()} />}
             preview={p}
             level={level}
             onLevel={setLevel}
@@ -204,7 +216,38 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
   );
 }
 
+/** ตัวดูตายังไม่พร้อม: ชวนดาวน์โหลด / กำลังดาวน์โหลด / โหลดไม่ได้ — งานที่ไม่มีใบหน้าไม่ต้องถาม */
+function EyesNotice({ status, busy, onInstall }: { status: CullStatus; busy: boolean; onInstall: () => void }) {
+  const { eyes } = status;
+  if (status.withFaces === 0 || eyes.state === 'ready' || eyes.state === 'unsupported') return null;
+  if (eyes.state === 'installing') {
+    return (
+      <InlineNotice icon={<Spinner />}>
+        <span data-testid="cull-eyes-installing">กำลังดาวน์โหลดตัวดูตา ({formatCount(eyes.downloadSizeMb)} MB) — เสร็จแล้วจะดูตาของรูปในงานนี้ให้เอง</span>
+      </InlineNotice>
+    );
+  }
+  if (eyes.state === 'failed') return <InlineNotice tone="warn">{eyes.reason} — คัดได้ตามปกติ แต่ยังไม่ดูตาหลับ</InlineNotice>;
+  return (
+    <InlineNotice
+      tone="brand"
+      icon={<Eye aria-hidden />}
+      action={
+        <Button size="sm" icon={<Download className="size-4" aria-hidden />} busy={busy} onClick={onInstall} data-testid="cull-eyes-install">
+          ดาวน์โหลด
+        </Button>
+      }
+    >
+      <p className="font-semibold">เลี่ยงรูปที่ตาหลับ</p>
+      <p className="text-[13px] text-muted">
+        ในช่วงที่กดถ่ายต่อกัน AI จะเลือกใบที่ลืมตา · ดาวน์โหลดตัวดูตาครั้งเดียว {formatCount(eyes.downloadSizeMb)} MB · {eyes.licenseNote}
+      </p>
+    </InlineNotice>
+  );
+}
+
 interface CullResultProps {
+  notice: ReactNode;
   preview: CullPreview;
   level: number;
   onLevel: (l: number) => void;
@@ -214,7 +257,7 @@ interface CullResultProps {
   onToggle: (id: Id, keep: boolean) => void;
 }
 
-function CullResult({ preview, level, onLevel, userFlagged, changes, onToggle }: CullResultProps) {
+function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onToggle }: CullResultProps) {
   const [shown, setShown] = useState(MAX_GROUPS);
   const counts = preview.levels.find((l) => l.level === preview.level);
   const total = preview.decisions.length;
@@ -226,6 +269,7 @@ function CullResult({ preview, level, onLevel, userFlagged, changes, onToggle }:
 
   return (
     <div className="flex flex-col gap-5">
+      {notice}
       <fieldset>
         <legend className="mb-2 text-sm font-semibold text-ink">ระดับการคัด</legend>
         <div role="radiogroup" aria-label="ระดับการคัด" className="grid grid-cols-5 gap-1.5" data-testid="cull-levels">
@@ -272,7 +316,8 @@ function CullResult({ preview, level, onLevel, userFlagged, changes, onToggle }:
           <Ban className="size-4" aria-hidden />
           ไม่เอา {formatCount(rejected)} รูป
           <span className="text-muted">
-            (AI: ซ้ำ {formatCount(counts?.duplicates ?? 0)} · เบลอ {formatCount(counts?.blurry ?? 0)})
+            (AI: ซ้ำ {formatCount(counts?.duplicates ?? 0)}
+            {counts && counts.eyesShut > 0 ? ` · ตาหลับ ${formatCount(counts.eyesShut)}` : ''} · เบลอ {formatCount(counts?.blurry ?? 0)})
           </span>
         </span>
         {changed > 0 && (
@@ -292,8 +337,8 @@ function CullResult({ preview, level, onLevel, userFlagged, changes, onToggle }:
             {groups.slice(0, shown).map((g) => (
               <li key={g.keep} className="flex gap-1.5 overflow-x-auto scroll-thin pb-1">
                 <Thumb id={g.keep} ai changes={changes} onToggle={onToggle} />
-                {g.dupes.map((d) => (
-                  <Thumb key={d} id={d} ai={false} changes={changes} onToggle={onToggle} />
+                {g.others.map((o) => (
+                  <Thumb key={o.id} id={o.id} ai={false} eyesShut={o.eyesShut} changes={changes} onToggle={onToggle} />
                 ))}
               </li>
             ))}
@@ -322,36 +367,23 @@ function CullResult({ preview, level, onLevel, userFlagged, changes, onToggle }:
   );
 }
 
-function grouped(decisions: CullDecision[]) {
-  const dupes = new Map<Id, Id[]>();
-  const blurry: Id[] = [];
-  for (const d of decisions) {
-    if (d.reason.kind === 'duplicate') dupes.set(d.reason.of, [...(dupes.get(d.reason.of) ?? []), d.photoId]);
-    if (d.reason.kind === 'blur') blurry.push(d.photoId);
-  }
-  // เรียงช่วงตามลำดับรูปที่เก็บ (decisions เรียงตามเวลาถ่ายแล้ว)
-  const order = new Map(decisions.map((d, i) => [d.photoId, i]));
-  const groups = [...dupes.entries()]
-    .map(([keep, ids]) => ({ keep, dupes: ids }))
-    .sort((a, b) => (order.get(a.keep) ?? 0) - (order.get(b.keep) ?? 0));
-  return { groups, blurry };
-}
-
 interface ThumbProps {
   id: Id;
   /** AI เสนอให้เก็บ */
   ai: boolean;
+  /** AI ไม่เอาเพราะมีคนตาหลับ */
+  eyesShut?: boolean;
   changes: ReadonlyMap<Id, boolean>;
   onToggle: (id: Id, keep: boolean) => void;
 }
 
-function Thumb({ id, ai, changes, onToggle }: ThumbProps) {
+function Thumb({ id, ai, eyesShut, changes, onToggle }: ThumbProps) {
   const keep = changes.get(id) ?? ai;
   return (
     <button
       type="button"
       aria-pressed={keep}
-      aria-label={keep ? 'เก็บรูปนี้' : 'ไม่เอารูปนี้'}
+      aria-label={`${keep ? 'เก็บรูปนี้' : 'ไม่เอารูปนี้'}${eyesShut ? ' (มีคนตาหลับ)' : ''}`}
       title={keep ? 'กดเพื่อไม่เอารูปนี้' : 'กดเพื่อเก็บรูปนี้'}
       onClick={() => onToggle(id, ai)}
       className={cn(
@@ -376,6 +408,11 @@ function Thumb({ id, ai, changes, onToggle }: ThumbProps) {
       >
         {keep ? <Check className="size-4" /> : <Ban className="size-3.5" />}
       </span>
+      {eyesShut && (
+        <span className="absolute bottom-1 left-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[11.5px] font-semibold text-white" data-testid="cull-eyes-shut">
+          ตาหลับ
+        </span>
+      )}
       {changes.has(id) && (
         <span className="absolute right-1 bottom-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[11.5px] font-semibold text-white">เปลี่ยนเอง</span>
       )}
