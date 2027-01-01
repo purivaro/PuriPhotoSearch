@@ -40,6 +40,8 @@ export function operationTitle(entry: OperationEntry): string {
       return entry.others.length > 0 ? `ย้าย ${faces}จาก ${person} ไปเป็น ${personLabel(entry.others[0] ?? null)}${fresh}` : `ย้าย ${faces}ออกจาก ${person} ไปรอตั้งชื่อ`;
     case 'relink':
       return `ชี้ที่อยู่ใหม่ของโฟลเดอร์ ${formatCount(entry.count)} กิจกรรม`;
+    case 'auto_edit':
+      return `แต่งให้เลย ${formatCount(entry.count)} รูปของ “${entry.eventTitle ?? ''}” ด้วย preset “${entry.presetName ?? ''}”`;
     case 'undo_operation':
       return entry.original ? `เลิกทำ: ${operationTitle(entry.original)}` : 'เลิกทำรายการก่อนหน้า';
     default:
@@ -54,9 +56,19 @@ export interface UndoPrompt {
   confirmLabel: string;
 }
 
+/** ผลของการเลิกทำ “แต่งให้เลย” — ใช้ทั้งในรายการนี้และที่หน้ากิจกรรม */
+export const AUTO_EDIT_UNDO_EFFECTS = ['รูปที่แต่งครั้งนั้นกลับเป็นยังไม่ได้แต่ง', 'รูปที่แต่งต่อเองหลังจากนั้นคงไว้ตามเดิม', 'รูปต้นฉบับไม่ถูกแตะ'];
+
 /** ข้อความถามยืนยันก่อนย้อนจากรายการ: บอกว่าอะไรกลับ อะไรไม่กลับ (null = ชนิดที่ย้อนจากที่นี่ไม่ได้) */
 export function undoPrompt(entry: OperationEntry): UndoPrompt | null {
   const person = personLabel(entry.person);
+  if (entry.kind === 'auto_edit') {
+    return {
+      title: `เลิกทำการแต่ง ${formatCount(entry.count)} รูปของ “${entry.eventTitle ?? ''}”?`,
+      effects: AUTO_EDIT_UNDO_EFFECTS,
+      confirmLabel: 'เลิกทำ',
+    };
+  }
   if (entry.kind === 'merge_persons') {
     const sources = joinNames(entry.others);
     return {
@@ -94,11 +106,18 @@ export function undoPrompt(entry: OperationEntry): UndoPrompt | null {
   return null;
 }
 
+export function autoEditUndone(result: UndoResult): string {
+  const kept = result.kept > 0 ? ` · คงไว้ ${formatCount(result.kept)} รูปที่แต่งต่อเอง` : '';
+  return `เลิกทำแล้ว ${formatCount(result.restored)} รูปกลับเป็นยังไม่ได้แต่ง${kept}`;
+}
+
 /** ข้อความแจ้งผลหลังย้อนจากรายการสำเร็จ */
 export function undoneMessage(entry: OperationEntry, result: UndoResult): string {
   const person = entry.person?.name;
   const faces = `${formatCount(result.restored)} ใบหน้า`;
   switch (entry.kind) {
+    case 'auto_edit':
+      return autoEditUndone(result);
     case 'merge_persons':
       return `แยก ${formatCount(result.restoredPeople)} คนกลับออกจาก ${person ?? 'บุคคลนี้'} แล้ว`;
     case 'assign_faces':
@@ -120,6 +139,7 @@ export function undoBlockedText(entry: OperationEntry): string {
     case 'gone':
       return 'บุคคลในรายการนี้ไม่อยู่ในรายชื่อแล้ว จึงย้อนไม่ได้';
     case 'edited':
+      if (entry.kind === 'auto_edit') return 'ทุกรูปถูกแต่งต่อหรือเปลี่ยนกลับแล้ว จึงไม่มีรูปให้เลิกทำ';
       return 'ใบหน้าถูกแก้ต่อหลังรายการนี้ จึงย้อนไม่ได้';
     default:
       return entry.kind === 'merge_persons' ? 'รวมก่อนรุ่นที่ย้อนได้ จึงย้อนจากที่นี่ไม่ได้' : 'ทำก่อนรุ่นที่ย้อนได้ จึงย้อนจากที่นี่ไม่ได้';

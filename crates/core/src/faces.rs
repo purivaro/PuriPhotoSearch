@@ -588,5 +588,6 @@ pub(crate) fn undo_edit(
         restored: undo.faces.len(),
         removed_person,
         restored_people: 0,
+        kept: 0,
     })
 }

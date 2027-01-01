@@ -9,6 +9,7 @@
 //! `summary` ของการรวมบุคคลใหญ่ตามจำนวนรูป (ข้อมูลย้อน): รายการนี้จึงเรียงและแบ่งหน้าด้วย `id` (UUIDv7 เรียงตามเวลา มีดัชนี)
 //! และดึงเฉพาะช่องชั้นบนด้วยฟังก์ชัน JSON ของ SQLite — ไม่อ่านทั้งก้อนเข้ามา
 
+use crate::auto_edit::KIND as AUTO_EDIT_KIND;
 use crate::error::Result;
 use crate::faces::{undoable_kind as face_edit, ASSIGN_KIND, IGNORE_KIND, UNASSIGN_KIND};
 use crate::people::MERGE_KIND;
@@ -56,6 +57,9 @@ pub struct OperationEntry {
     pub person: Option<NamedPerson>,
     /// คนที่ถูกรวมเข้ามา หรือปลายทางของการย้ายใบหน้า (ว่าง = ย้ายไปรอตั้งชื่อ)
     pub others: Vec<NamedPerson>,
+    /// กิจกรรมและ preset ของ “แต่งให้เลย” (ชนิดอื่นไม่มี)
+    pub event_title: Option<String>,
+    pub preset_name: Option<String>,
     /// รายการนี้สร้างบุคคลใหม่ (ปลายทางของการย้าย หรือชื่อใหม่ตอนวาดกรอบเอง)
     pub created_person: bool,
     pub undo: UndoState,
@@ -76,7 +80,7 @@ pub struct OperationPage {
 }
 
 /// ใบหน้าที่รายการ `o` (การแก้ใบหน้า หรือการย้ายใบหน้า) เปลี่ยน ยังอยู่ในสภาพที่รายการนั้นทิ้งไว้ทุกใบ
-/// (เงื่อนไขเดียวกับ `faces::undo_edit` และ `split::undo_split`)
+/// (เงื่อนไขเดียวกับ `faces::undo_edit` และ `split::undo_split`) · แต่งให้เลย: ยังมีรูปที่เป็นอย่างที่แต่งไว้อย่างน้อยหนึ่งรูป
 const FACES_INTACT: &str = "CASE o.kind
     WHEN 'split_faces' THEN NOT EXISTS(
         SELECT 1 FROM json_each(o.summary, '$.faceIds') j
@@ -97,6 +101,9 @@ const FACES_INTACT: &str = "CASE o.kind
     WHEN 'ignore_faces' THEN NOT EXISTS(
         SELECT 1 FROM json_each(o.summary, '$.undo.faces') j
         WHERE NOT EXISTS(SELECT 1 FROM faces f WHERE f.id = j.value AND f.status = 'ignored'))
+    WHEN 'auto_edit' THEN EXISTS(
+        SELECT 1 FROM json_each(o.summary, '$.edits') j
+        JOIN photo_edits pe ON pe.photo_id = json_extract(j.value, '$[0]') AND pe.edit_id = json_extract(j.value, '$[1]'))
     ELSE 1 END";
 
 /// ช่องชั้นบนของ `summary` ที่ใช้แสดง — ทุกชนิดอ่านด้วยคำสั่งเดียว ช่องที่ชนิดนั้นไม่มีได้ NULL
@@ -107,6 +114,7 @@ fn cols() -> String {
 const COLS: &str = "o.id, o.kind, o.created_at,
     CASE WHEN o.kind = 'relink' THEN json_array_length(o.summary)
          WHEN o.kind = 'create_manual_face' THEN 1
+         WHEN o.kind = 'auto_edit' THEN json_array_length(o.summary, '$.edits')
          ELSE COALESCE(json_array_length(o.summary, '$.faceIds'), 0) END,
     json_extract(o.summary, '$.personId'), json_extract(o.summary, '$.destinationId'),
     COALESCE(json_extract(o.summary, '$.createdPerson'), 0),
@@ -114,7 +122,8 @@ const COLS: &str = "o.id, o.kind, o.created_at,
     json_extract(o.summary, '$.sources'), json_extract(o.summary, '$.sourceNames'),
     json_type(o.summary, '$.undo') IS NOT NULL,
     json_extract(o.summary, '$.operationId'),
-    json_extract(o.summary, '$.personName'), json_extract(o.summary, '$.destinationName')";
+    json_extract(o.summary, '$.personName'), json_extract(o.summary, '$.destinationName'),
+    json_extract(o.summary, '$.eventTitle'), json_extract(o.summary, '$.presetName')";
 
 struct Raw {
     id: String,
@@ -133,6 +142,8 @@ struct Raw {
     /// ชื่อที่รายการจดไว้ตอนทำ (รายการของรุ่นก่อนไม่มี)
     person_name: Option<String>,
     destination_name: Option<String>,
+    event_title: Option<String>,
+    preset_name: Option<String>,
     /// ใบหน้าที่การแก้ใบหน้าเปลี่ยนจริง
     changed_faces: i64,
     faces_intact: bool,
@@ -155,8 +166,10 @@ fn raw(r: &rusqlite::Row) -> rusqlite::Result<Raw> {
         undoes: r.get(12)?,
         person_name: r.get(13)?,
         destination_name: r.get(14)?,
-        changed_faces: r.get(15)?,
-        faces_intact: r.get(16)?,
+        event_title: r.get(15)?,
+        preset_name: r.get(16)?,
+        changed_faces: r.get(17)?,
+        faces_intact: r.get(18)?,
     })
 }
 
@@ -187,13 +200,16 @@ fn entry(conn: &Connection, row: Raw, undone: &HashSet<String>) -> Result<Operat
     let blocked = |reason| (UndoState::Unavailable, Some(reason));
     let gone = person.iter().chain(&others).any(|p| !p.exists);
     let (undo, undo_blocked) = match row.kind.as_str() {
-        kind if (kind == SPLIT_KIND || kind == MERGE_KIND || face_edit(kind)) && undone.contains(&row.id) => {
+        kind if (kind == SPLIT_KIND || kind == MERGE_KIND || kind == AUTO_EDIT_KIND || face_edit(kind))
+            && undone.contains(&row.id) =>
+        {
             (UndoState::Undone, None)
         }
         MERGE_KIND if !row.has_undo_data => blocked("old"),
         SPLIT_KIND if gone => blocked("gone"),
         SPLIT_KIND if !row.faces_intact => blocked("edited"),
-        SPLIT_KIND | MERGE_KIND => (UndoState::Available, None),
+        AUTO_EDIT_KIND if !row.faces_intact => blocked("edited"),
+        SPLIT_KIND | MERGE_KIND | AUTO_EDIT_KIND => (UndoState::Available, None),
         kind if face_edit(kind) && !row.has_undo_data => blocked("old"),
         // ไม่ได้เปลี่ยนใบหน้าใด (ยืนยันเป็นคนเดิมซ้ำ · เอาชื่อออกจากใบที่ไม่มีชื่อ): ไม่มีอะไรให้ย้อน
         kind if face_edit(kind) && row.changed_faces == 0 => (UndoState::None, None),
@@ -221,6 +237,8 @@ fn entry(conn: &Connection, row: Raw, undone: &HashSet<String>) -> Result<Operat
         count: row.count,
         person,
         others,
+        event_title: row.event_title,
+        preset_name: row.preset_name,
         created_person: row.created_person,
         undo,
         undo_blocked,
@@ -250,6 +268,7 @@ pub fn list(conn: &Connection, limit: i64, before: Option<&str>, undoable_only: 
                 AND (json_extract(o.summary, '$.destinationId') IS NULL
                      OR EXISTS(SELECT 1 FROM persons p WHERE p.id = json_extract(o.summary, '$.destinationId')))
                 AND {FACES_INTACT})
+               OR (o.kind = '{AUTO_EDIT_KIND}' AND {FACES_INTACT})
                OR (o.kind = '{MERGE_KIND}' AND json_type(o.summary, '$.undo') IS NOT NULL)
                OR (o.kind IN ('{ASSIGN_KIND}', '{UNASSIGN_KIND}', '{IGNORE_KIND}')
                    AND json_array_length(o.summary, '$.undo.faces') > 0

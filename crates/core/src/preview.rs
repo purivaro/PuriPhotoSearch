@@ -626,13 +626,18 @@ pub fn auto(app: &App, req: &PointRequest) -> Result<AutoLight> {
     // ด้านยาว 640: ใบหน้าของรูปหมู่ยังมีพิกเซลพอให้วัด
     let (px, w, h) = plain(&src, &req.settings, 640);
     let g = view_geometry(src.size(), &req.settings, req.settings.crop.unwrap_or(FULL));
-    let boxes: Vec<_> = face_boxes(app, &req.photo_id)?.into_iter().filter_map(|b| g.map_box(b)).collect();
+    let boxes: Vec<_> = face_boxes(&app.db(), &req.photo_id)?.into_iter().filter_map(|b| g.map_box(b)).collect();
     Ok(auto_light(&px, &face_pixels(&px, w, h, &boxes), &req.settings.adjust, src.profile))
 }
 
+/// ปรับอัตโนมัติแบบเดียวกับ [`auto`] จากภาพทั้งภาพในหน่วยความจำ (ไม่ตัด ไม่หมุน) — งาน "แต่งให้เลย" ([`crate::auto_edit`])
+pub(crate) fn auto_values(img: &RgbImage, faces: &[crate::faces::BBox], start: &Adjust, profile: Profile) -> AutoLight {
+    let (px, w, h) = plain(&memory_source(img, profile), &EditSettings::default(), 640);
+    auto_light(&px, &face_pixels(&px, w, h, faces), start, profile)
+}
+
 /// กรอบใบหน้าของรูปบนภาพเดิม (ก่อนตัด/หมุน)
-fn face_boxes(app: &App, photo_id: &str) -> Result<Vec<crate::faces::BBox>> {
-    let conn = app.db();
+pub(crate) fn face_boxes(conn: &rusqlite::Connection, photo_id: &str) -> Result<Vec<crate::faces::BBox>> {
     let mut stmt = conn.prepare(
         "SELECT f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h FROM faces f JOIN photos p ON p.current_revision_id = f.photo_revision_id
          WHERE p.id = ?1 AND f.status = 'active'",
@@ -677,7 +682,7 @@ pub fn composition(app: &App, req: &CompositionRequest) -> Result<Composition> {
     let frame =
         crate::edit::render_geometry(image::DynamicImage::ImageRgb8((*small).clone()), &frame_settings).into_rgb8();
     let g = Geometry::new(small.width(), small.height(), &frame_settings);
-    let faces: Vec<[f64; 4]> = face_boxes(app, &req.photo_id)?
+    let faces: Vec<[f64; 4]> = face_boxes(&app.db(), &req.photo_id)?
         .into_iter()
         .filter_map(|b| g.map_box(b))
         .map(|b| [b.x, b.y, b.w, b.h])

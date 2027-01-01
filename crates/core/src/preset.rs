@@ -9,7 +9,7 @@ use crate::adjust::{Adjust, Grading, Vignette, Wheel};
 use crate::error::{AppError, Result};
 use crate::masks::{Area, Mask};
 use crate::{util, App};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 
@@ -28,9 +28,42 @@ pub struct Preset {
     pub source: String,
     /// ส่วนของ preset ที่นำเข้าไม่ได้
     pub unsupported: Vec<String>,
+    /// ตัวโปรด: ใช้กับ “แต่งให้เลย” (DECISIONS ข้อ 79) — มีได้ตัวเดียว
+    pub favorite: bool,
+}
+
+/// รหัสของ preset ตัวโปรดใน `ui_preferences`
+const FAVORITE_KEY: &str = "favorite_preset";
+
+/// preset ตัวโปรด (None = ยังไม่ได้เลือก หรือถูกลบไปแล้ว)
+pub fn favorite(conn: &Connection) -> Result<Option<Preset>> {
+    Ok(list(conn)?.into_iter().find(|p| p.favorite))
+}
+
+/// ตั้ง preset ตัวโปรด (None = ไม่มีตัวโปรด)
+pub fn set_favorite(app: &App, id: Option<&str>) -> Result<Vec<Preset>> {
+    let conn = app.db();
+    match id {
+        None => {
+            conn.execute("DELETE FROM ui_preferences WHERE key = ?1", [FAVORITE_KEY])?;
+        }
+        Some(id) => {
+            let saved = conn.execute(
+                "INSERT INTO ui_preferences(key, value) SELECT ?1, id FROM edit_presets WHERE id = ?2
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![FAVORITE_KEY, id],
+            )?;
+            if saved == 0 {
+                return Err(AppError::not_found("preset"));
+            }
+        }
+    }
+    list(&conn)
 }
 
 pub fn list(conn: &Connection) -> Result<Vec<Preset>> {
+    let favorite: Option<String> =
+        conn.query_row("SELECT value FROM ui_preferences WHERE key = ?1", [FAVORITE_KEY], |r| r.get(0)).optional()?;
     let rows: Vec<(String, String, String, String, String, String)> = conn
         .prepare(
             "SELECT id, name, adjust, source, unsupported, masks FROM edit_presets ORDER BY name COLLATE NOCASE, created_at",
@@ -40,6 +73,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Preset>> {
     rows.into_iter()
         .map(|(id, name, adjust, source, unsupported, masks)| {
             Ok(Preset {
+                favorite: favorite.as_deref() == Some(id.as_str()),
                 id,
                 name,
                 adjust: serde_json::from_str(&adjust)?,
@@ -85,6 +119,7 @@ fn insert(
         masks,
         source: source.into(),
         unsupported: unsupported.to_vec(),
+        favorite: false,
     };
     app.db().execute(
         "INSERT INTO edit_presets(id, name, adjust, source, unsupported, masks, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
