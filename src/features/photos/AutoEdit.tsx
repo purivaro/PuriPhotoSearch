@@ -64,7 +64,7 @@ export function AutoEditButton({ eventId }: { eventId: Id }) {
     mutationFn: () => call('start_auto_edit', { eventId }),
     onSuccess: (started) => {
       if (started) watched.current = started.id;
-      else toast.info('ทุกรูปในงานนี้แต่งแล้ว', { description: '“แต่งให้เลย” แต่งเฉพาะรูปที่ยังไม่ได้แต่ง' });
+      else toast.info('ไม่มีรูปที่ต้องแต่งเพิ่ม', { description: '“แต่งให้เลย” แต่งเฉพาะรูปที่ยังไม่ได้แต่งและเปิดไฟล์ได้' });
       void qc.invalidateQueries({ queryKey: statusKey(eventId) });
       void qc.invalidateQueries({ queryKey: qk.jobsActive });
     },
@@ -102,7 +102,7 @@ export function AutoEditButton({ eventId }: { eventId: Id }) {
   const hint = !s?.preset
     ? 'เลือก preset ที่ชอบครั้งเดียว แล้วแต่งทั้งงานด้วยคลิกเดียว'
     : s.unedited === 0
-      ? 'ทุกรูปในงานนี้แต่งแล้ว'
+      ? 'ไม่มีรูปที่ต้องแต่งเพิ่ม'
       : `ใช้ “${s.preset.name}” และปรับแสงตามใบหน้าของแต่ละรูป กับ ${formatCount(s.unedited)} รูปที่ยังไม่ได้แต่ง`;
 
   return (

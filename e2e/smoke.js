@@ -1391,15 +1391,18 @@
       await rpc('save_edit_preset', { name: 'ทดสอบแต่งให้เลย', adjust: { contrast: 15, vibrance: 10 } });
       const edited = async () => (await rpc('query_photos', { eventIds: [ai.id], limit: 50, editFilter: 'edited' })).items.map((i) => i.id).sort();
       const mine = await edited();
+      // งานนี้มีไฟล์เสียหนึ่งรูป (เสีย.jpg) ซึ่งแต่งไม่ได้ จึงไม่ใช่ทั้งหกรูป
+      const todo = (await rpc('get_auto_edit_status', { eventId: ai.id })).unedited;
+      expect(todo > 0 && mine.length + todo === 5, `รูปที่แต่งได้มีห้ารูป (แต่งแล้ว ${mine.length} เหลือ ${todo})`);
       await click(await see('auto-edit'), 'ปุ่มแต่งให้เลย');
       const option = await waitFor(() => tids('auto-edit-option').find((b) => text(b).includes('ทดสอบแต่งให้เลย')), 'preset ในหน้าต่างเลือก');
       await click(option, 'เลือก preset');
       await waitFor(() => !tid('auto-edit-confirm').disabled, 'ปุ่มยืนยันพร้อม');
       await click(tid('auto-edit-confirm'), 'แต่งทั้งงาน');
-      await waitFor(async () => (await edited()).length === 6, 'แต่งครบทั้งหกรูป', 60000);
+      await waitFor(async () => (await edited()).length === mine.length + todo, 'แต่งครบทุกรูปที่แต่งได้', 60000);
       await waitFor(() => tid('auto-edit')?.dataset.state === 'idle', 'ปุ่มกลับมาพร้อมใช้');
       const status = await rpc('get_auto_edit_status', { eventId: ai.id });
-      expect(status.preset.name === 'ทดสอบแต่งให้เลย' && status.last.edited === 6 - mine.length, `จำได้ว่าแต่งกี่รูป (ได้ ${JSON.stringify(status.last)})`);
+      expect(status.preset.name === 'ทดสอบแต่งให้เลย' && status.last.edited === todo, `จำได้ว่าแต่งกี่รูป (ได้ ${JSON.stringify(status.last)})`);
       await openMenu(tid('auto-edit-menu'), 'เมนูข้างปุ่มแต่งให้เลย');
       await click(await see('auto-edit-undo'), 'เลิกทำทั้งชุด');
       const confirmUndo = await waitFor(() => all('[role="alertdialog"] button, [role="dialog"] button').find((b) => text(b) === 'เลิกทำ'), 'ปุ่มยืนยันเลิกทำ');
