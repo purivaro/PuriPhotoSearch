@@ -951,6 +951,8 @@
     }
     // รอผลของครั้งนี้จริง ๆ: ข้อความ "ปรับเอียงเป็น −3.0° ตามเส้นที่ลากแล้ว" ของขั้นก่อนยังค้างอยู่บนจอ
     const shown = new Set(all('[data-sonner-toast]'));
+    // เพิ่งกลับเข้ามาแต่ง: ปุ่มยังกดไม่ได้จนกว่าภาพจะโหลดเสร็จ (el.click() บนปุ่มที่ปิดอยู่เงียบ ไม่มีผลอะไร)
+    await waitFor(() => tid('editor-auto-straighten') && !tid('editor-auto-straighten').disabled, 'ปุ่มปรับเอียงอัตโนมัติพร้อม', 30000);
     await click(tid('editor-auto-straighten'), 'ปรับเอียงอัตโนมัติ');
     await waitFor(() => all('[data-sonner-toast]').some((t) => !shown.has(t) && /เส้น|ตรงอยู่แล้ว|ปรับเอียง/.test(text(t))), 'ผลของปรับเอียงอัตโนมัติ (ปรับหรือบอกว่าไม่แน่ใจ)');
     await waitFor(() => !tid('editor-auto-straighten').disabled, 'ปุ่มปรับเอียงอัตโนมัติกลับมากดได้');
