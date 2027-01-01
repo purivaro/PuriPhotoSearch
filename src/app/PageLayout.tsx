@@ -192,11 +192,9 @@ export function BackButton() {
   const go = useHistoryNav();
   const label = isMac ? 'ย้อนกลับ (⌘[)' : 'ย้อนกลับ';
   return (
-    <Tooltip label={label} side="bottom">
-      <IconButton label="ย้อนกลับ" title={undefined} data-testid="nav-back" disabled={!canGoBack()} onClick={() => go('back')} className="-ml-2 disabled:hover:bg-transparent">
-        <ArrowLeft className="size-5" aria-hidden />
-      </IconButton>
-    </Tooltip>
+    <IconButton label="ย้อนกลับ" title={label} data-testid="nav-back" disabled={!canGoBack()} onClick={() => go('back')} className="-ml-2 disabled:hover:bg-transparent">
+      <ArrowLeft className="size-5" aria-hidden />
+    </IconButton>
   );
 }
 

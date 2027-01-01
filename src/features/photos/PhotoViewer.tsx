@@ -27,6 +27,7 @@ import { useUi } from '@/stores/ui';
 import { Filmstrip, type FilmMemory } from './Filmstrip';
 import { PhotoEditor, type EditorHistory, type EditorPanel } from './PhotoEditor';
 import { ViewToggle } from './ViewToggle';
+import { plusMinus } from './keySliders';
 import { isTypingTarget, overlayOpen, tooSoon } from './viewerKeys';
 import { ViewerInspector } from './ViewerInspector';
 import { ViewerStage, type ViewerStageHandle } from './ViewerStage';
@@ -226,7 +227,16 @@ export function PhotoViewer() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target) || overlayAtKeydown.current || overlayOpen()) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.altKey) return;
+      // ขยายภาพ: + − 0 และ ⌘ + − 0 (ในหน้าแต่งภาพ + − เปล่า ๆ เป็นของแถบเลื่อน จึงใช้ ⌘ ได้ทั้งสองหน้า)
+      const direction = plusMinus(event);
+      if (direction || event.key === '0' || event.code === 'Digit0') {
+        event.preventDefault();
+        if (direction) stage.current?.zoomBy(direction > 0 ? 1.4 : 1 / 1.4);
+        else stage.current?.fit();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey) return;
       const flag = flagForKey(event);
       if (flag !== undefined) {
         event.preventDefault();
@@ -248,19 +258,6 @@ export function PhotoViewer() {
           event.preventDefault();
           if (drawMode) setDrawMode(false);
           else close();
-          break;
-        case '+':
-        case '=':
-          event.preventDefault();
-          stage.current?.zoomBy(1.4);
-          break;
-        case '-':
-          event.preventDefault();
-          stage.current?.zoomBy(1 / 1.4);
-          break;
-        case '0':
-          event.preventDefault();
-          stage.current?.fit();
           break;
         default:
           // Z = 100% ↔ พอดีหน้าต่าง แบบ Lightroom (ดูตำแหน่งปุ่ม จึงใช้ได้ขณะแป้นเป็นภาษาไทย)

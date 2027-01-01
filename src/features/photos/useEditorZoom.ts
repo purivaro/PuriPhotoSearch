@@ -16,10 +16,15 @@ interface Options {
   enabled: boolean;
   /** มีเครื่องมือที่ใช้การลากหรือคลิกบนภาพอยู่: ลากเปล่า ๆ เป็นของเครื่องมือ กด Space ค้างจึงเลื่อนภาพ */
   toolActive: boolean;
+  /** กำลังใช้แปรง: ล้อเมาส์ขยาย/ย่อแปรง (คูณด้วยค่านี้) แบบ Lightroom · null = ล้อขยายภาพ */
+  onBrushWheel: ((factor: number) => void) | null;
 }
 
-/** ขยายภาพในหน้าแต่งภาพ (DECISIONS ข้อ 76) — กติกาเดียวกับตัวดูภาพ: ล้อเมาส์/หยิก · + − 0 Z · ดับเบิลคลิก · ลากเลื่อน */
-export function useEditorZoom({ area, container, pad, aspect, pixels, dpr, enabled, toolActive }: Options) {
+/** ล้อหยุดนานเท่านี้ (ms) = กลิ้งครั้งใหม่ */
+const WHEEL_REST_MS = 180;
+
+/** ขยายภาพในหน้าแต่งภาพ (DECISIONS ข้อ 76) — ล้อเมาส์/หยิก · ⌘ + − · 0 Z · ดับเบิลคลิก · ลากเลื่อน · ใช้แปรงอยู่ = ⌘ + ล้อ */
+export function useEditorZoom({ area, container, pad, aspect, pixels, dpr, enabled, toolActive, onBrushWheel }: Options) {
   const [view, setView] = useState<{ zoom: number | 'actual'; pan: Point }>({ zoom: 1, pan: { x: 0, y: 0 } });
   const [panning, setPanning] = useState(false);
   const [space, setSpace] = useState(false);
@@ -36,8 +41,9 @@ export function useEditorZoom({ area, container, pad, aspect, pixels, dpr, enabl
   const zoomed = zoom > 1.001;
   const atActual = canActual && Math.abs(zoom - actual) <= actual * 0.005;
 
-  const now = useRef({ container, pad, image, actual, canActual, atActual, max, zoom, pan, enabled, zoomed, toolActive });
-  now.current = { container, pad, image, actual, canActual, atActual, max, zoom, pan, enabled, zoomed, toolActive };
+  const latest = { container, pad, image, actual, canActual, atActual, max, zoom, pan, enabled, zoomed, toolActive, space, onBrushWheel };
+  const now = useRef(latest);
+  now.current = latest;
   /** ตำแหน่งตัวชี้บน `area` · null = อยู่นอกภาพ */
   const hover = useRef<Point | null>(null);
   /** เมาส์กดค้างบนภาพ: ไม่ขยายกลางเส้นที่กำลังลาก (จุดที่เก็บไว้เป็นพิกัดของขนาดเดิม) */
@@ -75,10 +81,21 @@ export function useEditorZoom({ area, container, pad, aspect, pixels, dpr, enabl
   useEffect(() => {
     const el = area.current;
     if (!el) return;
+    let zoomedAt = -Infinity;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      const v = now.current;
+      // ปล่อย ⌘ แล้วล้อยังไหลต่อ = ยังเป็นการขยายภาพครั้งเดิม ไม่เปลี่ยนเป็นขยายแปรงกลางคัน
+      const zooming = !v.onBrushWheel || event.metaKey || event.ctrlKey || v.space || event.timeStamp - zoomedAt < WHEEL_REST_MS;
+      if (!zooming) {
+        if (!pressed.current) v.onBrushWheel?.(Math.exp(-event.deltaY * 0.002));
+        return;
+      }
+      zoomedAt = event.timeStamp;
+      // หยิกบนแทร็กแพดมาเป็นล้อที่มี ctrlKey ทีละน้อย
+      const pinch = event.ctrlKey && Math.abs(event.deltaY) < 50;
       const r = el.getBoundingClientRect();
-      zoomTo(now.current.zoom * Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0022)), { x: event.clientX - r.left, y: event.clientY - r.top });
+      zoomTo(v.zoom * Math.exp(-event.deltaY * (pinch ? 0.012 : 0.0022)), { x: event.clientX - r.left, y: event.clientY - r.top });
     };
     // capture: เครื่องมือบนภาพหยุดเหตุการณ์ของตัวเองไว้
     const down = () => (pressed.current = true);
@@ -94,13 +111,14 @@ export function useEditorZoom({ area, container, pad, aspect, pixels, dpr, enabl
     };
   }, [area, zoomTo]);
 
-  /** กด Space ค้างขณะชี้ที่ภาพ = เลื่อนภาพได้แม้ใช้เครื่องมืออยู่ · คืน true เมื่อรับแป้นนี้แล้ว */
+  /** กด Space ค้างขณะชี้ที่ภาพ = เลื่อนภาพได้แม้ใช้เครื่องมืออยู่ · คืน true เมื่อรับแป้นนี้แล้ว
+   * (ใช้เครื่องมืออยู่ รับแม้ยังไม่ได้ขยาย: โฟกัสค้างที่ปุ่มของเครื่องมือ Space จะไปกดปุ่มนั้นซ้ำ เครื่องมือเลิกเอง) */
   const holdSpace = useCallback((down: boolean) => {
     if (!down) {
       setSpace(false);
       return false;
     }
-    if (!now.current.zoomed || !hover.current) return false;
+    if (!hover.current || !(now.current.zoomed || now.current.toolActive)) return false;
     if (!pressed.current) setSpace(true);
     return true;
   }, []);

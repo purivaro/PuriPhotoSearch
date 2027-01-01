@@ -5,6 +5,10 @@ import type { Mapper, Px } from './gradients';
 
 interface BrushOverlayProps {
   mapper: Mapper;
+  /** มุมซ้ายบนของภาพบนพื้นที่แต่งภาพ: วงแปรงยึดกับตัวชี้ ไม่ใช่กับภาพ (ขยายหรือเลื่อนภาพแล้ววงต้องอยู่ที่เดิม) */
+  origin: Px;
+  /** กำลังเลื่อนภาพ: ไม่แสดงวงแปรง */
+  hidden: boolean;
   brush: BrushSettings;
   /** โหมดที่เลือกไว้: ลบ (กด Option/Alt ค้างตอนเริ่มเส้น = สลับโหมดของเส้นนั้น) */
   erase: boolean;
@@ -15,7 +19,7 @@ interface BrushOverlayProps {
  * พื้นที่ระบายของ Mask แปรง (DECISIONS ข้อ 46) บนภาพที่แสดง: วงแปรง (ขอบนอก = ขนาด · ขอบในประ = ส่วนที่เริ่มนุ่ม)
  * และเส้นที่กำลังลาก — ปล่อยแล้วส่งเส้นบนภาพเดิมไปให้ Mask แล้วภาพวาดใหม่ด้วยผลจริงจาก Rust
  */
-export function BrushOverlay({ mapper, brush, erase, onStroke }: BrushOverlayProps) {
+export function BrushOverlay({ mapper, origin, hidden, brush, erase, onStroke }: BrushOverlayProps) {
   const [stroke, setStroke] = useState<{ points: Px[]; erase: boolean } | null>(null);
   // เส้นที่กำลังลาก ฉบับล่าสุดเสมอ — pointermove มาถี่กว่าที่ React วาดใหม่ได้ อ่านจาก state อาจทำจุดหาย
   const live = useRef<{ points: Px[]; erase: boolean } | null>(null);
@@ -23,7 +27,9 @@ export function BrushOverlay({ mapper, brush, erase, onStroke }: BrushOverlayPro
     live.current = next;
     setStroke(next);
   };
-  const [hover, setHover] = useState<{ p: Px; alt: boolean } | null>(null);
+  // ตัวชี้บนพื้นที่แต่งภาพ (ไม่ใช่บนภาพ)
+  const [pointer, setPointer] = useState<{ p: Px; alt: boolean } | null>(null);
+  const hover = pointer && { p: { x: pointer.p.x - origin.x, y: pointer.p.y - origin.y }, alt: pointer.alt };
   const local = (e: React.PointerEvent): Px => {
     const r = e.currentTarget.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -51,7 +57,7 @@ export function BrushOverlay({ mapper, brush, erase, onStroke }: BrushOverlayPro
       }}
       onPointerMove={(e) => {
         const p = local(e);
-        setHover({ p, alt: e.altKey });
+        setPointer({ p: { x: p.x + origin.x, y: p.y + origin.y }, alt: e.altKey });
         const now = live.current;
         const last = now?.points[now.points.length - 1];
         // เก็บจุดเมื่อขยับเกินราวหนึ่งในแปดของแปรง (เส้นเรียบ จุดไม่มากเกิน)
@@ -59,7 +65,7 @@ export function BrushOverlay({ mapper, brush, erase, onStroke }: BrushOverlayPro
           draw({ ...now, points: [...now.points, p] });
         }
       }}
-      onPointerLeave={() => setHover(null)}
+      onPointerLeave={() => setPointer(null)}
       onPointerUp={(e) => {
         const now = live.current;
         if (!now) return;
@@ -84,7 +90,7 @@ export function BrushOverlay({ mapper, brush, erase, onStroke }: BrushOverlayPro
             data-testid="mask-brush-stroke"
           />
         )}
-        {hover && (
+        {hover && !hidden && (
           <g data-testid="mask-brush-cursor">
             <circle cx={hover.p.x} cy={hover.p.y} r={r + 1.5} fill="none" stroke="black" strokeWidth={1} strokeOpacity={0.5} />
             <circle cx={hover.p.x} cy={hover.p.y} r={r} fill="none" stroke="white" strokeWidth={1.5} strokeOpacity={0.95} />

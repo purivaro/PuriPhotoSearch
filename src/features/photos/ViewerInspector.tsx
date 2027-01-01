@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, FolderOpen, Image as ImageIcon, Pencil, ScanFace, ScanSearch, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
+import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, FolderOpen, Image as ImageIcon, Pencil, ScanFace, ScanSearch, SlidersHorizontal, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
 import { LevelBadge } from '@/features/faces/LevelBadge';
 import { suggestedName } from '@/features/review/reviewModel';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -75,6 +75,9 @@ function AiOriginNote({ origin }: { origin: NonNullable<PhotoDetails['aiOrigin']
 export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMode, onDrawModeChange, onReveal, onOpenOriginal, onSetCover, settingCover, onGenerate }: ViewerInspectorProps) {
   const taken = formatTakenAt(details.takenAt);
   const eventDate = formatThaiDate(details.eventDate);
+  // ขนาดหลังแต่งบอกเฉพาะเมื่อถูกตัดจริง (หมุน 90° ไม่นับ)
+  const { edit } = details;
+  const cropped = edit && edit.width * edit.height < details.width * details.height ? edit : null;
   const copyPath = async () => {
     try {
       await navigator.clipboard.writeText(details.path);
@@ -87,12 +90,14 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
   return (
     <div className="scroll-thin flex h-full flex-col gap-4 overflow-y-auto p-5">
       <section aria-labelledby="vi-title">
-        <h2 id="vi-title" className="mb-3 text-lg font-bold text-ink">
-          รายละเอียดภาพ
-        </h2>
-        <p className="mb-2 text-[15px] font-semibold break-all text-ink select-text" data-selectable>
+        <h2 id="vi-title" className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-bold break-all text-ink select-text" data-selectable>
           {details.filename}
-        </p>
+          {details.edit && (
+            <StatusBadge tone="neutral" icon={<SlidersHorizontal aria-hidden />}>
+              <span data-testid="viewer-edited">แต่งแล้ว</span>
+            </StatusBadge>
+          )}
+        </h2>
         <dl className="space-y-1.5 text-sm">
           <div className="flex items-start gap-2">
             <FolderOpen className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
@@ -101,22 +106,14 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
               <Link to={`/events/${details.eventId}`} className="font-semibold text-action hover:underline">
                 {details.eventTitle}
               </Link>
-              <span className="block text-[13px] text-muted">{eventDate ? `วันกิจกรรม ${eventDate}` : 'กิจกรรมนี้ยังไม่ระบุวันที่'}</span>
+              {/* วันกิจกรรมบอกเฉพาะเมื่อไม่ตรงกับวันถ่าย (หรือไม่รู้วันถ่าย) — ตรงกันแล้วเป็นข้อมูลซ้ำ */}
+              {eventDate && details.eventDate?.slice(0, 10) !== details.takenAt?.slice(0, 10) && <span className="block text-[13px] text-muted">วันกิจกรรม {eventDate}</span>}
             </dd>
           </div>
           <div className="flex items-start gap-2">
             <Calendar className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
             <dt className="sr-only">วันถ่าย</dt>
-            <dd>
-              {taken ? (
-                <>
-                  ถ่ายเมื่อ {taken}
-                  <span className="block text-[13px] text-muted">จากข้อมูลในไฟล์ (EXIF) เวลาท้องถิ่นของกล้อง</span>
-                </>
-              ) : (
-                <span className="text-muted">ไม่ทราบวันถ่าย (ไฟล์ไม่มีข้อมูลวันถ่าย)</span>
-              )}
-            </dd>
+            <dd title={taken ? 'วันถ่ายจากข้อมูลในไฟล์ (EXIF)' : 'ไฟล์ไม่มีข้อมูลวันถ่าย'}>{taken ?? <span className="text-muted">ไม่ทราบวันถ่าย</span>}</dd>
           </div>
           <div className="flex items-start gap-2">
             <ImageIcon className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
@@ -124,37 +121,26 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
             <dd>
               {details.width > 0 ? `${formatCount(details.width)} × ${formatCount(details.height)}` : 'ยังไม่ทราบขนาดภาพ'}
               {details.fileSize > 0 ? ` · ${formatBytes(details.fileSize)}` : ''}
-              {details.edit && (
+              {cropped && (
                 <span className="block text-[13px] text-muted" data-testid="viewer-edited-size">
-                  แต่งแล้ว {formatCount(details.edit.width)} × {formatCount(details.edit.height)} · ไฟล์ต้นฉบับไม่ถูกแตะ
-                </span>
-              )}
-              {details.raw && (
-                <span className="block text-[13px] text-muted" data-testid="viewer-raw">
-                  ไฟล์ RAW — ภาพที่เห็นล้างจากข้อมูลเซนเซอร์ด้วยโทนตั้งต้นของแอป · แต่งได้ละเอียดกว่า JPEG · ส่งออกเป็น JPEG
+                  ตัดเหลือ {formatCount(cropped.width)} × {formatCount(cropped.height)}
                 </span>
               )}
               {details.rawPairInfo && (
-                <span className="block text-[13px] text-muted" data-testid="viewer-raw-pair">
-                  ไฟล์ RAW คู่ “{details.rawPairInfo.filename}” —{' '}
-                  {details.rawPairInfo.editFromRaw && !details.rawPairInfo.problem
-                    ? details.edit
-                      ? 'ภาพที่เห็นแต่งจาก RAW'
-                      : 'ภาพที่เห็นคือ JPEG · กด “แต่งภาพ” เพื่อแต่งจาก RAW'
-                    : (details.rawPairInfo.problem ?? '')}
+                <span className="block text-[13px] text-muted" data-testid="viewer-raw-pair" title={details.rawPairInfo.filename}>
+                  {details.rawPairInfo.problem ?? (details.edit && details.rawPairInfo.editFromRaw ? 'แต่งจากไฟล์ RAW คู่' : 'มีไฟล์ RAW คู่')}
                 </span>
               )}
             </dd>
           </div>
-          <div className="flex items-start gap-2">
-            {details.originalAvailable ? (
-              <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
-            ) : (
+          {/* ต้นฉบับพร้อม = เรื่องปกติ ไม่ต้องบอก */}
+          {!details.originalAvailable && (
+            <div className="flex items-start gap-2">
               <CloudOff className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
-            )}
-            <dt className="sr-only">สถานะต้นฉบับ</dt>
-            <dd className={details.originalAvailable ? 'text-ok' : 'text-warn'}>{details.originalAvailable ? 'ต้นฉบับพร้อมใช้' : 'ภาพต้นฉบับไม่พร้อม'}</dd>
-          </div>
+              <dt className="sr-only">สถานะต้นฉบับ</dt>
+              <dd className="text-warn">ภาพต้นฉบับไม่พร้อม</dd>
+            </div>
+          )}
         </dl>
 
         {details.aiOrigin && <AiOriginNote origin={details.aiOrigin} />}
@@ -176,9 +162,10 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
           </InlineNotice>
         )}
 
-        <div className="mt-3 flex items-start gap-1.5 rounded-xl bg-sunken px-3 py-2">
-          <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed break-all text-muted select-text" data-selectable>
-            {details.path}
+        {/* บรรทัดเดียว ตัดที่ต้นทาง: ส่วนท้ายคือโฟลเดอร์งานและชื่อไฟล์ · ชี้ดูเต็มหรือกดคัดลอกได้ */}
+        <div className="mt-3 flex items-center gap-1.5 rounded-xl bg-sunken py-1 pr-1 pl-3">
+          <p dir="rtl" title={details.path} className="min-w-0 flex-1 truncate text-left text-[12.5px] text-muted select-text" data-selectable data-testid="viewer-path">
+            <bdi dir="ltr">{details.path}</bdi>
           </p>
           <IconButton label="คัดลอกตำแหน่งไฟล์" size="sm" onClick={() => void copyPath()}>
             <Copy className="size-4" aria-hidden />
@@ -206,7 +193,7 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
           คนในรูป ({formatCount(details.faces.length)})
         </h2>
         {details.faces.length === 0 ? (
-          <p className="mb-3 text-[13.5px] text-muted">ยังไม่มีใบหน้าในรูปนี้ ถ้ามีใบหน้าที่ระบบไม่พบ กด “เพิ่มกรอบใบหน้า” แล้วลากกรอบรอบใบหน้าเพื่อบอกว่าเป็นใคร</p>
+          <p className="mb-3 text-[13.5px] text-muted">ยังไม่พบใบหน้าในรูปนี้</p>
         ) : (
           <ul className="mb-3 space-y-1.5">
             {details.faces.map((face) => (
@@ -267,15 +254,11 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
           ) : suggestion ? (
             <span className="flex flex-wrap items-center gap-1">
               <StatusBadge tone="neutral" icon={<ScanFace aria-hidden />}>
-                AI จับคู่ให้ · ยังไม่ยืนยัน
+                ยังไม่ยืนยัน
               </StatusBadge>
               <LevelBadge level={suggestion.level} />
             </span>
-          ) : (
-            <StatusBadge tone="neutral" icon={<ScanFace aria-hidden />}>
-              รอระบุชื่อ
-            </StatusBadge>
-          )}
+          ) : null}
           {face.outsideCrop && <span className="mt-0.5 block text-[12.5px] text-muted">อยู่นอกกรอบที่ตัดไว้ (ไม่แสดงบนภาพ)</span>}
         </span>
       </button>

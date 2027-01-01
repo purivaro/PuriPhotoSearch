@@ -57,6 +57,12 @@ export function useEditHistory<F extends object>(saved: EditSettings, initialFra
     },
     [same],
   );
+  /** การเปลี่ยนจากแป้นที่ไม่ได้ส่งเหตุการณ์ `input` (+ − ของแถบที่เลือก): กดถี่ ๆ ที่แถบเดิม = ขั้นเดียว */
+  const typed = useCallback((target: unknown, at: number, change: () => void) => {
+    gestures.current.begin('type', target, at);
+    change();
+    gestures.current.end();
+  }, []);
   const reset = useCallback(
     (to: EditSettings) => {
       jumps.current += 1;
@@ -91,6 +97,7 @@ export function useEditHistory<F extends object>(saved: EditSettings, initialFra
     settings: history.now.settings,
     frame: history.now.frame,
     setSettings,
+    typed,
     reset,
     ask,
     setFrame,

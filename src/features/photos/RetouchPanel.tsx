@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { PersonStanding, Smile } from 'lucide-react';
+import { TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
 import { cn } from '@/lib/cn';
 import { formatCount } from '@/lib/format';
 import type { FaceBox, Retouch } from '@/lib/ipc/types';
@@ -60,16 +61,17 @@ export function RetouchPanel({ retouch, faces, onChange, subject }: RetouchPanel
           {faces.length > 0 && <span className="font-normal text-muted">· {formatCount(faces.length)} คน</span>}
         </h3>
         {faces.length === 0 ? (
-          <p className="text-[12.5px] text-muted">ยังไม่มีใบหน้าในรูปนี้ — ให้แอปวิเคราะห์ใบหน้า หรือเพิ่มกรอบใบหน้าเองในตัวดูภาพก่อน</p>
+          <p className="text-[12.5px] text-muted">ยังไม่มีใบหน้าในรูปนี้ — เพิ่มกรอบใบหน้าได้ในตัวดูภาพ</p>
         ) : (
           <>
             {RETOUCH_ITEMS.map(({ key, label, description }) => (
               <div key={key} className="space-y-1.5" data-testid={`retouch-${key}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold text-ink">{label}</span>
+                  <Tooltip label={description} delay={TIP_DELAY} side="left">
+                    <span className="text-[13px] font-semibold text-ink">{label}</span>
+                  </Tooltip>
                   <Levels label={label} value={current[key]} onPick={(v) => set(key, v)} testId={`retouch-${key}-level`} />
                 </div>
-                <p className="text-[12px] text-muted">{description}</p>
                 <SliderRow
                   id={`retouch-${key}-slider`}
                   label="ปรับละเอียด"
@@ -83,7 +85,6 @@ export function RetouchPanel({ retouch, faces, onChange, subject }: RetouchPanel
                 />
               </div>
             ))}
-            <p className="text-[12px] text-muted">ใช้กับทุกใบหน้าในรูป · หน้าเรียว/หน้าผอมดัดเฉพาะขอบหน้า ตา จมูก ปากอยู่ที่เดิม</p>
           </>
         )}
       </section>
@@ -123,10 +124,11 @@ function BodySection({ value, onChange, subject }: { value: number; onChange: (v
       </h3>
       <div className="space-y-1.5" data-testid="retouch-body">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[13px] font-semibold text-ink">ตัวผอม</span>
+          <Tooltip label="ลำตัวแคบลงทุกคนในรูป แอปเติมฉากหลังให้" delay={TIP_DELAY} side="left">
+            <span className="text-[13px] font-semibold text-ink">ตัวผอม</span>
+          </Tooltip>
           <Levels label="ตัวผอม" value={want ?? value} onPick={pick} testId="retouch-body-level" disabled={!status || unsupported} />
         </div>
-        <p className="text-[12px] text-muted">ลำตัวแคบลงทุกคนในรูป หัว แขนที่ยื่นออกไป และฉากหลังอยู่ที่เดิม ตรงที่ตัวหดเข้าไปแอปเติมฉากหลังให้</p>
         {unsupported ? (
           <p className="text-[12.5px] text-muted" data-testid="body-unsupported">
             {status.state === 'unsupported' ? status.reason : status.fill.reason}

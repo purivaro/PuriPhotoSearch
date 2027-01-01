@@ -2,6 +2,7 @@ import { forwardRef, useId, type InputHTMLAttributes, type ReactNode, type Selec
 import { Checkbox as RadixCheckbox, Switch as RadixSwitch } from 'radix-ui';
 import { Check, ChevronDown, Minus } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { TIP_DELAY, Tooltip } from './Overlay';
 
 const CONTROL =
   'w-full rounded-control border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-faint transition-colors focus:border-brand disabled:bg-sunken disabled:text-faint';
@@ -70,6 +71,7 @@ export function Switch({
   onCheckedChange,
   label,
   description,
+  tip,
   disabled,
   testId,
 }: {
@@ -77,10 +79,17 @@ export function Switch({
   onCheckedChange: (checked: boolean) => void;
   label: string;
   description?: ReactNode;
+  /** คำอธิบายที่ขึ้นเมื่อชี้ชื่อค้างไว้ (แทน `description` ที่แสดงตลอด) */
+  tip?: string;
   disabled?: boolean;
   testId?: string;
 }) {
   const id = useId();
+  const name = (
+    <label htmlFor={id} className={cn('text-sm font-semibold', disabled ? 'text-muted' : 'text-ink')}>
+      {label}
+    </label>
+  );
   return (
     <div className="flex items-start gap-3">
       <RadixSwitch.Root
@@ -94,9 +103,13 @@ export function Switch({
         <RadixSwitch.Thumb className="block size-5 translate-x-0.5 rounded-full bg-white shadow-card transition-transform data-[state=checked]:translate-x-[22px]" />
       </RadixSwitch.Root>
       <div className="min-w-0">
-        <label htmlFor={id} className={cn('text-sm font-semibold', disabled ? 'text-muted' : 'text-ink')}>
-          {label}
-        </label>
+        {tip ? (
+          <Tooltip label={tip} delay={TIP_DELAY}>
+            {name}
+          </Tooltip>
+        ) : (
+          name
+        )}
         {description && <p className="text-[13px] text-muted">{description}</p>}
       </div>
     </div>
