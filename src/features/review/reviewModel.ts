@@ -63,6 +63,14 @@ export function photoIdsOf(faces: Pick<ReviewFace, 'photoId'>[]): Id[] {
 }
 
 /** ป้ายระดับของข้อเสนอ AI: เป็นคำ ไม่ใช่เปอร์เซ็นต์ (ยังไม่มีการ calibrate คะแนน) */
+/**
+ * ชื่อที่แสดงกับใบหน้าที่ AI จับคู่ให้แต่ผู้ใช้ยังไม่ได้ยืนยัน — คล้ายมากบอกชื่อตรง ๆ
+ * เก็บคำว่า "อาจเป็น" ไว้ใช้กับใบหน้าที่ควรดูอีกครั้งจริง ๆ ไม่งั้นทุกหน้าดูไม่แน่ใจเท่ากันหมด
+ */
+export function suggestedName(level: 'close' | 'check', name: string): string {
+  return level === 'close' ? name : `อาจเป็น “${name}”`;
+}
+
 export function levelLabel(level: 'close' | 'check'): string {
   return level === 'close' ? 'ใกล้เคียงมาก' : 'ควรตรวจสอบ';
 }

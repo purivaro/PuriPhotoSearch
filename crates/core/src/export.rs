@@ -173,6 +173,49 @@ pub struct ExportPlan {
     pub photo_count: usize,
     /// บุคคลที่เลือกแต่ไม่มีรูปในขอบเขตนี้ (ไม่สร้างโฟลเดอร์ให้)
     pub empty_people: usize,
+    /// รูปที่แต่งด้วย AI แต่ยังไม่มีโมเดลที่ต้องใช้ — ส่งออกรูปเหล่านี้ไม่ได้จนกว่าจะติดตั้ง (None = ไม่มี)
+    pub needs_models: Option<NeedsModels>,
+}
+
+/// โมเดลที่ต้องติดตั้งก่อนส่งออก (ตัวแยกตัวคนเสมอ + ที่ตั้งเป็น true) — ตรงกับ args ของ `install_subject_model`
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsModels {
+    pub photo_count: usize,
+    pub fill: bool,
+    pub parts: bool,
+    pub sky: bool,
+}
+
+/// รูปใดในแผนที่การแต่งต้องใช้โมเดลที่ยังไม่พร้อม: บอกก่อนเริ่ม แทนที่จะให้ทุกไฟล์ล้มเหลวทีละรูป
+fn needs_models(app: &App, edited: &HashSet<String>) -> Result<Option<NeedsModels>> {
+    let mut wanted = Vec::new();
+    {
+        let conn = app.db();
+        for id in edited {
+            let Some(s) = crate::edit::load(&conn, id)?.map(|e| e.settings) else { continue };
+            let fill = s.has_body() || !s.removals.is_empty();
+            if fill || s.has_subject() || s.has_people() || s.has_sky() {
+                wanted.push((fill, s.has_people(), s.has_sky()));
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(None);
+    }
+    let status = crate::subject::status(app)?;
+    let missing = |m: &crate::subject::ModelStatus| m.state != "ready";
+    let segment = missing(&status.segment);
+    let (no_fill, no_parts, no_sky) = (missing(&status.fill), missing(&status.parts), missing(&status.sky));
+    let mut needs = NeedsModels::default();
+    for (fill, parts, sky) in wanted {
+        let (fill, parts, sky) = (fill && no_fill, parts && no_parts, sky && no_sky);
+        needs.photo_count += (segment || fill || parts || sky) as usize;
+        needs.fill |= fill;
+        needs.parts |= parts;
+        needs.sky |= sky;
+    }
+    Ok((needs.photo_count > 0).then_some(needs))
 }
 
 fn split_name(name: &str) -> (&str, &str) {
@@ -458,6 +501,7 @@ fn plan(
     let (mut planned, mut unavailable, mut renamed, mut resized) = (0usize, 0usize, 0usize, 0usize);
     let (mut bytes, mut source_bytes) = (0u64, 0u64);
     let mut photos = HashSet::new();
+    let mut edited_photos = HashSet::new();
     for Group { dir, person_id, rows } in groups {
         // ชื่อไฟล์ไม่ชนกันภายในโฟลเดอร์เดียวกัน และไม่ทับไฟล์ที่โฟลเดอร์นั้นมีอยู่แล้ว (โฟลเดอร์ยังไม่มี = ยังไม่มีชื่อที่ถูกใช้)
         let folder = dir.iter().fold(dest.clone(), |p, c| p.join(c));
@@ -472,6 +516,9 @@ fn plan(
                 let wanted = if fit.is_some() { jpeg_name(&filename) } else { filename.clone() };
                 let name = unique_name(&wanted, &mut taken);
                 planned += 1;
+                if edited {
+                    edited_photos.insert(photo_id.clone());
+                }
                 bytes += estimate_bytes(fit, size, width, height);
                 source_bytes += size;
                 resized += resize.fit_for(size, width, height).is_some() as usize;
@@ -538,6 +585,7 @@ fn plan(
         blocked_reason,
         photo_count: photos.len(),
         empty_people,
+        needs_models: needs_models(app, &edited_photos)?,
         folders,
     };
     let mut plans = app.export_plans.lock().unwrap_or_else(|e| e.into_inner());

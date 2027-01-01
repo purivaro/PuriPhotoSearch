@@ -1,16 +1,12 @@
 import type { ReactNode } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { toast } from 'sonner';
 import { Ban, ChevronDown, ClipboardPaste, Eraser, Flag, Minimize2, Palette, SlidersHorizontal, Sparkles, Upload, X } from 'lucide-react';
 import { useEditClipboard } from '@/stores/editClipboard';
 import { Button } from '@/components/ui/Button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Overlay';
-import { errorMessage, formatCount } from '@/lib/format';
-import { call } from '@/lib/ipc/client';
+import { formatCount } from '@/lib/format';
 import type { Id, PhotoFlag } from '@/lib/ipc/types';
-import type { PhotoQuery } from '@/lib/queries';
 import { usePresets } from './EditPresets';
-import { EMPTY_SELECTION, selectLoaded, selectSnapshot, selectionCount, type Selection } from './selection';
+import { EMPTY_SELECTION, selectLoaded, selectionCount, type Selection } from './selection';
 
 interface SelectionBarProps {
   selection: Selection;
@@ -18,8 +14,9 @@ interface SelectionBarProps {
   loadedIds: Id[];
   /** จำนวนผลทั้งหมดของเงื่อนไขปัจจุบัน */
   total: number;
-  /** เงื่อนไขที่ใช้สร้าง snapshot ของ "ผลทั้งหมด" */
-  query: PhotoQuery;
+  /** เลือกผลทั้งหมดของเงื่อนไขปัจจุบัน (รวมที่ยังไม่ได้โหลด) */
+  onSelectAll: () => void;
+  selectingAll: boolean;
   onExport: () => void;
   /** ย่อไฟล์ต้นฉบับในที่เดิม */
   onShrink: () => void;
@@ -38,19 +35,11 @@ interface SelectionBarProps {
 }
 
 /** แถบเลือกหลายรูป: บอกจำนวนและขอบเขตตลอดเวลา อยู่ท้าย grid โดยไม่บังแถวสุดท้าย */
-export function SelectionBar({ selection, onSelectionChange, loadedIds, total, query, onExport, onShrink, onPasteEdit, onApplyPreset, onGenerate, onMatchStyle, onFlag, actions }: SelectionBarProps) {
+export function SelectionBar({ selection, onSelectionChange, loadedIds, total, onSelectAll, selectingAll, onExport, onShrink, onPasteEdit, onApplyPreset, onGenerate, onMatchStyle, onFlag, actions }: SelectionBarProps) {
   const count = selectionCount(selection);
   const copied = useEditClipboard((s) => s.copied);
   // ปุ่ม "ใช้ preset" ขึ้นเมื่อมี preset แล้วเท่านั้น (ไม่รกแถบของคนที่ไม่ได้ใช้)
   const hasPresets = (usePresets().data?.length ?? 0) > 0;
-  const snapshot = useMutation({
-    mutationFn: () => call('create_selection', query),
-    onSuccess: (result) => {
-      onSelectionChange(selectSnapshot(result.selectionToken, result.count));
-      toast.success(`เลือกผลทั้งหมด ${formatCount(result.count)} รูป ณ ตอนนี้แล้ว รูปที่เพิ่มเข้ามาภายหลังจะไม่ถูกรวม`);
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
 
   if (count === 0) return null;
   const isSnapshot = selection.kind === 'snapshot';
@@ -76,7 +65,7 @@ export function SelectionBar({ selection, onSelectionChange, loadedIds, total, q
           </Button>
         )}
         {!isSnapshot && total > 0 && (
-          <Button size="sm" variant="ghost" busy={snapshot.isPending} onClick={() => snapshot.mutate()} data-testid="select-all-results">
+          <Button size="sm" variant="ghost" busy={selectingAll} onClick={onSelectAll} data-testid="select-all-results">
             เลือกผลทั้งหมด {formatCount(total)} รูป
           </Button>
         )}

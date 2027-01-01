@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { Archive, ArchiveRestore, ArrowRightLeft, Calendar, CircleCheck, EllipsisVertical, Merge, Pencil, Pin, SlidersHorizontal, Sparkles, Undo2, UserRoundSearch, Users, UserX } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useViewParams } from '@/app/useViewParams';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
@@ -14,7 +15,7 @@ import { EventCardMenu, hasMissingPhotos } from '@/features/events/RemoveFromLib
 import { EditFilterSelect, EditProgress, progressPhrase } from '@/features/photos/EditProgress';
 import { FlagFilterSelect, FlagSummary } from '@/features/photos/PhotoFlags';
 import { PhotoResults } from '@/features/photos/PhotoResults';
-import { parseEditFilter, parseFlagFilter } from '@/features/search/searchParams';
+import { parseEditFilter, parseFlagFilter, parseSort } from '@/features/search/searchParams';
 import { errorMessage, formatCount, formatThaiDate, isErrorCode } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { EditFilter, FlagFilter, Id, PersonDetail, PhotoResult, SearchParams } from '@/lib/ipc/types';
@@ -28,10 +29,12 @@ import { useSetArchived, useTogglePin } from './usePersonActions';
 
 type PersonTab = 'photos' | 'events' | 'together' | 'info';
 
+const VIEW = { always: ['sort'], kept: ['event', 'ed', 'fl', 'scope'], session: ['tab'] } as const;
+
 /** S09 — รายละเอียดบุคคล: รูปของคนหนึ่งข้ามทุกกิจกรรม */
 export function PersonDetailPage() {
   const { personId = '' } = useParams();
-  const [params, setParams] = useSearchParams();
+  const [params, patch] = useViewParams(`person:${personId}`, VIEW);
   const qc = useQueryClient();
   const person = useQuery({ queryKey: qk.person(personId), queryFn: () => call('get_person', { personId }) });
   const togglePin = useTogglePin();
@@ -57,29 +60,16 @@ export function PersonDetailPage() {
   }, [person.data, personId, qc]);
 
   const tab = (params.get('tab') as PersonTab | null) ?? 'photos';
-  const setTab = (value: PersonTab) => {
-    const next = new URLSearchParams(params);
-    if (value === 'photos') next.delete('tab');
-    else next.set('tab', value);
-    setParams(next, { replace: true });
-  };
+  const setTab = (value: PersonTab) => patch({ tab: value === 'photos' ? null : value });
   const editFilter = parseEditFilter(params.get('ed'));
   const flagFilter = parseFlagFilter(params.get('fl'));
-  // ตัวกรองการแต่ง (ed) และการคัด (fl) อยู่ใน URL — ล้างพร้อมกันได้ในครั้งเดียว
-  const setProgressFilters = (patch: { ed?: EditFilter; fl?: FlagFilter }) => {
-    const next = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === 'any') next.delete(key);
-      else next.set(key, value);
-    }
-    setParams(next, { replace: true });
-  };
+  // กิจกรรมที่จำไว้แต่คนนี้ไม่มีรูปในงานนั้นแล้ว (ถูกนำออก หรือชื่อถูกแก้) = ไม่นับเป็นตัวกรอง
+  const wantedEvent = params.get('event');
+  const eventId = person.data && !person.data.events.some((event) => event.eventId === wantedEvent) ? null : wantedEvent;
+  const wantedScope = params.get('scope');
   const editThisPerson = () => {
     // แท็บรูป + เฉพาะที่ยังไม่แต่ง (คงกิจกรรมที่เลือกไว้) แล้วเปิดรูปแรกเมื่อรายการใหม่พร้อม
-    const next = new URLSearchParams(params);
-    next.delete('tab');
-    next.set('ed', 'unedited');
-    setParams(next, { replace: true });
+    patch({ tab: null, ed: 'unedited' });
     setAutoEdit(true);
   };
 
@@ -162,7 +152,7 @@ export function PersonDetailPage() {
           <Button
             icon={<SlidersHorizontal className="size-4" aria-hidden />}
             onClick={editThisPerson}
-            title="เปิดรูปของคนนี้ที่ยังไม่แต่งทีละรูป บันทึกแล้วไปรูปถัดไปได้เลย"
+            title="เปิดรูปของคนนี้ที่ยังไม่แต่งทีละรูป กด → เพื่อบันทึกแล้วไปรูปถัดไป"
             data-testid="person-edit-photos"
           >
             แต่งรูปของคนนี้
@@ -228,21 +218,20 @@ export function PersonDetailPage() {
       {tab === 'photos' && (
         <PersonPhotos
           person={data}
-          eventId={params.get('event')}
-          onEventChange={(id) => {
-            const next = new URLSearchParams(params);
-            if (id) next.set('event', id);
-            else next.delete('event');
-            setParams(next, { replace: true });
-          }}
+          eventId={eventId}
           editFilter={editFilter}
           flagFilter={flagFilter}
-          onFiltersChange={setProgressFilters}
+          sort={parseSort(params.get('sort'), 'taken_desc')}
+          // ค่าเริ่มต้น: รวมรูปที่ AI จัดให้ ผู้ใช้ไล่ดูแล้วแจ้งเฉพาะรูปที่ไม่ใช่
+          chosenScope={wantedScope === 'confirmed' || wantedScope === 'rejected' ? wantedScope : 'all'}
+          onChange={({ event, ed, fl, sort, scope }) =>
+            patch({ event, ed: ed === 'any' ? null : ed, fl: fl === 'any' ? null : fl, sort: sort === 'taken_desc' ? null : sort, scope: scope === 'all' ? null : scope })
+          }
           // เริ่มเมื่อ URL เปลี่ยนเป็น "ยังไม่แต่ง" แล้วจริง (react-router เปลี่ยน URL แบบ transition ช้ากว่า state นี้)
           autoEdit={autoEdit && editFilter === 'unedited'}
           onAutoEditHandled={(opened) => {
             setAutoEdit(false);
-            if (!opened) toast.success(`รูปของ ${data.displayName}${params.get('event') ? 'ในกิจกรรมที่เลือก' : ''} แต่งครบทุกรูปแล้ว`);
+            if (!opened) toast.success(`รูปของ ${data.displayName}${eventId ? 'ในกิจกรรมที่เลือก' : ''} แต่งครบทุกรูปแล้ว`);
           }}
         />
       )}
@@ -273,30 +262,31 @@ export function PersonDetailPage() {
 function PersonPhotos({
   person,
   eventId,
-  onEventChange,
   editFilter,
   flagFilter,
-  onFiltersChange,
+  sort,
+  chosenScope: chosen,
+  onChange,
   autoEdit,
   onAutoEditHandled,
 }: {
   person: PersonDetail;
   eventId: string | null;
-  onEventChange: (id: string | null) => void;
   editFilter: EditFilter;
   flagFilter: FlagFilter;
-  onFiltersChange: (patch: { ed?: EditFilter; fl?: FlagFilter }) => void;
+  sort: SearchParams['sort'];
+  chosenScope: PhotoScope;
+  onChange: (patch: { event?: string | null; ed?: EditFilter; fl?: FlagFilter; sort?: SearchParams['sort']; scope?: PhotoScope }) => void;
   autoEdit: boolean;
   onAutoEditHandled: (opened: boolean) => void;
 }) {
-  const [sort, setSort] = useState<SearchParams['sort']>('taken_desc');
   // หน้าต่างย้ายใบหน้า (S17) อยู่นอกแถบเลือกรูป: แถบนั้นหายเมื่อล้างรูปที่เลือก
   const [splitting, setSplitting] = useState<{ photoIds: Id[]; clear: () => void } | null>(null);
-  // ค่าเริ่มต้น: รวมรูปที่ AI จัดให้ ผู้ใช้ไล่ดูแล้วแจ้งเฉพาะรูปที่ไม่ใช่
-  const [chosen, setScope] = useState<PhotoScope>('all');
+  const change = useRef(onChange);
+  change.current = onChange;
   // "แต่งรูปของคนนี้" ขณะดูรูปที่แจ้งว่าไม่ใช่: กลับไปรูปของคนนี้ก่อน (ไม่แต่งรูปของคนอื่น)
   useEffect(() => {
-    if (autoEdit && chosen === 'rejected') setScope('all');
+    if (autoEdit && chosen === 'rejected') change.current({ scope: 'all' });
   }, [autoEdit, chosen]);
   // รูปที่แจ้งว่าไม่ใช่ถูกคืนจนหมด: กลับไปมุมมองปกติ
   const scope: PhotoScope = chosen === 'rejected' && person.rejectedPhotoCount === 0 ? 'all' : chosen;
@@ -307,7 +297,7 @@ function PersonPhotos({
   return (
     <div>
       <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
-        <Select value={eventId ?? ''} onChange={(e) => onEventChange(e.target.value || null)} aria-label="กรองตามกิจกรรม" className="max-w-[320px]">
+        <Select value={eventId ?? ''} onChange={(e) => onChange({ event: e.target.value || null })} aria-label="กรองตามกิจกรรม" className="max-w-[320px]">
           <option value="">ทุกกิจกรรม</option>
           {person.events.map((event) => (
             <option key={event.eventId} value={event.eventId}>
@@ -315,20 +305,25 @@ function PersonPhotos({
             </option>
           ))}
         </Select>
-        <Select value={sort} onChange={(e) => setSort(e.target.value as SearchParams['sort'])} aria-label="เรียงรูปตาม">
+        <Select value={sort} onChange={(e) => onChange({ sort: e.target.value as SearchParams['sort'] })} aria-label="เรียงรูปตาม">
           <option value="taken_desc">วันถ่าย ใหม่ → เก่า</option>
           <option value="taken_asc">วันถ่าย เก่า → ใหม่</option>
           <option value="added_desc">เพิ่มล่าสุด</option>
           <option value="filename">ชื่อไฟล์</option>
         </Select>
-        <EditFilterSelect value={editFilter} onChange={(ed) => onFiltersChange({ ed })} />
-        <FlagFilterSelect value={flagFilter} onChange={(fl) => onFiltersChange({ fl })} />
+        <EditFilterSelect value={editFilter} onChange={(ed) => onChange({ ed })} />
+        <FlagFilterSelect value={flagFilter} onChange={(fl) => onChange({ fl })} />
+        {(eventId || editFilter !== 'any' || flagFilter !== 'any') && (
+          <Button variant="ghost" onClick={() => onChange({ event: null, ed: 'any', fl: 'any' })} data-testid="person-clear-filters">
+            ล้างตัวกรอง
+          </Button>
+        )}
         {(person.aiPhotoCount > 0 || person.rejectedPhotoCount > 0) && (
           <Tabs<PhotoScope>
             label="ขอบเขตของรูป"
             variant="pill"
             value={scope}
-            onChange={setScope}
+            onChange={(next) => onChange({ scope: next })}
             items={[
               { value: 'all', label: 'ทั้งหมด' },
               { value: 'confirmed', label: 'ยืนยันแล้วเท่านั้น' },
@@ -384,7 +379,7 @@ function PersonPhotos({
               icon={<CircleCheck aria-hidden />}
               title={`แต่งรูป${flagFilter === 'any' ? '' : progressPhrase('any', flagFilter)}ของ ${person.displayName} ครบแล้ว`}
               description={`ไม่มีรูป${progressPhrase(editFilter, flagFilter)}${eventId ? 'ในกิจกรรมที่เลือก' : ''} — รูปที่แต่งแล้วมีป้าย “แต่งแล้ว” กำกับ`}
-              action={<Button onClick={() => onFiltersChange({ ed: 'any', fl: 'any' })}>ดูทุกรูป</Button>}
+              action={<Button onClick={() => onChange({ ed: 'any', fl: 'any' })}>ดูทุกรูป</Button>}
             />
           ) : editFilter !== 'any' || flagFilter !== 'any' ? (
             <EmptyState
@@ -395,10 +390,10 @@ function PersonPhotos({
                   ? `กด “แต่งรูปของคนนี้” เพื่อเริ่มแต่งทีละรูป${eventId ? ' (เฉพาะกิจกรรมที่เลือก)' : ''}`
                   : 'คัดรูปในตัวดูภาพด้วยคีย์ P (เลือก) และ X (ไม่เอา) หรือเลือกหลายรูปแล้วใช้เมนู “คัดรูป”'
               }
-              action={<Button onClick={() => onFiltersChange({ ed: 'any', fl: 'any' })}>ดูทุกรูป</Button>}
+              action={<Button onClick={() => onChange({ ed: 'any', fl: 'any' })}>ดูทุกรูป</Button>}
             />
           ) : eventId ? (
-            <EmptyState icon={<UserRoundSearch aria-hidden />} title="ไม่มีรูปของบุคคลนี้ในกิจกรรมที่เลือก" action={<Button onClick={() => onEventChange(null)}>ดูทุกกิจกรรม</Button>} />
+            <EmptyState icon={<UserRoundSearch aria-hidden />} title="ไม่มีรูปของบุคคลนี้ในกิจกรรมที่เลือก" action={<Button onClick={() => onChange({ event: null })}>ดูทุกกิจกรรม</Button>} />
           ) : (
             <EmptyState
               icon={<UserRoundSearch aria-hidden />}

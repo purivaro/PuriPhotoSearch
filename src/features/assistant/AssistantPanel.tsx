@@ -49,13 +49,12 @@ const SUGGESTIONS = [
 export function AssistantPanel() {
   const qc = useQueryClient();
   const close = () => useUi.getState().setAssistantOpen(false);
-  const { provider, tools, messages, running, setProvider, setTools, send, stop, clear, reference, setReference } = useAssistant();
+  const { provider, tools, messages, running, draft, setDraft, setProvider, setTools, send, stop, clear, reference, setReference } = useAssistant();
   const status = useQuery({ queryKey: ['ai-status'], queryFn: () => call('ai_status', {}), staleTime: 60_000 });
   const cli = status.data?.find((s) => s.provider === provider);
   const location = useRealLocation();
   const openPhotoId = location.pathname.startsWith('/photos/') ? decodeURIComponent(location.pathname.split('/')[2] ?? '') : null;
   const openPhoto = useQuery({ queryKey: qk.photo(openPhotoId ?? ''), queryFn: () => call('get_photo_details', { photoId: openPhotoId! }), enabled: Boolean(openPhotoId) });
-  const [draft, setDraft] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const product = PROVIDERS.find((p) => p.value === provider)!;
   const ready = Boolean(cli?.installed) && cli?.signedIn !== false;
@@ -75,7 +74,7 @@ export function AssistantPanel() {
 
   return (
     <aside aria-label="ผู้ช่วย AI" className="flex h-full w-[420px] shrink-0 flex-col border-l border-line bg-surface" data-testid="assistant-panel">
-      <div data-tauri-drag-region className="flex shrink-0 items-center gap-2 border-b border-line px-4 pt-3 pb-2.5">
+      <div data-tauri-drag-region="deep" className="flex shrink-0 items-center gap-2 border-b border-line px-4 pt-3 pb-2.5">
         <Sparkles className="size-5 text-action" aria-hidden />
         <h2 className="flex-1 text-[15px] font-bold text-ink">ผู้ช่วย AI</h2>
         <IconButton label="เริ่มคุยใหม่" size="sm" onClick={clear} disabled={messages.length === 0} data-testid="assistant-new">

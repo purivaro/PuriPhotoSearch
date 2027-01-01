@@ -6,6 +6,7 @@ import { formatCount } from '@/lib/format';
 import { assetUrl } from '@/lib/ipc/client';
 import type { Id } from '@/lib/ipc/types';
 import { columnsFor, type CullPhoto, type CullSet } from './cullLogic';
+import { useWheelSideways } from './useWheelSideways';
 
 const GAP = 10;
 
@@ -162,22 +163,7 @@ function Stage({ photos, filenames, pinned, blurry, onPin, changes, onToggle }: 
   const width = overflow ? slot * 0.94 : slot;
   useLayoutEffect(measure, [width, photos.length, pinned]);
 
-  // ล้อเมาส์ขึ้นลง = เลื่อนซ้ายขวา (ต้องเป็น listener แบบไม่ passive จึงจะกันการเลื่อนหน้าต่างได้)
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      const s = scroller.current;
-      if (!s || e.ctrlKey || s.scrollWidth <= s.clientWidth) return;
-      // ปัดแนวนอนบนรูปที่เลื่อนได้: เบราว์เซอร์เลื่อนให้เองอยู่แล้ว
-      if (Math.abs(e.deltaX) >= Math.abs(e.deltaY) && s.contains(e.target as Node)) return;
-      e.preventDefault();
-      const delta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      s.scrollLeft += delta * (e.deltaMode === 1 ? 32 : 1);
-    };
-    el.addEventListener('wheel', wheel, { passive: false });
-    return () => el.removeEventListener('wheel', wheel);
-  }, []);
+  useWheelSideways(box, scroller);
   const slide = (direction: 1 | -1) => scroller.current?.scrollBy({ left: direction * (width + GAP), behavior: 'smooth' });
 
   const card = (p: CullPhoto) => (

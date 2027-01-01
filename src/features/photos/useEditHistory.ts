@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import type { EditSettings } from '@/lib/ipc/types';
-import { Gestures, record, redo, startHistory, undo } from './editHistory';
+import { Gestures, record, redo, startHistory, undo, type History } from './editHistory';
+
+export type EditHistoryState<F> = History<{ settings: EditSettings; frame: F }>;
 
 /**
  * ค่าที่กำลังแต่ง + เลิกทำ/ทำซ้ำ (DECISIONS ข้อ 75) · `F` = ตัวเลือกที่ต้องย้อนไปด้วยกันแต่ไม่ได้บันทึก (สัดส่วนกรอบตัดที่เลือกไว้)
- * เปลี่ยนเฉพาะ `F` ไม่นับเป็นขั้น เพราะภาพไม่เปลี่ยน
+ * เปลี่ยนเฉพาะ `F` ไม่นับเป็นขั้น เพราะภาพไม่เปลี่ยน · `kept` = ประวัติของรูปนี้ที่เก็บไว้ตอนไปรูปอื่น ใช้ต่อได้ถ้าค่าล่าสุดยังตรงกับที่บันทึก
  */
-export function useEditHistory<F extends object>(saved: EditSettings, initialFrame: F, same: (a: EditSettings, b: EditSettings) => boolean) {
-  const [history, setHistory] = useState(() => startHistory({ settings: saved, frame: initialFrame }));
+export function useEditHistory<F extends object>(saved: EditSettings, initialFrame: F, same: (a: EditSettings, b: EditSettings) => boolean, kept?: EditHistoryState<F>) {
+  const [history, setHistory] = useState(() => (kept && same(kept.now.settings, saved) ? { ...kept, key: null } : startHistory({ settings: saved, frame: initialFrame })));
   const gestures = useRef(new Gestures());
   const now = useRef(history.now.settings);
   now.current = history.now.settings;
@@ -85,6 +87,7 @@ export function useEditHistory<F extends object>(saved: EditSettings, initialFra
   }, []);
 
   return {
+    state: history,
     settings: history.now.settings,
     frame: history.now.frame,
     setSettings,

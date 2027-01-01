@@ -158,6 +158,15 @@
     await click(tid('import-commit'), 'ยืนยันเพิ่มกิจกรรม');
     await waitFor(() => location.hash.startsWith('#/events'), 'ไปหน้ากิจกรรมหลังเพิ่มหลายงาน');
     await waitFor(() => tids('event-card').length === 4, 'การ์ดกิจกรรมสี่ใบ');
+    // ลากหน้าต่างได้ทั้งแถบบน: แถบกว้างเต็มพื้นที่เนื้อหา และนับรวมตัวหนังสือชื่อหน้า (DECISIONS ข้อ 83)
+    {
+      const bar = (await see('page-header')).getBoundingClientRect();
+      const area = document.querySelector('[data-page-scroll]');
+      const left = area.getBoundingClientRect().left;
+      expect(Math.abs(bar.left - left) < 1 && Math.abs(bar.width - area.clientWidth) < 1 && area.scrollWidth <= area.clientWidth, `แถบบนเต็มความกว้าง (${bar.left} กว้าง ${bar.width} จาก ${left} กว้าง ${area.clientWidth})`);
+      const title = tid('page-header').querySelector('h1');
+      expect(title.closest('[data-tauri-drag-region]')?.getAttribute('data-tauri-drag-region') === 'deep', 'จับที่ชื่อหน้าแล้วลากหน้าต่างได้');
+    }
     await jobsIdle();
     const events = await rpc('list_events');
     expect(events.some((e) => e.title === 'จุดประทีป ๒๕๖๙'), 'ชื่อที่แก้ถูกใช้');
@@ -730,6 +739,42 @@
     await waitFor(() => tids('photo-card').length === 2, 'OR: สองรูป ไม่ซ้ำ');
     await stage('search-any');
 
+    // ── เลือกทั้งหมด / ส่งออก จากแถวเหนือตาราง โดยไม่ต้องติ๊กรูปก่อน (DECISIONS ข้อ 82)
+    expect(text(await see('results-export')).includes('2 รูป') && !tid('selection-bar'), 'ปุ่มส่งออกบอกจำนวนของผลนี้');
+    await click(tid('results-export'), 'ส่งออกทั้งชุดผล');
+    expect(text(await see('export-intro')).includes('2 รูป') && !tid('selection-bar'), 'หน้าต่างส่งออกของทั้งชุดผล');
+    await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิก');
+    await waitFor(() => !tid('export-intro'), 'หน้าต่างส่งออกปิด');
+    await click(tid('results-select-all'), 'เลือกทั้งหมด');
+    await waitFor(() => text(tid('selection-count')).includes('2'), 'เลือกครบทั้งชุดผล');
+    await click(tid('results-select-none'), 'ล้างที่เลือก');
+    await waitFor(() => !tid('selection-bar'), 'แถบเลือกหายไป');
+
+    // ── "ดูรูปใหญ่" = ตัวดูภาพเต็มทันที ไม่มีมุมมองคั่นกลาง (DECISIONS ข้อ 80) · กลับเป็นตารางที่รูปเดิม เข้าใหม่ได้รูปเดิม
+    // · สวิตช์ "แสดงใบหน้า" จำไว้ข้ามรูปและข้ามการเปิดปิด
+    {
+      const searchHash = location.hash;
+      await click(tid('photo-view-large'), 'ดูรูปใหญ่');
+      await waitFor(() => tid('photo-viewer') && tids('film-thumb').length === 2, 'ตัวดูภาพเปิดเลย พร้อมแถวภาพย่อของทุกรูปในชุด');
+      const firstHash = location.hash;
+      await click(await see('viewer-next'), 'รูปถัดไป');
+      await waitFor(() => location.hash !== firstHash, 'รูปที่สอง');
+      const secondHash = location.hash;
+      await click(await see('viewer-toggle-faces'), 'ปิดการแสดงใบหน้า');
+      await waitFor(() => tid('viewer-toggle-faces').getAttribute('aria-checked') === 'false' && !tid('face-box'), 'ไม่แสดงใบหน้า');
+      // ปุ่มคู่เดียวกันอยู่ในตารางข้างหลังด้วย: กดตัวที่อยู่ในตัวดูภาพ
+      await click(tid('photo-view-grid', tid('photo-viewer')), 'กลับเป็นตารางจากในตัวดูภาพ');
+      await waitFor(() => !tid('photo-viewer') && location.hash === searchHash && tids('photo-card').length === 2, 'กลับมาที่ผลค้นหาเดิม');
+      await waitFor(() => secondHash.includes(document.activeElement?.closest('[data-photo-id]')?.dataset.photoId ?? '?'), 'ตารางอยู่ที่รูปที่ดูล่าสุด');
+      await click(tid('photo-view-large'), 'ดูรูปใหญ่อีกครั้ง');
+      await waitFor(() => location.hash === secondHash, 'เปิดที่รูปที่ดูล่าสุด ไม่ใช่รูปแรก');
+      expect((await see('viewer-toggle-faces')).getAttribute('aria-checked') === 'false', 'เปิดใหม่แล้วยังปิดการแสดงใบหน้าอยู่');
+      await stage('photo-large');
+      await click(tid('viewer-toggle-faces'), 'เปิดการแสดงใบหน้ากลับ');
+      await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
+      await waitFor(() => !tid('photo-viewer') && tids('photo-card').length === 2, 'กลับมาที่ผลค้นหา');
+    }
+
     // ── S18: เลือกทั้งสองรูป → ส่งออกสำเนา
     for (const card of tids('photo-card')) await click(tid('photo-card-select', card), 'เลือกรูป');
     await waitFor(() => text(tid('selection-count')).includes('2'), 'แถบเลือกบอกสองรูป');
@@ -883,6 +928,9 @@
     const editedId = await waitFor(() => location.hash.match(/photos\/([^/?]+)/)?.[1], 'รหัสรูปใน URL ของตัวดูภาพ');
     await click(await see('viewer-edit'), 'แต่งภาพ');
     await see('photo-editor');
+    // เปิดมาที่แสงและสี · ตัดและหมุนพับไว้ในแผงเดียวกัน (DECISIONS ข้อ 81)
+    expect(tid('editor-exposure') && tid('editor-crop-toggle').getAttribute('aria-expanded') === 'false', 'เปิดที่แสงและสี ตัดและหมุนพับอยู่');
+    await click(tid('editor-crop-toggle'), 'เปิดตัดและหมุน');
 
     // ── AI ช่วยจัดองค์ประกอบ (DECISIONS ข้อ 38): เสนอการครอป → ใช้แบบที่ 1 · ลากเส้นให้ตรง → เอียงตามเส้น · ปรับเอียงอัตโนมัติตอบเสมอ
     await waitFor(() => tid('editor-suggest-crop') && !tid('editor-suggest-crop').disabled, 'ปุ่มเสนอการครอปพร้อม', 30000);
@@ -907,16 +955,19 @@
     await waitFor(() => Math.abs(Number(tid('editor-straighten').value) + 3) < 0.15, 'ปรับเอียงตามเส้นที่ลาก');
     expect(!tid('editor-level-surface'), 'ออกจากโหมดลากเส้นเอง');
     expect(!tid('editor-crop-suggestion-0'), 'กรอบที่เสนอไว้หายเมื่อเอียงใหม่ (คิดจากภาพก่อนเอียง)');
-    // ย้อนกลับ (ปุ่มข้างของเมาส์ / ⌘[) ระหว่างมีการแต่งที่ยังไม่บันทึก = ถามก่อน ไม่ออกจากรูปไปเฉย ๆ
+    // ย้อนกลับ (ปุ่มข้างของเมาส์ / ⌘[) ระหว่างแต่ง = บันทึกแล้วออกจากโหมดแต่งภาพ ยังอยู่ที่รูปเดิม · กลับมาแต่งต่อได้ค่าเดิม
     {
-      const keepEditing = () => all('[role="alertdialog"] button, [role="dialog"] button').find((b) => text(b) === 'แต่งต่อ');
       window.dispatchEvent(new CustomEvent('puri:history', { detail: 'back' }));
-      await click(await waitFor(keepEditing, 'กล่องถามเรื่องการแต่งที่ยังไม่บันทึก'), 'แต่งต่อ');
-      await waitFor(() => !keepEditing(), 'กล่องถามปิด');
-      expect(tid('photo-editor') && Math.abs(Number(tid('editor-straighten').value) + 3) < 0.15, 'ยังอยู่ในหน้าแต่งภาพ และค่าที่แต่งไว้ไม่หาย');
+      await waitFor(() => !tid('photo-editor') && tid('photo-viewer'), 'ย้อนกลับ = ออกจากโหมดแต่งภาพ ตัวดูภาพยังเปิดอยู่');
+      const saved = (await rpc('get_photo_details', { photoId: editedId })).edit;
+      expect(Math.abs((saved?.settings.straighten ?? 0) + 3) < 0.15, `ค่าที่แต่งถูกบันทึกเอง (ได้ ${saved?.settings.straighten})`);
+      await click(tid('viewer-edit'), 'แต่งต่อ');
+      await waitFor(() => tid('editor-straighten') && Math.abs(Number(tid('editor-straighten').value) + 3) < 0.15, 'กลับมาแต่งต่อ: ตัดและหมุนยังเปิดอยู่ และค่าเดิมอยู่ครบ');
     }
     // รอผลของครั้งนี้จริง ๆ: ข้อความ "ปรับเอียงเป็น −3.0° ตามเส้นที่ลากแล้ว" ของขั้นก่อนยังค้างอยู่บนจอ
     const shown = new Set(all('[data-sonner-toast]'));
+    // เพิ่งกลับเข้ามาแต่ง: ปุ่มยังกดไม่ได้จนกว่าภาพจะโหลดเสร็จ (el.click() บนปุ่มที่ปิดอยู่เงียบ ไม่มีผลอะไร)
+    await waitFor(() => tid('editor-auto-straighten') && !tid('editor-auto-straighten').disabled, 'ปุ่มปรับเอียงอัตโนมัติพร้อม', 30000);
     await click(tid('editor-auto-straighten'), 'ปรับเอียงอัตโนมัติ');
     await waitFor(() => all('[data-sonner-toast]').some((t) => !shown.has(t) && /เส้น|ตรงอยู่แล้ว|ปรับเอียง/.test(text(t))), 'ผลของปรับเอียงอัตโนมัติ (ปรับหรือบอกว่าไม่แน่ใจ)');
     await waitFor(() => !tid('editor-auto-straighten').disabled, 'ปุ่มปรับเอียงอัตโนมัติกลับมากดได้');
@@ -942,7 +993,7 @@
       for (let i = 0; i < d.length; i += 16) sum += d[i] + d[i + 1] + d[i + 2];
       return sum / (d.length / 16) / 3;
     };
-    await click(tid('editor-tab-light'), 'แท็บแสงและสี');
+    await click(tid('editor-crop-toggle'), 'พับตัดและหมุน');
     const dark = await waitFor(() => canvasMean() || null, 'ตัวอย่างภาพบน canvas (อ่านพิกเซลได้)', 30000);
     // ปรับอัตโนมัติ (DECISIONS ข้อ 74): คิดจากค่าตั้งต้นของรูป ไม่ใช่ค่าที่ลากไว้ · กดซ้ำได้ค่าเดิมและบอกว่าพอดีแล้ว
     const lightValues = () => ['exposure', 'shadows', 'whites', 'blacks'].map((k) => Number(tid(`editor-${k}`).value));
@@ -1061,10 +1112,10 @@
     };
     // นำเข้า preset .xmp ผ่าน picker ของแอป (คำตอบที่ 4 ของ PURI_E2E_PICK) แล้วใช้กับรูปนี้
     const cornerPlain = canvasAt(0.06, 0.08);
-    // แท็บทั้งสี่ต้องอยู่ในแถบแท็บ — แท็บ Preset เคยล้นออกนอกแผงจนมองไม่เห็น ขณะที่ el.click() ข้างล่างยังกดได้ตามปกติ
+    // ทุกแท็บต้องอยู่ในแถบแท็บ — แท็บ Preset เคยล้นออกนอกแผงจนมองไม่เห็น ขณะที่ el.click() ข้างล่างยังกดได้ตามปกติ
     {
       const bar = tid('editor-tab-presets').parentElement.getBoundingClientRect();
-      const outside = ['crop', 'light', 'masks', 'presets'].filter((t) => {
+      const outside = ['light', 'masks', 'presets'].filter((t) => {
         const b = tid(`editor-tab-${t}`).getBoundingClientRect();
         return b.left < bar.left - 0.5 || b.right > bar.right + 0.5;
       });
@@ -1271,7 +1322,7 @@
     await stage('apply-preset-many', { photos: ids.length });
     await click(tid('selection-clear'), 'ล้างที่เลือก');
 
-    // ── แต่งทีละรูป (DECISIONS ข้อ 32): กิจกรรม → เฉพาะรูปที่ยังไม่แต่ง → แต่งทีละรูป → บันทึก แล้วไปรูปถัดไป / ข้าม
+    // ── แต่งทีละรูป (DECISIONS ข้อ 32): กิจกรรม → เฉพาะรูปที่ยังไม่แต่ง → แต่งทีละรูป → ปุ่มไปรูปถัดไป = บันทึกเองแล้วไปต่อ (ไม่ได้แต่ง = ไปเฉย ๆ)
     location.hash = `#/events/${ai.id}?ed=unedited`;
     await waitFor(() => tids('photo-card').length === 5 && !photoCard('IMG_0248.jpg'), 'เฉพาะห้ารูปที่ยังไม่แต่ง (IMG_0248 แต่งแล้ว)');
     const progress = await see('edit-progress');
@@ -1279,11 +1330,15 @@
     const [savedId, skippedId] = ['IMG_0249.jpg', 'IMG_0250.jpg'].map((f) => photoCard(f).dataset.photoId);
     await click(await see('edit-in-order'), 'แต่งทีละรูป');
     const editing = () => {
-      const name = tid('photo-editor')?.querySelector('h2 + p');
+      const name = tid('editor-filename');
       return name ? text(name) : null;
     };
     await waitFor(() => editing() === 'IMG_0249.jpg', 'หน้าแต่งภาพเปิดรูปแรกที่ยังไม่แต่งเอง');
-    expect(text(tid('editor-position')).includes('อีก 4 รูป'), `บอกจำนวนที่เหลือ (ได้ "${text(tid('editor-position'))}")`);
+    expect(text(tid('editor-position')) === '1 / 5', `บอกลำดับของรูป (ได้ "${text(tid('editor-position'))}")`);
+    // แท็บที่ใช้ล่าสุดยังเปิดอยู่ (DECISIONS ข้อ 84): รอบก่อนจบที่แท็บเฉพาะส่วน
+    expect(tid('editor-tab-masks').getAttribute('aria-selected') === 'true', 'เข้าแต่งใหม่ได้แท็บเดิมที่ใช้ล่าสุด');
+    await click(tid('editor-tab-light'), 'แท็บแสงและสี');
+    if (!tid('editor-rotate-right')) await click(tid('editor-crop-toggle'), 'เปิดตัดและหมุน');
     await click(tid('editor-rotate-right'), 'หมุนขวา');
     // แอปแจ้ง "รูปเปลี่ยน" ก่อนคืนผลการบันทึก: บนเครื่องช้ารายการ "ยังไม่แต่ง" อาจโหลดใหม่เสร็จก่อน (รูปที่เพิ่งบันทึกหลุดจากชุด)
     // — เดิมหน้าแต่งภาพปิดแทนที่จะไปรูปถัดไป (Windows ของ CI ล้มเป็นครั้งคราว) · หน่วงผลการบันทึกไว้จนรายการโหลดใหม่ ให้เกิดทุกครั้ง
@@ -1299,18 +1354,22 @@
       return response;
     };
     try {
-      await click(tid('editor-save-next'), 'บันทึก แล้วไปรูปถัดไป');
+      await click(tid('editor-next'), 'ไปรูปถัดไป (บันทึกเอง)');
       await waitFor(() => editing() === 'IMG_0250.jpg', 'หน้าแต่งภาพเปิดรูปถัดไปต่อเอง');
     } finally {
       window.fetch = realFetch;
     }
     expect(delayed === 1, `หน่วงผลการบันทึกได้จริง (${delayed} ครั้ง)`);
     expect((await rpc('get_photo_details', { photoId: savedId })).edit?.settings.rotate === 90, 'รูปแรกถูกบันทึกก่อนไปต่อ');
-    await click(tid('editor-skip'), 'ข้าม');
-    await waitFor(() => editing() === 'DSC_0101.jpg', 'ข้ามไปรูปถัดไป');
+    // แป้นลูกศรขวาไปต่อได้แม้โฟกัสอยู่ที่แถบเลื่อน
+    const editorLayer = tid('photo-editor').parentElement;
+    tid('editor-straighten').focus();
+    tid('editor-straighten').dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await waitFor(() => editing() === 'DSC_0101.jpg', 'ลูกศรขวา = ไปรูปถัดไป หน้าแต่งภาพยังเปิดอยู่');
+    expect(tid('photo-editor').parentElement === editorLayer && !tid('photo-editor').getAnimations().length, 'ไปรูปถัดไปแล้วหน้าแต่งภาพไม่จางเข้าใหม่ (เคยเห็นหน้าดูภาพแวบขึ้นมาทุกครั้ง)');
     expect((await rpc('get_photo_details', { photoId: skippedId })).edit === null, 'รูปที่ข้ามไม่ถูกแต่ง');
     await stage('edit-in-order');
-    await click(tid('editor-cancel'), 'ปิดหน้าแต่งภาพ');
+    await click(tid('editor-save'), 'เสร็จ');
     await click(await see('viewer-close'), 'ปิดตัวดูภาพ');
     await waitFor(() => tids('photo-card').length === 4 && !photoCard('IMG_0249.jpg'), 'รูปที่แต่งแล้วหลุดจากรายการที่ยังไม่แต่ง');
     await waitFor(() => tid('edit-progress') && text(tid('edit-progress')).includes('แต่งแล้ว 2 จาก 6'), 'ความคืบหน้าเพิ่มขึ้น');
@@ -1327,8 +1386,19 @@
     await waitFor(async () => (await rpc('get_photo_details', { photoId: rejectedId })).flag === 'reject', 'กด X แล้วบันทึกว่าไม่เอา');
     expect((await rpc('get_photo_details', { photoId: pickedId })).flag === 'pick', 'กด P แล้วบันทึกว่าเลือก');
     await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
-    location.hash = `#/events/${ai.id}?fl=picked`;
-    await waitFor(() => tids('photo-card').length === 1 && photoCard('IMG_0250.jpg'), 'กรองเฉพาะที่เลือกไว้');
+    // ตัวกรองจำไว้ต่อกิจกรรม: ออกไปหน้าอื่นแล้วเข้ามาใหม่ยังเป็น "ยังไม่แต่ง + เลือกไว้" (DECISIONS ข้อ 84)
+    const chooseFlag = (value) => {
+      const box = document.querySelector('select[aria-label="กรองตามการคัด"]');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(box, value);
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    await waitFor(() => !tid('photo-viewer'), 'ตัวดูภาพปิดแล้ว');
+    chooseFlag('picked');
+    await waitFor(() => location.hash.includes('fl=picked'), 'ตัวกรองอยู่ใน URL');
+    location.hash = '#/events';
+    await waitFor(() => !tid('event-photo-filters'), 'ออกจากหน้ากิจกรรม');
+    location.hash = `#/events/${ai.id}`;
+    await waitFor(() => location.hash.includes('fl=picked') && location.hash.includes('ed=unedited') && tids('photo-card').length === 1 && photoCard('IMG_0250.jpg'), 'เข้ามาใหม่ยังกรองเหมือนเดิม');
     expect(tid('photo-card-flag', photoCard('IMG_0250.jpg'))?.dataset.flag === 'pick', 'ป้าย "เลือก" บนภาพย่อ');
     const flags = await see('flag-summary');
     expect(text(flags).includes('เลือกไว้ 1') && text(flags).includes('ไม่เอา 1'), `สรุปการคัด (ได้ "${text(flags)}")`);
@@ -1338,6 +1408,14 @@
     await click(await see('flag-menu-clear'), 'ล้างการคัด');
     await waitFor(() => tids('photo-card').length === 0, 'ล้างแล้วหลุดจากรายการที่เลือกไว้');
     expect((await rpc('get_photo_details', { photoId: pickedId })).flag === null, 'ล้างการคัดแล้ว');
+    chooseFlag('any');
+    await waitFor(() => !location.hash.includes('fl='), 'กลับเป็นทุกการคัด');
+    // ล้างตัวกรองแล้วความจำก็ล้างด้วย: เข้ามาใหม่ได้ทุกรูป
+    expect(location.hash.includes('ed=unedited'), 'ตัวกรอง "ยังไม่แต่ง" ยังอยู่');
+    await click(await see('event-clear-filters'), 'ล้างตัวกรอง');
+    await waitFor(() => !location.hash.includes('?'), 'ไม่เหลือตัวกรองใน URL');
+    location.hash = '#/events';
+    await waitFor(() => !tid('event-photo-filters'), 'ออกจากหน้ากิจกรรม');
     await stage('pick-reject');
 
     // ── AI ช่วยคัดภาพ (DECISIONS ข้อ 37): วัดรูปในงานเบื้องหลัง → ระดับการคัด → ใช้ผล → ป้าย AI · ไม่แตะรูปที่คัดเอง → ล้างการคัดของ AI
@@ -1376,7 +1454,7 @@
     await click(confirmClear, 'ยืนยันล้าง');
     await waitFor(async () => (await rpc('query_photos', { eventIds: [ai.id], limit: 50 })).items.every((i) => !i.flagAi), 'การคัดของ AI ถูกล้าง');
     expect((await rpc('get_photo_details', { photoId: rejectedId })).flag === 'reject', 'การคัดของผู้ใช้ยังอยู่');
-    if (tid('cull-levels')) await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ปิดหน้าต่าง AI ช่วยคัด');
+    if (tid('cull-levels')) await click(all('[role="dialog"] button').find((b) => text(b) === 'ปิด'), 'ปิดหน้าต่าง AI ช่วยคัด');
     await waitFor(() => !tid('cull-levels'), 'ปิดหน้าต่างแล้ว');
     await stage('ai-cull', { keeps });
 
@@ -1443,6 +1521,100 @@
     await see('face-search-unavailable', 'หน้าค้นด้วยใบหน้าบอกว่ายังใช้ไม่ได้');
     expect(!tid('face-search-pick'), 'ไม่มีปุ่มเลือกภาพตัวอย่างเมื่อยังค้นไม่ได้');
     await stage('face-search-unavailable');
+
+    // ── จำทุกหน้า (DECISIONS ข้อ 84): ออกไปหน้าอื่นแล้วกลับเข้ามาด้วยเมนูหรือการ์ด ต้องได้หน้าจอเดิม · ล้างแล้วไม่กลับมาอีก
+    {
+      const choose = (label, value) => {
+        const box = document.querySelector(`select[aria-label="${label}"]`);
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(box, value);
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const leave = async () => {
+        await click(tid('nav-settings'), 'ไปหน้าตั้งค่า');
+        await waitFor(() => location.hash.startsWith('#/settings'), 'หน้าตั้งค่า');
+      };
+      // บุคคล: การเรียง + คำค้น
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');
+      choose('เรียงบุคคลตาม', 'photos');
+      await type(tid('people-search'), 'กานต์');
+      await waitFor(() => tids('person-card').length === 1 && location.hash.includes('q=') && location.hash.includes('sort=photos'), 'ค้นและเรียงอยู่ใน URL');
+      await leave();
+      await click(tid('nav-people'), 'กลับมาหน้าบุคคล');
+      await waitFor(() => tids('person-card').length === 1 && tid('people-search').value === 'กานต์', 'คำค้นชื่อยังอยู่');
+      expect(document.querySelector('select[aria-label="เรียงบุคคลตาม"]').value === 'photos', 'การเรียงยังอยู่');
+      // บุคคลหนึ่งคน: แท็บที่เปิดค้างไว้ (เข้าใหม่จากการ์ด ไม่ใช่ปุ่มย้อนกลับ)
+      await click(tid('person-card-open', tids('person-card')[0]), 'เปิดคุณกานต์');
+      await click(await see('person-tab-events', 'แท็บกิจกรรมของบุคคล'), 'แท็บกิจกรรม');
+      await waitFor(() => location.hash.includes('tab=events'), 'แท็บอยู่ใน URL');
+      await leave();
+      await click(tid('nav-people'), 'กลับมาหน้าบุคคล');
+      await click(tid('person-card-open', (await waitFor(() => tids('person-card').length === 1 && tids('person-card')))[0]), 'เปิดคุณกานต์อีกครั้ง');
+      await waitFor(() => tid('person-tab-events')?.getAttribute('aria-selected') === 'true', 'เข้าใหม่ยังอยู่แท็บกิจกรรม');
+      await click(tid('person-tab-photos'), 'กลับแท็บรูป');
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await type(await see('people-search'), '');
+      choose('เรียงบุคคลตาม', 'name');
+      await waitFor(() => tids('person-card').length === 2 && !location.hash.includes('?'), 'ล้างคำค้นและการเรียง');
+      // กลุ่มที่เปิดอยู่
+      const group = await rpc('create_group', { name: 'กลุ่มทดสอบความจำ' });
+      await click(tid('people-groups'), 'จัดกลุ่ม');
+      await click(await waitFor(() => tids('group-item').find((g) => text(g).includes(group.name)), 'กลุ่มในรายการ'), 'เปิดกลุ่ม');
+      await waitFor(() => tid('group-pane')?.dataset.groupId === group.id, 'กลุ่มเปิดแล้ว');
+      await leave();
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await click(await see('people-groups'), 'จัดกลุ่มอีกครั้ง');
+      await waitFor(() => tid('group-pane')?.dataset.groupId === group.id, 'กลับมาที่กลุ่มเดิม');
+      // กลุ่มที่จำไว้ถูกลบไปแล้ว: หน้ากลุ่มไม่พัง
+      await leave();
+      await rpc('delete_group', { groupId: group.id });
+      await click(tid('nav-people'), 'เมนูบุคคล');
+      await click(await see('people-groups'), 'จัดกลุ่มหลังกลุ่มถูกลบ');
+      await waitFor(() => tid('group-create') && !tids('group-item').length && tid('group-pane')?.dataset.groupId !== group.id, 'กลุ่มที่ถูกลบไม่ค้างอยู่');
+      // ค้นหารูป
+      await click(tid('nav-search'), 'เมนูค้นหารูป');
+      await type(await see('search-input'), 'IMG_0250');
+      await waitFor(() => location.hash.includes('q=IMG_0250') && tids('photo-card').length > 0, 'ผลค้นหา');
+      const found = tids('photo-card').length;
+      await leave();
+      await click(tid('nav-search'), 'กลับมาหน้าค้นหารูป');
+      await waitFor(() => tid('search-input')?.value === 'IMG_0250' && tids('photo-card').length === found, 'คำค้นและผลค้นหาเดิม');
+      await click(await see('search-clear'), 'ล้างการค้นหา');
+      await leave();
+      await click(tid('nav-search'), 'กลับมาหลังล้าง');
+      await waitFor(() => tid('search-input')?.value === '' && !location.hash.includes('q='), 'ล้างแล้วคำค้นเก่าไม่กลับมา');
+      await stage('remember-pages');
+
+      // โหมดแต่งภาพ: ออกจากหน้าแต่งภาพทางเมนูโดยไม่กด "เสร็จ" = บันทึกให้ · เปิดรูปใหม่ยังอยู่ในโหมดแต่งภาพ · "เสร็จ" = ออกจากโหมด
+      const other = (await rpc('list_events')).find((e) => e.title === 'ต้อนรับคณะญาติโยม');
+      await click(tid('nav-events'), 'เมนูกิจกรรม');
+      location.hash = `#/events/${other.id}`;
+      const first = await waitFor(() => tid('event-title') && text(tid('event-title')) === other.title && tids('photo-card')[0], 'รูปของงานต้อนรับ');
+      const photoId = first.dataset.photoId;
+      await click(tid('photo-card-open', first), 'เปิดรูป');
+      await click(await waitFor(() => tid('viewer-edit') && !tid('viewer-edit').disabled && tid('viewer-edit'), 'ปุ่มแต่งภาพพร้อม'), 'แต่งภาพ');
+      await type(await see('editor-exposure'), '0.5');
+      await click(tid('nav-settings'), 'ออกทางเมนูโดยไม่กดเสร็จ');
+      await waitFor(() => !tid('photo-editor'), 'ออกจากหน้าแต่งภาพ');
+      await waitFor(async () => (await rpc('get_photo_details', { photoId })).edit?.settings.adjust.exposure === 0.5, 'การแต่งที่ค้างอยู่ถูกบันทึก');
+      location.hash = `#/events/${other.id}`;
+      await click(tid('photo-card-open', await waitFor(() => tids('photo-card').find((c) => c.dataset.photoId === photoId), 'การ์ดรูปเดิม')), 'เปิดรูปเดิมจากการ์ด');
+      await waitFor(() => tid('editor-exposure')?.value === '0.5', 'เข้าใหม่ยังอยู่ในโหมดแต่งภาพ พร้อมค่าที่แต่งไว้');
+      // กลับเป็นตารางจากในโหมดแต่งภาพได้เลย แล้วเข้าใหม่ด้วย "ดูรูปใหญ่"
+      await click(tid('photo-view-grid', tid('photo-editor')), 'กลับเป็นตารางจากโหมดแต่งภาพ');
+      await waitFor(() => !tid('photo-viewer') && !tid('photo-editor') && location.hash === `#/events/${other.id}`, 'กลับมาที่ตารางของกิจกรรม');
+      await click(tid('photo-view-large'), 'ดูรูปใหญ่');
+      await see('photo-editor', 'ยังอยู่ในโหมดแต่งภาพ');
+      await click(tid('editor-save'), 'เสร็จ');
+      await click(await see('viewer-close'), 'ปิดตัวดูภาพ');
+      await click(tid('photo-view-large'), 'ดูรูปใหญ่หลังกดเสร็จ');
+      await see('viewer-edit', 'กดเสร็จแล้ว = ออกจากโหมดแต่งภาพ เข้าใหม่เป็นตัวดูภาพ');
+      expect(!tid('photo-editor'), 'ไม่เปิดหน้าแต่งภาพเอง');
+      await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
+      await waitFor(() => !tid('photo-viewer'), 'ปิดแล้ว');
+      await rpc('reset_photo_edit', { photoId });
+      await stage('remember-modes');
+    }
 
     // ── ย้อนกลับ: หน้าบุคคลแท็บกิจกรรม → เปิดกิจกรรม → ย้อน = กลับถึงแท็บเดิม ไม่ใช่หน้ารายชื่อ
     {

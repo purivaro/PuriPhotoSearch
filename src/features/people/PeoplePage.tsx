@@ -3,6 +3,7 @@ import { ExportDialog } from '@/features/export/ExportDialog';
 import { Link, useNavigate } from 'react-router';
 import { DatabaseBackup, Pin, ScanFace, Search, SearchX, UserPlus, Users, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useTextParam, useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { Select, TextInput } from '@/components/ui/Form';
@@ -17,15 +18,22 @@ import { PersonQuickViewHost, useQuickView } from './PersonQuickView';
 import { sortPeople, type PeopleSort } from './sortPeople';
 import { useTogglePin } from './usePersonActions';
 
+const VIEW = { always: ['sort'], kept: ['group', 'pinned', 'archived'], session: ['q'] } as const;
+
 /** S08 — รายชื่อบุคคล: เฉพาะคนที่ตั้งชื่อแล้ว ไม่ปะปนกับใบหน้าที่ยังไม่ยืนยัน */
 export function PeoplePage() {
   useDocumentTitle('บุคคล');
   const navigate = useNavigate();
-  const [text, setText] = useState('');
-  const [groupId, setGroupId] = useState('');
-  const [pinnedOnly, setPinnedOnly] = useState(false);
-  const [includeArchived, setIncludeArchived] = useState(false);
-  const [sort, setSort] = useState<PeopleSort>('name');
+  const [params, patch] = useViewParams('people', VIEW);
+  const [text, setText] = useTextParam(params.get('q') ?? '', (q) => patch({ q }));
+  const groups = useGroups();
+  // กลุ่มที่จำไว้ถูกลบไปแล้ว = ไม่นับเป็นตัวกรอง
+  const wantedGroup = params.get('group') ?? '';
+  const groupId = groups.data && !groups.data.some((group) => group.id === wantedGroup) ? '' : wantedGroup;
+  const pinnedOnly = params.get('pinned') === '1';
+  const includeArchived = params.get('archived') === '1';
+  const setIncludeArchived = (on: boolean) => patch({ archived: on ? '1' : null });
+  const sort: PeopleSort = params.get('sort') === 'photos' ? 'photos' : 'name';
   const [creating, setCreating] = useState(false);
   const term = useDeferredValue(text.trim());
   const quickView = useQuickView();
@@ -41,7 +49,6 @@ export function PeoplePage() {
   }, [term, includeArchived, groupId, pinnedOnly]);
   const people = usePeople(args);
   const everyone = usePeople({ includeArchived: true });
-  const groups = useGroups();
   const libraryEmpty = everyone.data?.length === 0;
   // รายชื่อจากรุ่น Python บนเครื่องนี้ที่ยังไม่ได้นำเข้า: เป็นทางที่เร็วที่สุดเมื่อคลังยังไม่มีบุคคล
   const legacyPending = useSetupState().data?.legacyPending ?? 0;
@@ -62,8 +69,7 @@ export function PeoplePage() {
 
   const clearFilters = () => {
     setText('');
-    setGroupId('');
-    setPinnedOnly(false);
+    patch({ q: null, group: null, pinned: null });
   };
 
   return (
@@ -100,7 +106,7 @@ export function PeoplePage() {
             <TextInput data-page-search data-testid="people-search" type="search" aria-label="ค้นชื่อบุคคล" value={text} onChange={(e) => setText(e.target.value)} placeholder="ค้นชื่อ ชื่อเล่น หรือชื่ออื่น" className="pl-10" />
           </div>
           {(groups.data?.length ?? 0) > 0 && (
-            <Select value={groupId} onChange={(e) => setGroupId(e.target.value)} aria-label="กรองตามกลุ่ม">
+            <Select value={groupId} onChange={(e) => patch({ group: e.target.value })} aria-label="กรองตามกลุ่ม">
               <option value="">ทุกกลุ่ม</option>
               {groups.data?.map((group) => (
                 <option key={group.id} value={group.id}>
@@ -112,7 +118,7 @@ export function PeoplePage() {
           <button
             type="button"
             aria-pressed={pinnedOnly}
-            onClick={() => setPinnedOnly((v) => !v)}
+            onClick={() => patch({ pinned: pinnedOnly ? null : '1' })}
             data-testid="people-filter-pinned"
             className={cn(
               'inline-flex h-10 items-center gap-1.5 rounded-control border px-3.5 text-sm font-semibold',
@@ -125,7 +131,7 @@ export function PeoplePage() {
             <input type="checkbox" checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} className="size-4 accent-[var(--action)]" />
             รวมคนที่เก็บไว้
           </label>
-          <Select value={sort} onChange={(e) => setSort(e.target.value as PeopleSort)} aria-label="เรียงบุคคลตาม" className="ml-auto">
+          <Select value={sort} onChange={(e) => patch({ sort: e.target.value === 'name' ? null : e.target.value })} aria-label="เรียงบุคคลตาม" className="ml-auto">
             <option value="name">เรียงตามชื่อ</option>
             <option value="photos">เรียงตามจำนวนรูป</option>
           </Select>

@@ -1365,6 +1365,8 @@ export interface ExportPlan {
   photoCount: number;
   /** บุคคลที่เลือกแต่ไม่มีรูปในขอบเขตนี้ ไม่สร้างโฟลเดอร์ให้ */
   emptyPeople: number;
+  /** รูปที่แต่งด้วย AI แต่ยังไม่มีโมเดลที่ต้องใช้ ส่งออกไม่ได้จนกว่าจะติดตั้ง (ตัวแยกตัวคนเสมอ + ที่เป็น true) · null = ไม่มี */
+  needsModels: { photoCount: number; fill: boolean; parts: boolean; sky: boolean } | null;
 }
 
 export interface ExportPlanFolder {

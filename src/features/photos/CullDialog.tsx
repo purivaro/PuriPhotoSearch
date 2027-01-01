@@ -13,6 +13,8 @@ import { CullCompare } from './CullCompare';
 import { grouped, setIndex, setsOf, toggled, withChanges } from './cullLogic';
 import type { CullPreview, CullStatus, Id } from '@/lib/ipc/types';
 import { isJobActive, qk } from '@/lib/queries';
+import { useRemembered } from '@/lib/useRemembered';
+import { NO_CULL_DRAFT, useCullDraft } from '@/stores/cullDraft';
 import { useSettings, type CullView } from '@/stores/settings';
 
 /** ระดับการคัด 1–5 (DECISIONS ข้อ 37) — ค่าตั้งต้น 2 เก็บใกล้กับที่หลวงพี่คัดเองที่สุด */
@@ -26,8 +28,6 @@ export const CULL_LEVELS = [
 export const DEFAULT_CULL_LEVEL = 2;
 
 const MAX_GROUPS = 24;
-/** ค่าว่างตัวเดียวกันเสมอ — ล้างซ้ำตอนหน้าต่างปิดอยู่ต้องไม่ทำให้วาดใหม่ */
-const NO_CHANGES: ReadonlyMap<Id, boolean> = new Map();
 
 interface CullDialogProps {
   eventId: Id;
@@ -39,9 +39,10 @@ interface CullDialogProps {
 
 export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDialogProps) {
   const qc = useQueryClient();
-  const [level, setLevel] = useState(DEFAULT_CULL_LEVEL);
-  // รูปที่กดเปลี่ยนเองในหน้าต่างนี้ (จริง = เก็บ) — อยู่ข้ามการเลื่อนระดับ บันทึกเป็นการคัดของผู้ใช้เมื่อกดใช้ผล
-  const [changes, setChanges] = useState(NO_CHANGES);
+  const [level, setLevel] = useRemembered<number>('cull.level', DEFAULT_CULL_LEVEL, (v) => CULL_LEVELS.some((l) => l.level === v));
+  // รูปที่กดเปลี่ยนเองในหน้าต่างนี้ — อยู่ข้ามการเลื่อนระดับและการปิดหน้าต่าง บันทึกเป็นการคัดของผู้ใช้เมื่อกดใช้ผล
+  const { changes, at } = useCullDraft((st) => st.drafts[eventId]) ?? NO_CULL_DRAFT;
+  const updateDraft = useCullDraft((st) => st.update);
   const [confirmClear, setConfirmClear] = useState(false);
   const status = useQuery({
     queryKey: ['cull-status', eventId],
@@ -71,7 +72,6 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
   useEffect(() => {
     if (!open) {
       asked.current = 'no';
-      setChanges(NO_CHANGES);
       setRun(null);
       return;
     }
@@ -103,6 +103,7 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
       void qc.invalidateQueries({ queryKey: ['photos'] });
       void qc.invalidateQueries({ queryKey: ['photo'] });
       void qc.invalidateQueries({ queryKey: ['cull-status', eventId] });
+      useCullDraft.getState().clear(eventId);
       onOpenChange(false);
       toast.success(`คัดแล้ว: เลือกไว้ ${formatCount(r.picked)} รูป · ไม่เอา ${formatCount(r.rejected)} รูป`, {
         description: 'รูปที่ไม่เอายังอยู่ครบ ไฟล์ไม่ถูกลบ · กด P / X / U ในตัวดูภาพเพื่อเปลี่ยนเองได้',
@@ -155,7 +156,7 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
                 ล้างการคัดของ AI ({formatCount(s.aiFlagged)})
               </Button>
             )}
-            <Button onClick={() => onOpenChange(false)}>{measuring ? 'ปิด (ทำต่อเบื้องหลัง)' : 'ยกเลิก'}</Button>
+            <Button onClick={() => onOpenChange(false)}>{measuring ? 'ปิด (ทำต่อเบื้องหลัง)' : 'ปิด'}</Button>
             <Button
               variant="primary"
               icon={<Sparkles className="size-4" aria-hidden />}
@@ -204,7 +205,10 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
             onLevel={setLevel}
             userFlagged={s.userFlagged}
             changes={changes}
-            onToggle={(id, keep) => setChanges((prev) => toggled(prev, id, keep))}
+            onToggle={(id, keep) => updateDraft(eventId, { changes: toggled(useCullDraft.getState().drafts[eventId]?.changes ?? NO_CULL_DRAFT.changes, id, keep) })}
+            onResetChanges={() => updateDraft(eventId, { changes: NO_CULL_DRAFT.changes })}
+            at={at}
+            onAt={(id) => updateDraft(eventId, { at: id })}
           />
         )}
       </Dialog>
@@ -261,9 +265,13 @@ interface CullResultProps {
   changes: ReadonlyMap<Id, boolean>;
   /** `keep` = สถานะที่ AI เสนอไว้ของรูปที่กด */
   onToggle: (id: Id, keep: boolean) => void;
+  onResetChanges: () => void;
+  /** รูปในชุดที่ดูอยู่ในมุมมองเทียบ จำด้วยรูป ไม่ใช่ลำดับ: เลื่อนระดับแล้วชุดเปลี่ยนจำนวน ยังอยู่ที่รูปเดิม */
+  at: Id | null;
+  onAt: (id: Id) => void;
 }
 
-function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onToggle }: CullResultProps) {
+function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onToggle, onResetChanges, at, onAt }: CullResultProps) {
   const [shown, setShown] = useState(MAX_GROUPS);
   const view = useSettings((st) => st.cullView);
   const setView = useSettings((st) => st.setCullView);
@@ -274,8 +282,6 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
   const rejected = total - keep;
   const { groups, blurry } = useMemo(() => grouped(preview.decisions), [preview.decisions]);
   const sets = useMemo(() => setsOf({ groups, blurry }), [groups, blurry]);
-  // ชุดที่ดูอยู่ในมุมมองเทียบ จำด้วยรูป ไม่ใช่ลำดับ: เลื่อนระดับแล้วชุดเปลี่ยนจำนวน ยังอยู่ที่รูปเดิม
-  const [at, setAt] = useState<Id | null>(null);
   const last = useRef(0);
   const levelByPointer = useRef(false);
   const index = setIndex(sets, at, last.current);
@@ -313,7 +319,10 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
       </span>
       {changed > 0 && (
         <span className="text-action" data-testid="cull-changed">
-          เปลี่ยนเอง {formatCount(changed)} รูป
+          เปลี่ยนเอง {formatCount(changed)} รูป{' '}
+          <button type="button" onClick={onResetChanges} className="ml-1 rounded font-semibold underline underline-offset-2 hover:no-underline" data-testid="cull-changed-reset">
+            คืนตาม AI
+          </button>
         </span>
       )}
       {userFlagged > 0 && <span className="text-muted">รูปที่คัดเองแล้ว {formatCount(userFlagged)} รูป AI ไม่แตะ</span>}
@@ -355,7 +364,7 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
         </div>
         {notice}
         {nothing}
-        {sets.length > 0 && <CullCompare sets={sets} filenames={preview.filenames} index={index} onGo={setAt} changes={changes} onToggle={onToggle} />}
+        {sets.length > 0 && <CullCompare sets={sets} filenames={preview.filenames} index={index} onGo={onAt} changes={changes} onToggle={onToggle} />}
       </div>
     );
   }
@@ -420,7 +429,7 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
                   className="shrink-0"
                   icon={<Columns2 className="size-4" aria-hidden />}
                   onClick={() => {
-                    setAt(g.keep);
+                    onAt(g.keep);
                     setView('compare');
                   }}
                   data-testid="cull-group-compare"

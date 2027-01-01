@@ -121,8 +121,17 @@ export function useSubjectStatus() {
   });
 }
 
-export function useSubjectMap(photoId: string, needs: SubjectNeeds): SubjectMapState {
+/** ดาวน์โหลดตัวแยกตัวคน + ตัวที่ระบุ (ตัวละงาน) */
+export function useInstallSubject() {
   const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (what: { fill?: boolean; parts?: boolean; sky?: boolean }) => call('install_subject_model', what),
+    onSettled: () => void qc.invalidateQueries({ queryKey: SUBJECT_STATUS_KEY }),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+}
+
+export function useSubjectMap(photoId: string, needs: SubjectNeeds): SubjectMapState {
   const status = useSubjectStatus();
   const parts = needs.parts ?? false;
   const sky = needs.sky ?? false;
@@ -136,11 +145,7 @@ export function useSubjectMap(photoId: string, needs: SubjectNeeds): SubjectMapS
     staleTime: Infinity,
     retry: false,
   });
-  const install = useMutation({
-    mutationFn: (what: { fill?: boolean; parts?: boolean; sky?: boolean }) => call('install_subject_model', what),
-    onSettled: () => void qc.invalidateQueries({ queryKey: SUBJECT_STATUS_KEY }),
-    onError: (e) => toast.error(errorMessage(e)),
-  });
+  const install = useInstallSubject();
 
   let phase: SubjectPhase = 'idle';
   if (needed) {

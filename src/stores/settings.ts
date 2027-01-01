@@ -12,6 +12,7 @@ const EXPORT_RESIZE_KEY = 'puriphoto.exportResize';
 const SHRINK_RESIZE_KEY = 'puriphoto.shrinkResize';
 const EXPORT_WATERMARK_KEY = 'puriphoto.exportWatermark';
 const CULL_VIEW_KEY = 'puriphoto.cullView';
+const SHOW_FACES_KEY = 'puriphoto.showFaces';
 
 /** มุมมองของ "AI ช่วยคัด": overview = ทุกชุดเป็นภาพย่อ · compare = ทีละชุดเป็นรูปใหญ่ */
 export type CullView = 'overview' | 'compare';
@@ -88,6 +89,9 @@ interface SettingsState {
   setExportWatermark: (choice: WatermarkChoice) => void;
   cullView: CullView;
   setCullView: (view: CullView) => void;
+  /** กรอบและชื่อของใบหน้าในตัวดูภาพ (ค่าเริ่มต้น แสดง) */
+  showFaces: boolean;
+  setShowFaces: (show: boolean) => void;
 }
 
 /** ค่าตั้งของหน้าจอที่ไม่ใช่ข้อมูลคลัง (ธีม, การยุบ sidebar, อัปเดตแอปเอง, ขนาดรูปในกริด, ขนาดของสำเนาที่ส่งออก) เก็บในเครื่องผ่าน localStorage */
@@ -128,6 +132,11 @@ export const useSettings = create<SettingsState>((set) => ({
   setExportWatermark: (exportWatermark) => {
     write(EXPORT_WATERMARK_KEY, JSON.stringify(exportWatermark));
     set({ exportWatermark });
+  },
+  showFaces: read(SHOW_FACES_KEY) !== '0',
+  setShowFaces: (showFaces) => {
+    write(SHOW_FACES_KEY, showFaces ? null : '0');
+    set({ showFaces });
   },
   cullView: read(CULL_VIEW_KEY) === 'compare' ? 'compare' : 'overview',
   setCullView: (cullView) => {

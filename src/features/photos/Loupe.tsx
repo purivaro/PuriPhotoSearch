@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
+import { useRemembered } from '@/lib/useRemembered';
 import { errorMessage } from '@/lib/format';
 import { call, renderLoupe } from '@/lib/ipc/client';
 import type { EditSettings, LoupeRequest, PreviewSource } from '@/lib/ipc/types';
@@ -57,7 +58,7 @@ export function releaseFull(photoId: string) {
  */
 export function Loupe({ photoId, sourceKind, settings, before, ready, point, onPoint, picking, onPicking, token }: LoupeProps) {
   const [open, setOpen] = useState(rememberedOpen);
-  const [zoom, setZoom] = useState<Zoom>('1');
+  const [zoom, setZoom] = useRemembered<Zoom>('editor.loupeZoom', '1', (v) => v === '1' || v === '2');
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);

@@ -8,6 +8,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
 import { Field, TextArea } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
+import { useRemembered } from '@/lib/useRemembered';
 import { errorMessage, formatCount } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
 import type { Id, SelectionSpec } from '@/lib/ipc/types';
@@ -39,7 +40,7 @@ export function MatchStyleDialog({ open, onOpenChange, selection, count }: Match
   const photos = useQuery({ queryKey: ['selection-photos', selection], queryFn: () => call('selection_photos', { selection, limit: 31 }), enabled: open });
   const status = useQuery({ queryKey: ['ai-status'], queryFn: () => call('ai_status', {}), staleTime: 60_000, enabled: open });
   const [choice, setChoice] = useState<Choice | null>(null);
-  const [mode, setMode] = useState<Mode>('edit');
+  const [mode, setMode] = useRemembered<Mode>('match.mode', 'edit', (v) => v === 'edit' || v === 'generate');
   const [note, setNote] = useState('');
 
   useEffect(() => {

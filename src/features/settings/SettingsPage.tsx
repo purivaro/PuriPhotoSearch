@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { CircleCheck, CircleX, DatabaseBackup, Download, FileSearch, HardDrive, Info, Keyboard, Monitor, Moon, ScanFace, Sun, TriangleAlert, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
@@ -22,10 +23,12 @@ type SettingsTab = 'general' | 'library' | 'ai' | 'migration';
 
 const CARD = 'rounded-card border border-line bg-surface p-6 shadow-card';
 
+const VIEW = { session: ['tab'] } as const;
+
 /** S20–S21 (ขั้นพื้นฐาน) — ตั้งค่า: แท็บรองแนวนอนลำดับเดียวกันทุกหมวด */
 export function SettingsPage() {
   useDocumentTitle('ตั้งค่า');
-  const [params, setParams] = useSearchParams();
+  const [params, patch] = useViewParams('settings', VIEW);
   const tab = (params.get('tab') as SettingsTab | null) ?? 'general';
   const capabilities = useCapabilities();
 
@@ -36,7 +39,7 @@ export function SettingsPage() {
         label="หมวดตั้งค่า"
         testId="settings-tab"
         value={tab}
-        onChange={(value) => setParams(value === 'general' ? {} : { tab: value }, { replace: true })}
+        onChange={(value) => patch({ tab: value === 'general' ? null : value })}
         items={[
           { value: 'general', label: 'ทั่วไป' },
           { value: 'library', label: 'คลังข้อมูลและสำรอง' },

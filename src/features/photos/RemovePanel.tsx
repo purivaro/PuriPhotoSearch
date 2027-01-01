@@ -8,7 +8,7 @@ import type { FaceBox, Removal } from '@/lib/ipc/types';
 import { FaceAvatar } from '../people/FaceAvatar';
 import { SliderRow } from './AdjustControls';
 import { FillModelsInstall } from './FillModelsInstall';
-import { faceRemoved, personRect } from './removals';
+import { REMOVE_BRUSH, faceRemoved, personRect } from './removals';
 import type { RemovalsState } from './useRemovals';
 import { bodyReady, type SubjectMapState } from './useSubjectMap';
 
@@ -104,8 +104,8 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
                 id="remove-brush-size"
                 label="ขนาดแปรง"
                 value={brushSize}
-                min={8}
-                max={160}
+                min={REMOVE_BRUSH.min}
+                max={REMOVE_BRUSH.max}
                 step={1}
                 defaultValue={36}
                 format={(v) => `${formatCount(v)} px`}

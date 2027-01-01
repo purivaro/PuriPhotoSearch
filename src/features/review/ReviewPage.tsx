@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { Calendar, CircleCheck, EllipsisVertical, Info, RefreshCw, Sparkles, UserRoundPen, UserRoundSearch, X } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useViewParams } from '@/app/useViewParams';
 import { useViewer } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -22,6 +23,8 @@ import type { Id, PersonSummary, ReviewFace, ReviewOverview } from '@/lib/ipc/ty
 import { invalidatePeopleData, isJobActive, qk, useActiveJobs, useCapabilities, useEvents } from '@/lib/queries';
 import { defaultTab, photoIdsOf, queueGroups, resolveGroup, selectAllFaces, selectedFaceIds, selectionCheckState, toggleFace, type QueueGroup, type ReviewTab } from './reviewModel';
 
+const VIEW = { session: ['tab', 'event'] } as const;
+
 /**
  * S16 — ตรวจสอบใบหน้า
  * ตั้งชื่อและแก้ข้อเสนอของ AI เป็นกลุ่ม โดยผู้ใช้เห็นครบว่ากำลังยืนยันใบหน้าใดบ้าง
@@ -29,11 +32,13 @@ import { defaultTab, photoIdsOf, queueGroups, resolveGroup, selectAllFaces, sele
  */
 export function ReviewPage() {
   useDocumentTitle('ตรวจสอบใบหน้า');
-  const [params, setParams] = useSearchParams();
-  const eventId = params.get('event');
+  const [params, patchParams] = useViewParams('review', VIEW);
   const tabParam = params.get('tab');
   const capabilities = useCapabilities();
   const events = useEvents('');
+  // กิจกรรมที่จำไว้ถูกนำออกจากคลังไปแล้ว = ดูทุกกิจกรรม
+  const wantedEvent = params.get('event');
+  const eventId = events.data && !events.data.some((event) => event.id === wantedEvent) ? null : wantedEvent;
   // คิวเป็นภาพ ณ ตอนที่โหลด: ไม่โหลดใหม่เองเมื่อสลับหน้าต่างหรือระหว่างงานวิเคราะห์ เพื่อไม่ให้รายการที่กำลังตรวจสลับตำแหน่งโดยไม่แจ้ง
   // โหลดใหม่เมื่อผู้ใช้ทำคำสั่งเอง (ยืนยัน/ปฏิเสธ) หรือกด "อัปเดตคิว"
   const overview = useQuery({
@@ -56,15 +61,6 @@ export function ReviewPage() {
     }
   }, [analysing]);
   useEffect(() => setOutdated(false), [overview.dataUpdatedAt]);
-
-  const patchParams = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(patch)) {
-      if (value) next.set(key, value);
-      else next.delete(key);
-    }
-    setParams(next, { replace: true });
-  };
 
   const face = capabilities.data?.faceAnalysis;
   const tab: ReviewTab = tabParam === 'unknown' || tabParam === 'suggested' ? tabParam : overview.data ? defaultTab(overview.data) : 'suggested';
@@ -127,7 +123,7 @@ export function ReviewPage() {
             </InlineNotice>
           )}
           {!analysing && overview.data.photosPendingAnalysis > 0 && <PendingAnalysisNotice count={overview.data.photosPendingAnalysis} eventId={eventId} canAnalyze={Boolean(face?.available)} />}
-          <ReviewWorkspace overview={overview.data} eventId={eventId} tab={tab} onTabChange={(next) => patchParams({ tab: next })} modelReady={face?.state === 'ready'} />
+          <ReviewWorkspace key={eventId ?? 'all'} overview={overview.data} eventId={eventId} tab={tab} onTabChange={(next) => patchParams({ tab: next })} modelReady={face?.state === 'ready'} />
         </>
       )}
     </Page>
@@ -162,10 +158,17 @@ function PendingAnalysisNotice({ count, eventId, canAnalyze }: { count: number; 
   );
 }
 
+/** กลุ่มที่เปิดค้างไว้ของแต่ละขอบเขตกิจกรรม (null = ทุกกิจกรรม) */
+const lastPicked = new Map<Id | null, { tab: ReviewTab; id: Id; index: number }>();
+
 function ReviewWorkspace({ overview, eventId, tab, onTabChange, modelReady }: { overview: ReviewOverview; eventId: Id | null; tab: ReviewTab; onTabChange: (tab: ReviewTab) => void; modelReady: boolean }) {
   const groups = useMemo(() => queueGroups(overview, tab), [overview, tab]);
   // กลุ่มที่ผู้ใช้เลือก จำทั้ง ID และตำแหน่ง: เมื่อกลุ่มนั้นถูกจัดการจนหมด กลุ่มถัดไปจะเลื่อนขึ้นมาแทน
-  const [picked, setPicked] = useState<{ tab: ReviewTab; id: Id; index: number } | null>(null);
+  // (จำจนปิดแอป: ไปดูหน้าอื่นแล้วกลับมาตรวจต่อที่กลุ่มเดิม ไม่ต้องเลื่อนหาใหม่)
+  const [picked, setPicked] = useState(() => lastPicked.get(eventId) ?? null);
+  useEffect(() => {
+    if (picked) lastPicked.set(eventId, picked);
+  }, [picked, eventId]);
   const staleRetries = useRef(0);
   const selectedId = resolveGroup(groups, picked && picked.tab === tab ? picked : null);
   const selectedIndex = groups.findIndex((g) => g.id === selectedId);

@@ -28,7 +28,7 @@ export function EditFilterSelect({ value, onChange, className }: { value: EditFi
 
 /**
  * ความคืบหน้า "แต่งแล้ว X จาก Y รูป" ของขอบเขตที่ดูอยู่ (นับก่อนกรองการแต่ง) + ปุ่มแต่งทีละรูปตามลำดับของผลนี้
- * — เปิดรูปแรกในหน้าแต่งภาพ แล้ว "บันทึก แล้วไปรูปถัดไป" ได้ทั้งชุด
+ * — เปิดรูปแรกในหน้าแต่งภาพ แล้วกด → ไปทีละรูปได้ทั้งชุด (บันทึกให้เอง — ข้อ 81)
  */
 export function EditProgress({ meta, label = 'แต่งทีละรูป', className }: { meta: PhotoResultsMeta; label?: string; className?: string }) {
   const c = meta.coverage;

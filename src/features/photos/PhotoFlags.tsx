@@ -5,6 +5,7 @@ import { Select } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
+import { useCullDraft } from '@/stores/cullDraft';
 import type { AiFlag, Coverage, FlagFilter, PhotoFlag, SelectionSpec } from '@/lib/ipc/types';
 
 /** คัดก่อนแต่ง (DECISIONS ข้อ 33): ชื่อของการคัด และคีย์ลัดแบบ Lightroom (ใช้ event.code จึงกดได้แม้แป้นเป็นภาษาไทย) */
@@ -22,6 +23,7 @@ export function useSetPhotoFlags() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ selection, flag }: { selection: SelectionSpec; flag: PhotoFlag | null }) => call('set_photo_flags', { selection, flag }),
+    onMutate: ({ selection }) => useCullDraft.getState().forget(selection.kind === 'explicit' ? selection.photoIds : null),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['photos'] });
       void qc.invalidateQueries({ queryKey: ['photo'] });

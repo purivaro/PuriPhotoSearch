@@ -105,8 +105,8 @@ fn subject_mask_brightens_only_the_person_in_views_previews_and_exports() {
 fn a_tampered_download_is_rejected_and_export_refuses_to_drop_the_mask() {
     let lib = Lib::with_subject(true);
     std::fs::write(lib.tmp.path().join("model-source/subject.onnx"), b"tampered").unwrap();
-    grey_event(&lib, &["grey.jpg"]);
-    let id = lib.photo_id("grey.jpg");
+    grey_event(&lib, &["grey.jpg", "plain.jpg"]);
+    let (id, plain) = (lib.photo_id("grey.jpg"), lib.photo_id("plain.jpg"));
     let job = lib.install_subject_model();
     assert_eq!(job["state"], "failed", "{job}");
     assert_eq!(lib.call("get_subject_status", json!({}))["state"], "not_installed");
@@ -115,8 +115,17 @@ fn a_tampered_download_is_rejected_and_export_refuses_to_drop_the_mask() {
     lib.call("save_photo_edit", json!({ "photoId": id, "settings": { "masks": [subject_mask(1.0)] } }));
     let dest = lib.tmp.path().join("ส่งออก");
     std::fs::create_dir_all(&dest).unwrap();
-    let plan = lib
-        .call("preview_export", json!({ "selection": { "kind": "explicit", "photoIds": [id] }, "destination": dest }));
+    let plan = lib.call(
+        "preview_export",
+        json!({ "selection": { "kind": "explicit", "photoIds": [id, plain] }, "destination": dest }),
+    );
+    // แผนบอกก่อนเริ่ม: เฉพาะรูปที่มี Mask ตัวคน และไม่ต้องใช้โมเดลอื่น
+    assert_eq!(plan["needsModels"], json!({ "photoCount": 1, "fill": false, "parts": false, "sky": false }));
+    let unmasked = lib.call(
+        "preview_export",
+        json!({ "selection": { "kind": "explicit", "photoIds": [plain] }, "destination": dest }),
+    );
+    assert_eq!(unmasked["needsModels"], Value::Null);
     let job = lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
     lib.run_jobs();
     let job = lib.call("get_job", json!({ "jobId": job["id"] }));

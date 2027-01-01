@@ -1,8 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router';
 import { ArchiveRestore, ArrowLeft, Calendar, Check, CloudOff, FolderMinus, FolderPlus, Image as ImageIcon, ImageOff, Search, SearchX, Sparkles, X } from 'lucide-react';
 import { AddFolderButton, Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useTextParam, useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { DateField } from '@/components/ui/DateField';
 import { inRange, monthRange, todayIso, yearRange, type DateRange } from '@/components/ui/dateLogic';
@@ -19,6 +19,8 @@ import { hasMissingPhotos, restoreEvent } from './RemoveFromLibrary';
 import { filterByTags } from './tagLogic';
 
 type EventSort = 'event_date' | 'added' | 'title';
+
+const VIEW = { always: ['sort'], kept: ['from', 'to', 'nodate', 'tags', 'notag'], session: ['q'] } as const;
 
 function sortEvents(events: EventSummary[], sort: EventSort): EventSummary[] {
   const list = [...events];
@@ -37,9 +39,10 @@ function sortEvents(events: EventSummary[], sort: EventSort): EventSummary[] {
 /** S12 — กิจกรรมและโฟลเดอร์: เห็นงานตามโฟลเดอร์ที่คุ้นเคย */
 export function EventsPage() {
   useDocumentTitle('กิจกรรม');
-  const [params, setParams] = useSearchParams();
-  const [text, setText] = useState('');
-  const [sort, setSort] = useState<EventSort>('event_date');
+  const [params, patch] = useViewParams('events', VIEW);
+  const [text, setText] = useTextParam(params.get('q') ?? '', (q) => patch({ q }));
+  const wantedSort = params.get('sort');
+  const sort: EventSort = wantedSort === 'added' || wantedSort === 'title' ? wantedSort : 'event_date';
   const term = useDeferredValue(text.trim());
   const events = useEvents(term);
   const all = useEvents('');
@@ -48,31 +51,19 @@ export function EventsPage() {
   const removed = useRemovedEvents();
   const removedCount = removed.data?.length ?? 0;
   const showRemoved = params.get('removed') === '1';
-  const setShowRemoved = (on: boolean) => {
-    const next = new URLSearchParams(params);
-    if (on) next.set('removed', '1');
-    else next.delete('removed');
-    setParams(next, { replace: true });
-  };
+  const setShowRemoved = (on: boolean) => patch({ removed: on ? '1' : null });
 
   const newIds = useMemo(() => (params.get('new') ?? '').split(',').filter(Boolean), [params]);
   const onlyNew = newIds.length > 0 && params.get('all') !== '1';
   const sorted = useMemo(() => sortEvents(events.data ?? [], sort), [events.data, sort]);
-  // กรองตามช่วงวันกิจกรรม (อยู่ใน URL — ย้อนกลับมาหน้านี้แล้วยังอยู่): กิจกรรมที่ยังไม่ระบุวันที่ไม่อยู่ในช่วงใดเลย จึงซ่อนไว้จนกว่าจะสั่งให้แสดง
+  // กรองตามช่วงวันกิจกรรม (อยู่ใน URL และจำไว้ — กลับมาหน้านี้แล้วยังอยู่): กิจกรรมที่ยังไม่ระบุวันที่ไม่อยู่ในช่วงใดเลย จึงซ่อนไว้จนกว่าจะสั่งให้แสดง
   const from = params.get('from') ?? '';
   const to = params.get('to') ?? '';
   const dateActive = Boolean(from || to);
   const showUndated = params.get('nodate') === '1';
   const setDates = (next: { from?: string; to?: string; nodate?: boolean }) => {
     const merged = { from, to, nodate: showUndated, ...next };
-    const out = new URLSearchParams(params);
-    for (const key of ['from', 'to'] as const) {
-      if (merged[key]) out.set(key, merged[key]);
-      else out.delete(key);
-    }
-    if (merged.nodate && (merged.from || merged.to)) out.set('nodate', '1');
-    else out.delete('nodate');
-    setParams(out, { replace: true });
+    patch({ from: merged.from || null, to: merged.to || null, nodate: merged.nodate && (merged.from || merged.to) ? '1' : null });
   };
   // กรองตามป้าย (อยู่ใน URL เช่นกัน): เลือกหลายป้าย = กิจกรรมที่ติดป้ายใดป้ายหนึ่ง · ป้ายที่ถูกลบไปแล้ว (ลิงก์เก่า) ไม่นับเป็นตัวกรอง
   const knownTags = useEventTags().data;
@@ -85,12 +76,7 @@ export function EventsPage() {
   const tagActive = tagIds.length > 0 || untaggedOn;
   const setTagFilter = (next: { tags?: Id[]; notag?: boolean }) => {
     const merged = { tags: tagIds, notag: untaggedOn, ...next };
-    const out = new URLSearchParams(params);
-    if (merged.tags.length > 0) out.set('tags', merged.tags.join(','));
-    else out.delete('tags');
-    if (merged.notag) out.set('notag', '1');
-    else out.delete('notag');
-    setParams(out, { replace: true });
+    patch({ tags: merged.tags.join(',') || null, notag: merged.notag ? '1' : null });
   };
   const { visible, undated } = useMemo(() => {
     const scoped = filterByTags(onlyNew ? sorted.filter((event) => newIds.includes(event.id)) : sorted, tagIds, untaggedOn);
@@ -128,12 +114,7 @@ export function EventsPage() {
   const filterWords = [tagActive && (tagIds.length > 0 ? 'ที่ติดป้ายที่เลือก' : 'ที่ยังไม่มีป้าย'), dateActive && 'ในช่วงวันที่นี้'].filter((word) => word !== false);
   const clearWords = [term && 'คำค้น', tagActive && 'ป้ายที่เลือก', dateActive && 'ช่วงวันที่'].filter((word) => Boolean(word));
 
-  const clearNew = () => {
-    const next = new URLSearchParams(params);
-    next.delete('new');
-    next.delete('all');
-    setParams(next, { replace: true });
-  };
+  const clearNew = () => patch({ new: null, all: null });
 
   if (showRemoved) {
     return (
@@ -205,7 +186,7 @@ export function EventsPage() {
           </div>
           <label className="flex items-center gap-2 text-sm text-muted">
             เรียงตาม
-            <Select value={sort} onChange={(event) => setSort(event.target.value as EventSort)} aria-label="เรียงกิจกรรมตาม">
+            <Select value={sort} onChange={(event) => patch({ sort: event.target.value === 'event_date' ? null : event.target.value })} aria-label="เรียงกิจกรรมตาม">
               <option value="event_date">วันกิจกรรมล่าสุด</option>
               <option value="added">วันเพิ่มล่าสุด</option>
               <option value="title">ชื่อกิจกรรม</option>

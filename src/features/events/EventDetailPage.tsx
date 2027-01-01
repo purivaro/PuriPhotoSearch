@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { toast } from 'sonner';
 import { Check, CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, Search, SlidersHorizontal, Sparkles, TriangleAlert, Upload, UserRoundSearch } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
+import { useTextParam, useViewParams } from '@/app/useViewParams';
 import { Button, IconButton } from '@/components/ui/Button';
 import { DateField } from '@/components/ui/DateField';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
@@ -19,11 +20,11 @@ import { FlagFilterSelect, FlagSummary } from '@/features/photos/PhotoFlags';
 import { AutoEditButton } from '@/features/photos/AutoEdit';
 import { CullDialog } from '@/features/photos/CullDialog';
 import { PhotoResults } from '@/features/photos/PhotoResults';
-import { parseEditFilter, parseFlagFilter } from '@/features/search/searchParams';
+import { parseEditFilter, parseFaceFilter, parseFlagFilter, parseSort } from '@/features/search/searchParams';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, formatThaiDate, isErrorCode, middleEllipsis, newRequestId } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { EditFilter, EventDetail, FlagFilter, SearchParams } from '@/lib/ipc/types';
+import type { EditFilter, EventDetail, FlagFilter, Id, SearchParams } from '@/lib/ipc/types';
 import { isJobActive, PHOTO_PAGE_SIZE, qk, useActiveJobs, useCapabilities, useEvent, type PhotoQuery } from '@/lib/queries';
 import { FILE_MANAGER } from '@/lib/platform';
 import { useFolderChooser } from '@/app/FolderChooser';
@@ -36,10 +37,12 @@ import { EventMoreMenu, RemoveFromLibrary } from './RemoveFromLibrary';
 
 type EventTab = 'photos' | 'people' | 'info' | 'history';
 
+const VIEW = { always: ['sort'], kept: ['person', 'face', 'ed', 'fl'], session: ['tab', 'pq'] } as const;
+
 /** S13 — รายละเอียดกิจกรรม: รูปและคนในงานเดียว พร้อมความเชื่อมโยงกับโฟลเดอร์จริง */
 export function EventDetailPage() {
   const { eventId = '' } = useParams();
-  const [params, setParams] = useSearchParams();
+  const [params, patchParams] = useViewParams(`event:${eventId}`, VIEW);
   const event = useEvent(eventId);
   const activeJobs = useActiveJobs();
   const capabilities = useCapabilities();
@@ -47,16 +50,6 @@ export function EventDetailPage() {
   useDocumentTitle(event.data?.title);
 
   const tab = (params.get('tab') as EventTab | null) ?? 'photos';
-  const setParam = (key: string, value: string | null) => patchParams({ [key]: value });
-  // เปลี่ยนหลายค่าใน URL ครั้งเดียว (เรียก setParam ติดกันหลายครั้งจะทับกัน เพราะทุกครั้งเริ่มจาก params ชุดเดิม)
-  const patchParams = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === null) next.delete(key);
-      else next.set(key, value);
-    }
-    setParams(next, { replace: true });
-  };
   // แต่งตามคน (DECISIONS ข้อ 32): เลือกคนในงาน → เปิดรูปแรกของเขาที่ยังไม่แต่งในหน้าแต่งภาพ (ค่า = คนที่จะแต่ง)
   const [autoEdit, setAutoEdit] = useState<string | null>(null);
   const [pickingCover, setPickingCover] = useState(false);
@@ -296,7 +289,7 @@ export function EventDetailPage() {
         label="ส่วนของกิจกรรม"
         testId="event-tab"
         value={tab}
-        onChange={(value) => setParam('tab', value === 'photos' ? null : value)}
+        onChange={(value) => patchParams({ tab: value === 'photos' ? null : value })}
         items={[
           { value: 'photos', label: 'รูปภาพ' },
           { value: 'people', label: `บุคคลที่พบ${data.people.length ? ` (${formatCount(data.people.length)})` : ''}` },
@@ -310,15 +303,12 @@ export function EventDetailPage() {
         <PhotosTab
           event={data}
           personId={params.get('person')}
-          onPersonChange={(id) => setParam('person', id)}
+          faceFilter={parseFaceFilter(params.get('face'))}
           editFilter={parseEditFilter(params.get('ed'))}
           flagFilter={parseFlagFilter(params.get('fl'))}
-          onFiltersChange={({ person, ed, fl }) =>
-            patchParams({
-              ...(person !== undefined && { person }),
-              ...(ed !== undefined && { ed: ed === 'any' ? null : ed }),
-              ...(fl !== undefined && { fl: fl === 'any' ? null : fl }),
-            })
+          sort={parseSort(params.get('sort'), 'taken_asc')}
+          onChange={({ person, face, ed, fl, sort }) =>
+            patchParams({ person, face: face === 'any' ? null : face, ed: ed === 'any' ? null : ed, fl: fl === 'any' ? null : fl, sort: sort === 'taken_asc' ? null : sort })
           }
           scanning={Boolean(job)}
           // เริ่มเมื่อ URL เปลี่ยนเป็นคนนั้น + "ยังไม่แต่ง" แล้วจริง (react-router เปลี่ยน URL แบบ transition ช้ากว่า state นี้)
@@ -332,9 +322,11 @@ export function EventDetailPage() {
       {tab === 'people' && (
         <PeopleTab
           event={data}
-          onShowPhotos={(id) => setParams(new URLSearchParams({ person: id }), { replace: true })}
+          search={params.get('pq') ?? ''}
+          onSearch={(pq) => patchParams({ pq })}
+          onShowPhotos={(id) => patchParams({ tab: null, person: id, face: null, ed: null, fl: null })}
           onEditPhotos={(id) => {
-            setParams(new URLSearchParams({ person: id, ed: 'unedited' }), { replace: true });
+            patchParams({ tab: null, person: id, face: null, ed: 'unedited', fl: null });
             setAutoEdit(id);
           }}
         />
@@ -350,26 +342,27 @@ export function EventDetailPage() {
 function PhotosTab({
   event,
   personId,
-  onPersonChange,
+  faceFilter,
   editFilter,
   flagFilter,
-  onFiltersChange,
+  sort,
+  onChange,
   scanning,
   autoEdit,
   onAutoEditHandled,
 }: {
   event: EventDetail;
   personId: string | null;
-  onPersonChange: (id: string | null) => void;
+  faceFilter: SearchParams['faceFilter'];
   editFilter: EditFilter;
   flagFilter: FlagFilter;
-  onFiltersChange: (patch: { person?: string | null; ed?: EditFilter; fl?: FlagFilter }) => void;
+  sort: SearchParams['sort'];
+  onChange: (patch: { person?: string | null; face?: SearchParams['faceFilter']; ed?: EditFilter; fl?: FlagFilter; sort?: SearchParams['sort'] }) => void;
   scanning: boolean;
   autoEdit: boolean;
   onAutoEditHandled: (opened: boolean) => void;
 }) {
-  const [faceFilter, setFaceFilter] = useState<SearchParams['faceFilter']>('any');
-  const [sort, setSort] = useState<SearchParams['sort']>('taken_asc');
+  const onPersonChange = (person: string | null) => onChange({ person });
   const [cullOpen, setCullOpen] = useState(false);
   // คน filter ที่มาจากหน้าบุคคลอาจยังไม่อยู่ในรายชื่อของงาน (เช่นถูกเอาออกแล้ว) ก็ยังแสดง chip ให้ล้างได้
   const selectedPerson = event.people.find((p) => p.person.id === personId)?.person ?? null;
@@ -389,6 +382,7 @@ function PhotosTab({
     [event.id, personId, faceFilter, sort, editFilter, flagFilter],
   );
   const filtered = Boolean(personId) || faceFilter !== 'any' || editFilter !== 'any' || flagFilter !== 'any';
+  const clearFilters = () => onChange({ person: null, face: 'any', ed: 'any', fl: 'any' });
   // ป้ายคนเป็นทางลัดของคนแรก ๆ (ปักหมุด/รูปมากขึ้นก่อน) ไม่เกินราวหนึ่งบรรทัด — ทุกคนในงานหาได้จากช่องค้นหาบุคคล
   const shownPeople = event.people.slice(0, PERSON_CHIP_LIMIT);
   const morePeople = event.people.length - shownPeople.length;
@@ -420,21 +414,27 @@ function PhotosTab({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2" data-testid="event-photo-filters">
-          <Select value={faceFilter} onChange={(e) => setFaceFilter(e.target.value as SearchParams['faceFilter'])} aria-label="กรองตามสถานะใบหน้า">
+          <Select value={faceFilter} onChange={(e) => onChange({ face: e.target.value as SearchParams['faceFilter'] })} aria-label="กรองตามสถานะใบหน้า">
             <option value="any">ทุกสถานะใบหน้า</option>
             <option value="has_faces">มีใบหน้าที่ระบุไว้</option>
             <option value="no_person">ยังไม่มีชื่อบุคคล</option>
           </Select>
-          <EditFilterSelect value={editFilter} onChange={(ed) => onFiltersChange({ ed })} />
-          <FlagFilterSelect value={flagFilter} onChange={(fl) => onFiltersChange({ fl })} />
+          <EditFilterSelect value={editFilter} onChange={(ed) => onChange({ ed })} />
+          <FlagFilterSelect value={flagFilter} onChange={(fl) => onChange({ fl })} />
+          {/* ตัวกรองจำไว้ข้ามการเข้าออก จึงต้องล้างได้ในที่เดียว ไม่ต้องไล่คืนทีละช่อง */}
+          {filtered && (
+            <Button variant="ghost" onClick={clearFilters} data-testid="event-clear-filters">
+              ล้างตัวกรอง
+            </Button>
+          )}
           <Button icon={<Sparkles className="size-4" aria-hidden />} onClick={() => setCullOpen(true)} data-testid="event-cull-open">
             AI ช่วยคัด
           </Button>
-          <CullDialog eventId={event.id} open={cullOpen} onOpenChange={setCullOpen} onShowPicked={() => onFiltersChange({ fl: 'picked' })} />
+          <CullDialog eventId={event.id} open={cullOpen} onOpenChange={setCullOpen} onShowPicked={() => onChange({ fl: 'picked' })} />
           <AutoEditButton key={event.id} eventId={event.id} />
           {/* การเรียงและขนาดภาพเป็นเรื่องการแสดงผล ไม่ใช่ตัวกรอง: ชิดขวาของแถว */}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Select value={sort} onChange={(e) => setSort(e.target.value as SearchParams['sort'])} aria-label="เรียงรูปตาม">
+            <Select value={sort} onChange={(e) => onChange({ sort: e.target.value as SearchParams['sort'] })} aria-label="เรียงรูปตาม">
               <option value="taken_asc">วันถ่าย เก่า → ใหม่</option>
               <option value="taken_desc">วันถ่าย ใหม่ → เก่า</option>
               <option value="filename">ชื่อไฟล์</option>
@@ -472,23 +472,14 @@ function PhotosTab({
               icon={<CircleCheck aria-hidden />}
               title={`แต่งรูป${flagFilter === 'any' ? '' : progressPhrase('any', flagFilter)}${selectedPerson ? `ของ ${selectedPerson.displayName} ` : ''}ในงานนี้ครบแล้ว`}
               description={`ไม่มีรูป${progressPhrase(editFilter, flagFilter)} — รูปที่แต่งแล้วมีป้าย “แต่งแล้ว” กำกับ`}
-              action={<Button onClick={() => onFiltersChange({ ed: 'any', fl: 'any' })}>ดูทุกรูป</Button>}
+              action={<Button onClick={() => onChange({ ed: 'any', fl: 'any' })}>ดูทุกรูป</Button>}
             />
           ) : filtered ? (
             <EmptyState
               icon={<UserRoundSearch aria-hidden />}
               title="ไม่มีรูปที่ตรงกับตัวกรองนี้ในงานนี้"
               description="ลองล้างตัวกรองเพื่อดูรูปทั้งหมดของกิจกรรม"
-              action={
-                <Button
-                  onClick={() => {
-                    setFaceFilter('any');
-                    onFiltersChange({ person: null, ed: 'any', fl: 'any' });
-                  }}
-                >
-                  ล้างตัวกรอง
-                </Button>
-              }
+              action={<Button onClick={clearFilters}>ล้างตัวกรอง</Button>}
             />
           ) : scanning ? (
             <LoadingBlock label="กำลังตรวจรายการไฟล์ในโฟลเดอร์ รูปจะปรากฏที่นี่เมื่อพบ…" />
@@ -541,9 +532,21 @@ function PersonChip({
   );
 }
 
-function PeopleTab({ event, onShowPhotos, onEditPhotos }: { event: EventDetail; onShowPhotos: (personId: string) => void; onEditPhotos: (personId: string) => void }) {
+function PeopleTab({
+  event,
+  search,
+  onSearch,
+  onShowPhotos,
+  onEditPhotos,
+}: {
+  event: EventDetail;
+  search: string;
+  onSearch: (text: string) => void;
+  onShowPhotos: (personId: string) => void;
+  onEditPhotos: (personId: string) => void;
+}) {
   const capabilities = useCapabilities();
-  const [text, setText] = useState('');
+  const [text, setText] = useTextParam(search, onSearch);
   const { term, options: shown, searching } = useEventPeopleSearch(event.people, text);
   // เลือกหลายคนเพื่อส่งออกแยกโฟลเดอร์ตามบุคคล: นับเฉพาะคนที่ยังแสดงอยู่ตามคำค้น
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
@@ -695,13 +698,22 @@ function PeopleTab({ event, onShowPhotos, onEditPhotos }: { event: EventDetail; 
   );
 }
 
+/** ข้อมูลกิจกรรมที่แก้ค้างไว้ยังไม่ได้บันทึก (จำจนปิดแอป) · ใช้ได้เฉพาะกับข้อมูลรุ่นที่แก้จากมัน */
+const infoDrafts = new Map<Id, { version: number; title: string; eventDate: string; notes: string }>();
+
 function InfoTab({ event }: { event: EventDetail }) {
   const qc = useQueryClient();
-  const [title, setTitle] = useState(event.title);
-  const [eventDate, setEventDate] = useState(event.eventDate ?? '');
-  const [notes, setNotes] = useState(event.notes);
+  const stored = infoDrafts.get(event.id);
+  const draft = stored?.version === event.recordVersion ? stored : undefined;
+  const [title, setTitle] = useState(draft?.title ?? event.title);
+  const [eventDate, setEventDate] = useState(draft?.eventDate ?? event.eventDate ?? '');
+  const [notes, setNotes] = useState(draft?.notes ?? event.notes);
   const [touched, setTouched] = useState(false);
   const dirty = title !== event.title || eventDate !== (event.eventDate ?? '') || notes !== event.notes;
+  useEffect(() => {
+    if (dirty) infoDrafts.set(event.id, { version: event.recordVersion, title, eventDate, notes });
+    else infoDrafts.delete(event.id);
+  }, [dirty, event.id, event.recordVersion, title, eventDate, notes]);
   const titleError = touched && !title.trim() ? 'กรุณากรอกชื่อกิจกรรม' : null;
 
   const save = useMutation({
