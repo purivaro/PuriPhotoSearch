@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Ban, Check, Download, Eye, Flag, Sparkles, Trash2 } from 'lucide-react';
+import { Ban, Check, Columns2, Download, Eye, Flag, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
 import { ErrorState, InlineNotice, LoadingBlock, ProgressBar, Spinner } from '@/components/ui/Feedback';
+import { Select, Tabs } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
-import { grouped, toggled, withChanges } from './cullLogic';
+import { CullCompare } from './CullCompare';
+import { grouped, setIndex, setsOf, toggled, withChanges } from './cullLogic';
 import type { CullPreview, CullStatus, Id } from '@/lib/ipc/types';
 import { isJobActive, qk } from '@/lib/queries';
+import { useSettings, type CullView } from '@/stores/settings';
 
 /** ระดับการคัด 1–5 (DECISIONS ข้อ 37) — ค่าตั้งต้น 2 เก็บใกล้กับที่หลวงพี่คัดเองที่สุด */
 export const CULL_LEVELS = [
@@ -128,14 +131,17 @@ export function CullDialog({ eventId, open, onOpenChange, onShowPicked }: CullDi
 
   const s = status.data;
   const p = preview.data;
+  const view = useSettings((st) => st.cullView);
+  // รูปใหญ่ใช้พื้นที่ทั้งหน้าต่าง — เฉพาะเมื่อมีผลให้ดูแล้ว
+  const wide = view === 'compare' && ready && Boolean(p);
   return (
     <>
       <Dialog
         open={open}
         onOpenChange={onOpenChange}
-        size="xl"
+        size={wide ? 'full' : 'xl'}
         title="AI ช่วยคัดภาพ"
-        description="ดูความคมและหารูปที่ถ่ายซ้ำในงานนี้ แล้วเลือกรูปที่ดีที่สุดของแต่ละช่วงให้ — ทำในเครื่อง ไม่ส่งรูปออกไปไหน รูปที่คัดเองแล้วไม่ถูกแตะ และไม่มีไฟล์ถูกลบหรือย้าย"
+        description={wide ? undefined : "ดูความคมและหารูปที่ถ่ายซ้ำในงานนี้ แล้วเลือกรูปที่ดีที่สุดของแต่ละช่วงให้ — ทำในเครื่อง ไม่ส่งรูปออกไปไหน รูปที่คัดเองแล้วไม่ถูกแตะ และไม่มีไฟล์ถูกลบหรือย้าย"}
         footer={
           <>
             {s && s.aiFlagged > 0 && (
@@ -259,17 +265,94 @@ interface CullResultProps {
 
 function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onToggle }: CullResultProps) {
   const [shown, setShown] = useState(MAX_GROUPS);
+  const view = useSettings((st) => st.cullView);
+  const setView = useSettings((st) => st.setCullView);
   const counts = preview.levels.find((l) => l.level === preview.level);
   const total = preview.decisions.length;
   // ตัวเลขสรุปรวมที่กดเปลี่ยนเอง · เลขบนปุ่มระดับเป็นของ AI ล้วน
   const { keep, changed } = useMemo(() => withChanges(preview.decisions, changes), [preview.decisions, changes]);
   const rejected = total - keep;
   const { groups, blurry } = useMemo(() => grouped(preview.decisions), [preview.decisions]);
+  const sets = useMemo(() => setsOf({ groups, blurry }), [groups, blurry]);
+  // ชุดที่ดูอยู่ในมุมมองเทียบ จำด้วยรูป ไม่ใช่ลำดับ: เลื่อนระดับแล้วชุดเปลี่ยนจำนวน ยังอยู่ที่รูปเดิม
+  const [at, setAt] = useState<Id | null>(null);
+  const last = useRef(0);
+  const index = setIndex(sets, at, last.current);
+  useEffect(() => {
+    last.current = index;
+  }, [index]);
   const current = CULL_LEVELS.find((l) => l.level === level);
+
+  const tabs = (
+    <Tabs<CullView>
+      variant="pill"
+      label="มุมมอง"
+      testId="cull-view"
+      value={view}
+      onChange={setView}
+      items={[
+        { value: 'overview', label: 'ภาพรวม' },
+        { value: 'compare', label: 'เทียบรูปใหญ่' },
+      ]}
+    />
+  );
+  const summary = (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-sunken px-4 py-3 text-[14px]" data-testid="cull-summary" aria-live="polite">
+      <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+        <Flag className="size-4 text-ok" fill="currentColor" aria-hidden />
+        เก็บ {formatCount(keep)} รูป
+      </span>
+      <span className="inline-flex items-center gap-1.5 text-ink">
+        <Ban className="size-4" aria-hidden />
+        ไม่เอา {formatCount(rejected)} รูป
+        <span className="text-muted">
+          (AI: ซ้ำ {formatCount(counts?.duplicates ?? 0)}
+          {counts && counts.eyesShut > 0 ? ` · ตาหลับ ${formatCount(counts.eyesShut)}` : ''} · เบลอ {formatCount(counts?.blurry ?? 0)})
+        </span>
+      </span>
+      {changed > 0 && (
+        <span className="text-action" data-testid="cull-changed">
+          เปลี่ยนเอง {formatCount(changed)} รูป
+        </span>
+      )}
+      {userFlagged > 0 && <span className="text-muted">รูปที่คัดเองแล้ว {formatCount(userFlagged)} รูป AI ไม่แตะ</span>}
+      {preview.unmeasured > 0 && <span className="text-warn">ยังดูไม่ได้ {formatCount(preview.unmeasured)} รูป (ไม่ถูกคัด)</span>}
+    </div>
+  );
+  const nothing = total > 0 && sets.length === 0 && (
+    <InlineNotice tone="info">ไม่พบรูปซ้ำหรือรูปที่เบลอในระดับนี้ — AI จะเลือกไว้ทุกรูปที่ยังไม่ได้คัด ลองเลื่อนไปทาง “เข้ม” ถ้าอยากได้รูปน้อยลง</InlineNotice>
+  );
+
+  if (view === 'compare') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {tabs}
+          <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+            ระดับการคัด
+            <span className="w-52">
+              <Select value={level} onChange={(e) => onLevel(Number(e.target.value))} data-testid="cull-level-select">
+                {CULL_LEVELS.map((l) => (
+                  <option key={l.level} value={l.level}>
+                    {l.label} (เก็บ {formatCount(preview.levels.find((x) => x.level === l.level)?.keep ?? 0)})
+                  </option>
+                ))}
+              </Select>
+            </span>
+          </label>
+          <div className="ml-auto">{summary}</div>
+        </div>
+        {notice}
+        {nothing}
+        {sets.length > 0 && <CullCompare sets={sets} index={index} onGo={setAt} changes={changes} onToggle={onToggle} />}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">
       {notice}
+      <div className="self-start">{tabs}</div>
       <fieldset>
         <legend className="mb-2 text-sm font-semibold text-ink">ระดับการคัด</legend>
         <div role="radiogroup" aria-label="ระดับการคัด" className="grid grid-cols-5 gap-1.5" data-testid="cull-levels">
@@ -307,27 +390,7 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
         {current && <p className="mt-1 text-[13px] text-muted">{current.hint}</p>}
       </fieldset>
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-sunken px-4 py-3 text-[14px]" data-testid="cull-summary" aria-live="polite">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-          <Flag className="size-4 text-ok" fill="currentColor" aria-hidden />
-          เก็บ {formatCount(keep)} รูป
-        </span>
-        <span className="inline-flex items-center gap-1.5 text-ink">
-          <Ban className="size-4" aria-hidden />
-          ไม่เอา {formatCount(rejected)} รูป
-          <span className="text-muted">
-            (AI: ซ้ำ {formatCount(counts?.duplicates ?? 0)}
-            {counts && counts.eyesShut > 0 ? ` · ตาหลับ ${formatCount(counts.eyesShut)}` : ''} · เบลอ {formatCount(counts?.blurry ?? 0)})
-          </span>
-        </span>
-        {changed > 0 && (
-          <span className="text-action" data-testid="cull-changed">
-            เปลี่ยนเอง {formatCount(changed)} รูป
-          </span>
-        )}
-        {userFlagged > 0 && <span className="text-muted">รูปที่คัดเองแล้ว {formatCount(userFlagged)} รูป AI ไม่แตะ</span>}
-        {preview.unmeasured > 0 && <span className="text-warn">ยังดูไม่ได้ {formatCount(preview.unmeasured)} รูป (ไม่ถูกคัด)</span>}
-      </div>
+      {summary}
 
       {groups.length > 0 && (
         <section>
@@ -335,11 +398,24 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
           <p className="mb-2 text-[13px] text-muted">กดที่รูปเพื่อเปลี่ยนได้ เก็บหลายใบก็ได้</p>
           <ul className="flex flex-col gap-2" data-testid="cull-groups">
             {groups.slice(0, shown).map((g) => (
-              <li key={g.keep} className="flex gap-1.5 overflow-x-auto scroll-thin pb-1">
+              <li key={g.keep} className="flex items-center gap-1.5 overflow-x-auto scroll-thin pb-1">
                 <Thumb id={g.keep} ai changes={changes} onToggle={onToggle} />
                 {g.others.map((o) => (
                   <Thumb key={o.id} id={o.id} ai={false} eyesShut={o.eyesShut} changes={changes} onToggle={onToggle} />
                 ))}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0"
+                  icon={<Columns2 className="size-4" aria-hidden />}
+                  onClick={() => {
+                    setAt(g.keep);
+                    setView('compare');
+                  }}
+                  data-testid="cull-group-compare"
+                >
+                  ดูใหญ่
+                </Button>
               </li>
             ))}
           </ul>
@@ -360,9 +436,7 @@ function CullResult({ notice, preview, level, onLevel, userFlagged, changes, onT
           </div>
         </section>
       )}
-      {total > 0 && groups.length === 0 && blurry.length === 0 && (
-        <InlineNotice tone="info">ไม่พบรูปซ้ำหรือรูปที่เบลอในระดับนี้ — AI จะเลือกไว้ทุกรูปที่ยังไม่ได้คัด ลองเลื่อนไปทาง “เข้ม” ถ้าอยากได้รูปน้อยลง</InlineNotice>
-      )}
+      {nothing}
     </div>
   );
 }

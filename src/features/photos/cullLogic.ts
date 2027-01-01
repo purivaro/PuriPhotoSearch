@@ -37,3 +37,40 @@ export function grouped(decisions: CullDecision[]) {
     .sort((a, b) => (order.get(a.keep) ?? 0) - (order.get(b.keep) ?? 0));
   return { groups, blurry };
 }
+
+/** รูปหนึ่งใบในชุดของมุมมองเทียบ · `ai` = AI เสนอให้เก็บ */
+export interface CullPhoto {
+  id: Id;
+  ai: boolean;
+  eyesShut: boolean;
+}
+
+export interface CullSet {
+  /** similar = ช่วงที่ถ่ายซ้ำ (ใบแรกคือใบที่ AI เก็บ) · blurry = รูปที่เบลอทั้งงาน */
+  kind: 'similar' | 'blurry';
+  photos: CullPhoto[];
+}
+
+/** ทุกชุดที่ต้องดูทีละชุดในมุมมองเทียบ: ช่วงที่ถ่ายซ้ำตามเวลา แล้วปิดท้ายด้วยรูปที่เบลอ */
+export function setsOf({ groups, blurry }: ReturnType<typeof grouped>): CullSet[] {
+  const sets: CullSet[] = groups.map((g) => ({
+    kind: 'similar',
+    photos: [{ id: g.keep, ai: true, eyesShut: false }, ...g.others.map((o) => ({ ...o, ai: false }))],
+  }));
+  if (blurry.length > 0) sets.push({ kind: 'blurry', photos: blurry.map((id) => ({ id, ai: false, eyesShut: false })) });
+  return sets;
+}
+
+/** ชุดที่มีรูป `at` — เปลี่ยนระดับแล้วรูปนั้นไม่อยู่ในชุดไหน ให้อยู่ใกล้ตำแหน่งเดิม (`last`) ไม่กลับไปเริ่มใหม่ */
+export function setIndex(sets: CullSet[], at: Id | null, last: number): number {
+  const found = at === null ? -1 : sets.findIndex((s) => s.photos.some((p) => p.id === at));
+  return found >= 0 ? found : Math.max(0, Math.min(last, sets.length - 1));
+}
+
+/** จำนวนรูปใหญ่ที่เห็นพร้อมกัน: เท่าที่เรียงได้โดยไม่เล็กลงกว่าความสูงของพื้นที่ อย่างน้อย 2 ไม่เกิน 4 (`aspect` = กว้าง ÷ สูง) */
+export function columnsFor(width: number, height: number, aspect: number, count: number): number {
+  if (count <= 1 || width <= 0 || height <= 0) return 1;
+  // ยอมให้รูปเตี้ยลงได้เล็กน้อยเพื่อให้เห็นเพิ่มอีกใบ
+  const fit = Math.floor(width / (height * aspect) + 0.3);
+  return Math.min(count, Math.max(2, Math.min(4, fit)));
+}

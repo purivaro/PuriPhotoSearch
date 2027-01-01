@@ -12,13 +12,13 @@ interface DialogProps {
   description?: ReactNode;
   children?: ReactNode;
   footer?: ReactNode;
-  /** ความกว้างสูงสุด */
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  /** ความกว้างสูงสุด · full = เกือบเต็มหน้าต่างทั้งกว้างและสูง (เนื้อหาใช้ความสูงที่เหลือได้ด้วย flex-1) */
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   /** กันปิดด้วยการคลิกนอกกล่อง/Esc ระหว่างที่มีงานค้าง */
   dismissible?: boolean;
 }
 
-const WIDTH = { sm: 'max-w-[420px]', md: 'max-w-[540px]', lg: 'max-w-[720px]', xl: 'max-w-[920px]' };
+const WIDTH = { sm: 'max-w-[420px]', md: 'max-w-[540px]', lg: 'max-w-[720px]', xl: 'max-w-[920px]', full: 'h-[calc(100vh-32px)] max-h-none w-[calc(100vw-32px)]' };
 
 export function Dialog({ open, onOpenChange, title, description, children, footer, size = 'md', dismissible = true }: DialogProps) {
   const contentRef = useRef<HTMLDivElement>(null);
@@ -65,7 +65,7 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
               </RadixDialog.Close>
             )}
           </div>
-          {children !== undefined && <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pb-5"><WithoutHelpLinks>{children}</WithoutHelpLinks></div>}
+          {children !== undefined && <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pb-5', size === 'full' && 'flex flex-col')}><WithoutHelpLinks>{children}</WithoutHelpLinks></div>}
           {footer && <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-line px-6 py-4">{footer}</div>}
         </RadixDialog.Content>
       </RadixDialog.Portal>
