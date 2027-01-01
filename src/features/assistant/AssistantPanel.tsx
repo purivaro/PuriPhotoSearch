@@ -75,7 +75,7 @@ export function AssistantPanel() {
 
   return (
     <aside aria-label="ผู้ช่วย AI" className="flex h-full w-[420px] shrink-0 flex-col border-l border-line bg-surface" data-testid="assistant-panel">
-      <div data-tauri-drag-region className="flex shrink-0 items-center gap-2 border-b border-line px-4 pt-3 pb-2.5">
+      <div data-tauri-drag-region="deep" className="flex shrink-0 items-center gap-2 border-b border-line px-4 pt-3 pb-2.5">
         <Sparkles className="size-5 text-action" aria-hidden />
         <h2 className="flex-1 text-[15px] font-bold text-ink">ผู้ช่วย AI</h2>
         <IconButton label="เริ่มคุยใหม่" size="sm" onClick={clear} disabled={messages.length === 0} data-testid="assistant-new">

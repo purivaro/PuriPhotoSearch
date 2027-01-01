@@ -277,7 +277,7 @@ export function PhotoViewer() {
 
   return (
     <div role="dialog" aria-modal="false" aria-label="ตัวดูภาพ" data-testid="photo-viewer" className="anim-fade absolute inset-0 z-30 flex flex-col bg-canvas">
-      <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-surface px-4 py-2">
+      <div data-tauri-drag-region="deep" className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-surface px-4 py-2">
         <Button size="sm" icon={<ArrowLeft className="size-4" aria-hidden />} onClick={close} data-testid="viewer-close">
           {viewer.session.current.originLabel}
         </Button>
@@ -331,7 +331,7 @@ export function PhotoViewer() {
           </IconButton>
         </div>
 
-        <div data-tauri-drag-region className="min-w-2 flex-1" />
+        <div className="min-w-2 flex-1" />
 
         <button
           type="button"

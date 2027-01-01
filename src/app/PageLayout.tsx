@@ -15,6 +15,12 @@ import { isMac, MOD_KEY } from '@/lib/platform';
 const scrollMemory = new Map<string, number>();
 
 /**
+ * แถบบนของหน้าที่กว้างเต็มพื้นที่เลื่อน แม้เนื้อหาจะกว้างไม่เกิน 1520px: จอกว้างจับลากหน้าต่างได้ตลอดแนว
+ * (50cqw = ครึ่งความกว้างของพื้นที่เลื่อนใน `Page`, 50% = ครึ่งความกว้างของคอลัมน์เนื้อหา)
+ */
+export const FULL_WIDTH_BAR = 'mx-[calc(50%-50cqw)] px-[calc(50cqw-50%)]';
+
+/**
  * โครงของหนึ่งหน้า: คอลัมน์เนื้อหาที่เลื่อนได้ + แผงด้านขวา (ถ้ามี)
  * จำตำแหน่งเลื่อนต่อ history entry แล้วคืนให้เมื่อย้อนกลับมา
  */
@@ -54,8 +60,8 @@ export function Page({ children, aside, className }: { children: ReactNode; asid
 
   return (
     <div className="flex h-full min-w-0">
-      <div ref={scrollRef} data-page-scroll className="scroll-thin min-w-0 flex-1 overflow-y-auto">
-        <div ref={contentRef} className={cn('mx-auto w-full max-w-[1520px] px-7 pt-1 pb-10', className)}>
+      <div ref={scrollRef} data-page-scroll className="scroll-thin @container/page min-w-0 flex-1 overflow-y-auto">
+        <div ref={contentRef} className={cn('mx-auto w-full max-w-[1520px] px-7 pb-10', className)}>
           {children}
         </div>
       </div>
@@ -182,12 +188,16 @@ interface PageHeaderProps {
   hideBack?: boolean;
 }
 
-/** แถบบนของหน้า: ชื่อหน้าชัด + ค้นหา/เพิ่มโฟลเดอร์/สถานะงาน/ผู้ช่วย AI; พื้นที่ว่างลากหน้าต่างได้ */
+/** แถบบนของหน้า: ชื่อหน้าชัด + ค้นหา/เพิ่มโฟลเดอร์/สถานะงาน/ผู้ช่วย AI; ลากหน้าต่างได้ทั้งแถบ ยกเว้นบนปุ่มและลิงก์ (`deep`) */
 export function PageHeader({ title, subtitle, breadcrumb, actions, hideAddFolder, hideBack }: PageHeaderProps) {
   return (
-    <header data-tauri-drag-region className="@container/header sticky top-0 z-20 -mx-7 mb-5 flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 bg-canvas/95 px-7 pt-4 pb-3 backdrop-blur-sm">
+    <header
+      data-tauri-drag-region="deep"
+      data-testid="page-header"
+      className={cn('@container/header sticky top-0 z-20 mb-5 flex min-h-[76px] flex-wrap items-center gap-x-4 gap-y-2 bg-canvas/95 pt-5 pb-3 backdrop-blur-sm', FULL_WIDTH_BAR)}
+    >
       {!hideBack && <BackButton />}
-      <div data-tauri-drag-region className="min-w-[220px] flex-1">
+      <div className="min-w-[220px] flex-1">
         {breadcrumb && breadcrumb.length > 0 && (
           <nav aria-label="ตำแหน่งหน้า" className="flex items-center gap-1.5 text-[15px] text-muted">
             {breadcrumb.map((crumb, index) => (

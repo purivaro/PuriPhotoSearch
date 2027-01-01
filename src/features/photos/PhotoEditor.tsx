@@ -626,10 +626,10 @@ export function PhotoEditor({
 
   return (
     <div role="dialog" aria-modal="true" aria-label="แต่งภาพ" data-state="open" data-testid="photo-editor" className="anim-fade absolute inset-0 z-40 flex flex-col bg-canvas">
-      <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2">
+      <div data-tauri-drag-region="deep" className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2">
         <h2 className="sr-only">แต่งภาพ</h2>
         {/* ชื่อไฟล์ยาวถูกตัดท้ายก่อน ไม่ดันปุ่มตกไปบรรทัดที่สอง */}
-        <div data-tauri-drag-region className="flex min-w-0 flex-1 basis-80 items-center gap-x-3">
+        <div className="flex min-w-0 flex-1 basis-80 items-center gap-x-3">
           <Button size="sm" icon={<ArrowLeft className="size-4" aria-hidden />} disabled={save.isPending} onClick={() => void leave(onExit)} title="บันทึกรูปนี้แล้วกลับไปหน้าที่มา" data-testid="editor-exit">
             {originLabel}
           </Button>

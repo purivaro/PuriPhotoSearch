@@ -47,7 +47,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
     >
       {/* แถบบนลากหน้าต่างได้ และเว้นที่ให้ปุ่มไฟจราจรของ macOS */}
       <div data-tauri-drag-region className={cn('shrink-0', isTauri && isMac ? 'h-11' : 'h-4')} />
-      <div data-tauri-drag-region className={cn('flex shrink-0 items-center pb-5', collapsed ? 'justify-center px-2' : 'justify-between pr-2 pl-5')}>
+      <div data-tauri-drag-region="deep" className={cn('flex shrink-0 items-center pb-5', collapsed ? 'justify-center px-2' : 'justify-between pr-2 pl-5')}>
         <Wordmark compact={collapsed} />
         {!collapsed && (
           <button

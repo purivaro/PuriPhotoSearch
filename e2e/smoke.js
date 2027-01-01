@@ -158,6 +158,15 @@
     await click(tid('import-commit'), 'ยืนยันเพิ่มกิจกรรม');
     await waitFor(() => location.hash.startsWith('#/events'), 'ไปหน้ากิจกรรมหลังเพิ่มหลายงาน');
     await waitFor(() => tids('event-card').length === 4, 'การ์ดกิจกรรมสี่ใบ');
+    // ลากหน้าต่างได้ทั้งแถบบน: แถบกว้างเต็มพื้นที่เนื้อหา และนับรวมตัวหนังสือชื่อหน้า (DECISIONS ข้อ 83)
+    {
+      const bar = (await see('page-header')).getBoundingClientRect();
+      const area = document.querySelector('[data-page-scroll]');
+      const left = area.getBoundingClientRect().left;
+      expect(Math.abs(bar.left - left) < 1 && Math.abs(bar.width - area.clientWidth) < 1 && area.scrollWidth <= area.clientWidth, `แถบบนเต็มความกว้าง (${bar.left} กว้าง ${bar.width} จาก ${left} กว้าง ${area.clientWidth})`);
+      const title = tid('page-header').querySelector('h1');
+      expect(title.closest('[data-tauri-drag-region]')?.getAttribute('data-tauri-drag-region') === 'deep', 'จับที่ชื่อหน้าแล้วลากหน้าต่างได้');
+    }
     await jobsIdle();
     const events = await rpc('list_events');
     expect(events.some((e) => e.title === 'จุดประทีป ๒๕๖๙'), 'ชื่อที่แก้ถูกใช้');

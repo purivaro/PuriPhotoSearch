@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { FolderPlus, HardDrive, Pin, ScanFace, ScanSearch, Users } from 'lucide-react';
-import { AddFolderButton, JobIndicator, Page, SearchTrigger, SectionTitle, useDocumentTitle } from '@/app/PageLayout';
+import { AddFolderButton, FULL_WIDTH_BAR, JobIndicator, Page, SearchTrigger, SectionTitle, useDocumentTitle } from '@/app/PageLayout';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
 import { AssistantButton } from '@/features/assistant/AssistantButton';
@@ -13,6 +13,7 @@ import { JobStrip } from '@/features/jobs/JobCard';
 import { PERSON_GRID, PersonCard } from '@/features/people/PersonCard';
 import { PersonQuickViewHost, useQuickView } from '@/features/people/PersonQuickView';
 import { useTogglePin } from '@/features/people/usePersonActions';
+import { cn } from '@/lib/cn';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { EventSummary, HomePeople } from '@/lib/ipc/types';
@@ -32,8 +33,11 @@ export function HomePage() {
 
   return (
     <Page aside={<PersonQuickViewHost personId={quickView.personId} onClose={quickView.close} restoreFocus={quickView.restoreFocus} />}>
-      <header data-tauri-drag-region className="flex flex-wrap items-start justify-between gap-4 pt-6 pb-4">
-        <h1 data-tauri-drag-region className="text-[34px] leading-tight font-extrabold tracking-tight text-ink">
+      <header
+        data-tauri-drag-region="deep"
+        className={cn('sticky top-0 z-20 flex flex-wrap items-start justify-between gap-4 bg-canvas/95 pt-7 pb-4 backdrop-blur-sm', FULL_WIDTH_BAR)}
+      >
+        <h1 className="text-[34px] leading-tight font-extrabold tracking-tight text-ink">
           คลังภาพของคุณ
         </h1>
         <div className="flex flex-col items-end gap-1.5">
