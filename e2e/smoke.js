@@ -43,9 +43,16 @@
   const waitFor = async (fn, what, timeout = 20000) => {
     const end = Date.now() + timeout;
     for (;;) {
-      const v = await fn();
+      // หน้าใหม่ยังวาดไม่เสร็จ = ยังไม่มี element ให้อ่าน: นับว่ายังไม่พร้อมแล้วรอต่อ ครบเวลาแล้วยังล้มพร้อมเหตุ
+      let v = null;
+      let why = '';
+      try {
+        v = await fn();
+      } catch (e) {
+        why = ` (${e?.message ?? e})`;
+      }
       if (v) return v;
-      if (Date.now() > end) throw new Error(`รอไม่สำเร็จ: ${what}`);
+      if (Date.now() > end) throw new Error(`รอไม่สำเร็จ: ${what}${why}`);
       await sleep(50);
     }
   };
