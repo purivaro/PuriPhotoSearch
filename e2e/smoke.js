@@ -761,7 +761,7 @@
     await click(await see('viewer-toggle-faces'), 'ปิดการแสดงใบหน้า');
     await waitFor(() => tid('viewer-toggle-faces').getAttribute('aria-checked') === 'false' && !tid('face-box'), 'ไม่แสดงใบหน้า');
     await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
-    await click(await see('photo-view-grid'), 'กลับเป็นตาราง');
+    await click(await see('photo-large-grid'), 'กลับเป็นตารางจากในมุมมองรูปใหญ่');
     await click(tid('photo-card-open', (await waitFor(() => tids('photo-card').length === 2 && tids('photo-card')))[0]), 'เปิดอีกรูป');
     expect((await see('viewer-toggle-faces')).getAttribute('aria-checked') === 'false', 'เปิดอีกรูปแล้วยังปิดอยู่');
     await stage('photo-large');
@@ -1377,8 +1377,19 @@
     await waitFor(async () => (await rpc('get_photo_details', { photoId: rejectedId })).flag === 'reject', 'กด X แล้วบันทึกว่าไม่เอา');
     expect((await rpc('get_photo_details', { photoId: pickedId })).flag === 'pick', 'กด P แล้วบันทึกว่าเลือก');
     await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
-    location.hash = `#/events/${ai.id}?fl=picked`;
-    await waitFor(() => tids('photo-card').length === 1 && photoCard('IMG_0250.jpg'), 'กรองเฉพาะที่เลือกไว้');
+    // ตัวกรองการคัดจำไว้ต่อกิจกรรม: ออกไปหน้าอื่นแล้วเข้ามาใหม่ยังเป็น "เลือกไว้" (DECISIONS ข้อ 84)
+    const chooseFlag = (value) => {
+      const box = document.querySelector('select[aria-label="กรองตามการคัด"]');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(box, value);
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    await waitFor(() => !tid('photo-viewer'), 'ตัวดูภาพปิดแล้ว');
+    chooseFlag('picked');
+    await waitFor(() => location.hash.includes('fl=picked'), 'ตัวกรองอยู่ใน URL');
+    location.hash = '#/events';
+    await waitFor(() => !tid('event-photo-filters'), 'ออกจากหน้ากิจกรรม');
+    location.hash = `#/events/${ai.id}`;
+    await waitFor(() => location.hash.includes('fl=picked') && tids('photo-card').length === 1 && photoCard('IMG_0250.jpg'), 'เข้ามาใหม่ยังกรองเฉพาะที่เลือกไว้');
     expect(tid('photo-card-flag', photoCard('IMG_0250.jpg'))?.dataset.flag === 'pick', 'ป้าย "เลือก" บนภาพย่อ');
     const flags = await see('flag-summary');
     expect(text(flags).includes('เลือกไว้ 1') && text(flags).includes('ไม่เอา 1'), `สรุปการคัด (ได้ "${text(flags)}")`);
@@ -1388,6 +1399,8 @@
     await click(await see('flag-menu-clear'), 'ล้างการคัด');
     await waitFor(() => tids('photo-card').length === 0, 'ล้างแล้วหลุดจากรายการที่เลือกไว้');
     expect((await rpc('get_photo_details', { photoId: pickedId })).flag === null, 'ล้างการคัดแล้ว');
+    chooseFlag('any');
+    await waitFor(() => !location.hash.includes('fl='), 'กลับเป็นทุกการคัด');
     await stage('pick-reject');
 
     // ── AI ช่วยคัดภาพ (DECISIONS ข้อ 37): วัดรูปในงานเบื้องหลัง → ระดับการคัด → ใช้ผล → ป้าย AI · ไม่แตะรูปที่คัดเอง → ล้างการคัดของ AI

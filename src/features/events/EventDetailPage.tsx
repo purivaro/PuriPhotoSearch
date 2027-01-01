@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { Check, CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, Search, SlidersHorizontal, Sparkles, TriangleAlert, Upload, UserRoundSearch } from 'lucide-react';
+import { useViewerOpen } from '@/app/navigation';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { Button, IconButton } from '@/components/ui/Button';
 import { DateField } from '@/components/ui/DateField';
@@ -31,6 +32,7 @@ import { CoverPickerDialog } from './CoverPicker';
 import { EventCover } from './EventCard';
 import { EventPersonSelect, useEventPeopleSearch } from './EventPersonSelect';
 import { EventTagsButton, TagPill } from './EventTags';
+import { rememberedFlag, rememberFlag } from './rememberedFlag';
 import { RelinkDialog } from './RelinkDialog';
 import { EventMoreMenu, RemoveFromLibrary } from './RemoveFromLibrary';
 
@@ -57,6 +59,13 @@ export function EventDetailPage() {
     }
     setParams(next, { replace: true });
   };
+  // เข้ามาที่กิจกรรมโดยลิงก์ไม่ได้ระบุตัวกรอง = ใช้การคัดที่เลือกไว้ครั้งก่อนของงานนี้ (ครั้งเดียวตอนเข้า · ใส่ลง URL เหมือนเลือกเอง)
+  const viewerOpen = useViewerOpen();
+  const entered = useRef<string | null>(null);
+  const restoredFlag = entered.current !== eventId && !viewerOpen && !['fl', 'ed', 'person'].some((key) => params.has(key)) ? rememberedFlag(eventId) : 'any';
+  useEffect(() => {
+    entered.current = eventId;
+  }, [eventId]);
   // แต่งตามคน (DECISIONS ข้อ 32): เลือกคนในงาน → เปิดรูปแรกของเขาที่ยังไม่แต่งในหน้าแต่งภาพ (ค่า = คนที่จะแต่ง)
   const [autoEdit, setAutoEdit] = useState<string | null>(null);
   const [pickingCover, setPickingCover] = useState(false);
@@ -102,6 +111,11 @@ export function EventDetailPage() {
     onError: (error) => toast.error(errorMessage(error)),
   });
 
+  if (restoredFlag !== 'any') {
+    const next = new URLSearchParams(params);
+    next.set('fl', restoredFlag);
+    return <Navigate to={{ pathname: `/events/${eventId}`, search: next.toString() }} replace />;
+  }
   if (event.isPending) {
     return (
       <Page>
@@ -313,13 +327,14 @@ export function EventDetailPage() {
           onPersonChange={(id) => setParam('person', id)}
           editFilter={parseEditFilter(params.get('ed'))}
           flagFilter={parseFlagFilter(params.get('fl'))}
-          onFiltersChange={({ person, ed, fl }) =>
+          onFiltersChange={({ person, ed, fl }) => {
+            if (fl !== undefined) rememberFlag(data.id, fl);
             patchParams({
               ...(person !== undefined && { person }),
               ...(ed !== undefined && { ed: ed === 'any' ? null : ed }),
               ...(fl !== undefined && { fl: fl === 'any' ? null : fl }),
-            })
-          }
+            });
+          }}
           scanning={Boolean(job)}
           // เริ่มเมื่อ URL เปลี่ยนเป็นคนนั้น + "ยังไม่แต่ง" แล้วจริง (react-router เปลี่ยน URL แบบ transition ช้ากว่า state นี้)
           autoEdit={autoEdit !== null && autoEdit === params.get('person') && params.get('ed') === 'unedited'}

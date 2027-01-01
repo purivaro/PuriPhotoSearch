@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Ban, Check, ChevronLeft, ChevronRight, Flag, Maximize2, SlidersHorizontal } from 'lucide-react';
+import { Ban, Check, ChevronLeft, ChevronRight, Flag, LayoutGrid, Maximize2, SlidersHorizontal } from 'lucide-react';
 import { useViewerOpen } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
 import { formatCount } from '@/lib/format';
 import { assetUrl } from '@/lib/ipc/client';
 import type { Id, PhotoFlag, PhotoResult } from '@/lib/ipc/types';
+import { useSettings } from '@/stores/settings';
 import { currentIndex } from './largeLogic';
 import { aiFlagReason, FlagBadge, flagForKey, useSetPhotoFlags } from './PhotoFlags';
 import { PhotoThumb } from './PhotoThumb';
-import { isSelected, selectionCount, selectRange, toggle, type Selection } from './selection';
+import { EMPTY_SELECTION, isSelected, selectionCount, selectRange, toggle, type Selection } from './selection';
 import { useWheelSideways } from './useWheelSideways';
 import { isTypingTarget, overlayOpen } from './viewerKeys';
 
@@ -36,7 +37,7 @@ interface PhotoLargeProps {
 
 /**
  * มุมมองรูปใหญ่ของรายการรูป: รูปที่ดูอยู่เต็มพื้นที่ ภาพย่อของทุกรูปเรียงอยู่ข้างล่าง
- * ← → เปลี่ยนรูป · P / X / U คัด (แล้วไปรูปถัดไปเอง แบบเดียวกับตัวดูภาพ) · กดที่รูปเพื่อเปิดตัวดูภาพเต็ม
+ * ← → เปลี่ยนรูป · P / X / U คัด (แล้วไปรูปถัดไปเอง แบบเดียวกับตัวดูภาพ) · กดที่รูปเพื่อเปิดตัวดูภาพเต็ม · Esc กลับเป็นตาราง
  */
 export function PhotoLarge({ items, label, total, photoId, onPhotoChange, selection, onSelectionChange, selectionBar, onOpen, hasMore, onLoadMore, showEvent, reveal }: PhotoLargeProps) {
   const root = useRef<HTMLDivElement>(null);
@@ -49,6 +50,7 @@ export function PhotoLarge({ items, label, total, photoId, onPhotoChange, select
   const photo = items[index] as PhotoResult;
   const viewerOpen = useViewerOpen();
   const selecting = selectionCount(selection) > 0;
+  const setView = useSettings((s) => s.setPhotoView);
 
   // สูงเท่าพื้นที่ที่เห็นจริงของหน้า: ใต้แถบบนที่ค้างอยู่ และเหนือแถบเลือกหลายรูปที่ลอยอยู่ล่างสุด — เลื่อนลงมาแล้วเห็นทั้งรูปใหญ่และแถวภาพย่อพอดีจอ
   const [room, setRoom] = useState({ page: 0, head: 0, bar: 0 });
@@ -118,7 +120,13 @@ export function PhotoLarge({ items, label, total, photoId, onPhotoChange, select
     else if (e.key === 'ArrowLeft') go(now.current - 1);
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(items.length - 1);
-    else if (e.key === 'Enter' && (e.target === document.body || e.target === root.current)) onOpen(photo);
+    else if (e.key === 'Escape') {
+      // มีรูปที่เลือกอยู่: Esc ล้างที่เลือกก่อน แบบเดียวกับตาราง
+      e.preventDefault();
+      if (selecting) onSelectionChange(EMPTY_SELECTION);
+      else setView('grid');
+      return;
+    } else if (e.key === 'Enter' && (e.target === document.body || e.target === root.current)) onOpen(photo);
     else return;
     e.preventDefault();
     show();
@@ -166,6 +174,10 @@ export function PhotoLarge({ items, label, total, photoId, onPhotoChange, select
         <IconButton size="sm" tone="onDark" label="เปิดตัวดูภาพเต็ม (Enter) — ซูม รายละเอียด ใบหน้า" onClick={() => onOpen(photo)} data-testid="photo-large-open">
           <Maximize2 className="size-4" aria-hidden />
         </IconButton>
+        {/* ปุ่มสลับมุมมองของหน้าเลื่อนพ้นจอไปแล้วเมื่ออยู่ในมุมมองนี้ จึงต้องมีทางกลับอยู่ในกรอบเอง */}
+        <Button size="sm" icon={<LayoutGrid className="size-4" aria-hidden />} title="กลับไปดูเป็นตาราง (Esc)" onClick={() => setView('grid')} data-testid="photo-large-grid">
+          ตาราง
+        </Button>
       </div>
 
       <div className="relative min-h-0 flex-1">
