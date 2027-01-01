@@ -221,7 +221,7 @@ fi
 [ "$(q "SELECT COUNT(*) FROM events")" -ge 1 ] || fail "คลังไม่มีกิจกรรม"
 [ "$(q "SELECT COUNT(*) FROM face_assignments WHERE revoked_at IS NULL")" -ge 1 ] || fail "คลังไม่มีคำยืนยันใบหน้า"
 [ "$(q "SELECT COUNT(*) FROM photo_edits")" -ge 2 ] || fail "คลังไม่มีการแต่งภาพที่บันทึก"
-[ "$(q "SELECT COUNT(*) FROM edit_presets")" = 2 ] || fail "คลังไม่มี preset สองอัน (นำเข้า + บันทึกเอง)"
+[ "$(q "SELECT COUNT(*) FROM edit_presets")" = 3 ] || fail "คลังไม่มี preset สามอัน (นำเข้า + บันทึกเอง + อันที่ใช้ทดสอบแต่งให้เลย)"
 grep -q 'สว่างใส e2e' "$WORK/preset.xmp" || fail "ไฟล์ preset ต้นทางถูกแก้"
 echo "  · คลัง: $(q "SELECT COUNT(*) FROM events") กิจกรรม, $(q "SELECT COUNT(*) FROM photos") รูป, $(q "SELECT COUNT(*) FROM persons") บุคคล, $(q "SELECT COUNT(*) FROM face_assignments WHERE revoked_at IS NULL") คำยืนยัน, $(q "SELECT COUNT(*) FROM photo_edits") รูปที่แต่ง, $(q "SELECT COUNT(*) FROM edit_presets") preset"
 echo "✓ e2e ผ่าน"
