@@ -750,6 +750,19 @@
     await click(tid('results-select-none'), 'ล้างที่เลือก');
     await waitFor(() => !tid('selection-bar'), 'แถบเลือกหายไป');
 
+    // ── ⌘A เลือกรูปทั้งหมด ไม่ใช่ข้อความในแอป (DECISIONS ข้อ 89) · ในช่องพิมพ์ยังเลือกข้อความของช่องนั้นตามปกติ · แป้นไทย: ตำแหน่ง A คือ ฟ
+    const selectAllKey = (target) => {
+      const e = new KeyboardEvent('keydown', { code: 'KeyA', key: 'ฟ', bubbles: true, cancelable: true, ...(navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }) });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(!selectAllKey(tid('search-input')) && !tid('selection-bar'), 'ในช่องค้นหา: เป็นของช่องพิมพ์ ไม่เลือกรูป');
+    expect(selectAllKey(document.body), 'นอกช่องพิมพ์: ไม่ปล่อยให้เลือกข้อความทั้งหน้า');
+    await waitFor(() => tid('selection-count') && text(tid('selection-count')).includes('2'), '⌘A เลือกครบทั้งชุดผล');
+    const selectable = (el) => getComputedStyle(el).webkitUserSelect ?? getComputedStyle(el).userSelect;
+    expect(selectable(tid('selection-count')) === 'none' && selectable(tid('search-input')) === 'text', 'ข้อความบนหน้าจอลากเลือกไม่ได้ ช่องพิมพ์เลือกได้');
+    await click(tid('selection-clear'), 'ล้างที่เลือก');
+
     // ── "ดูรูปใหญ่" = ตัวดูภาพเต็มทันที ไม่มีมุมมองคั่นกลาง (DECISIONS ข้อ 80) · กลับเป็นตารางที่รูปเดิม เข้าใหม่ได้รูปเดิม
     // · สวิตช์ "แสดงใบหน้า" จำไว้ข้ามรูปและข้ามการเปิดปิด
     {
@@ -1547,6 +1560,56 @@
     location.hash = '#/events';
     await waitFor(() => !tid('event-photo-filters'), 'ออกจากหน้ากิจกรรม');
     await stage('pick-reject');
+
+    // ── เลือกหลายรูปจากแถวใต้ภาพใหญ่ แล้วทำพร้อมกัน (DECISIONS ข้อ 89): Shift+คลิก · ⌘+คลิก · ⌘A → แต่งเหมือนรูปนี้ · ส่งออก
+    {
+      location.hash = `#/events/${ai.id}`;
+      await waitFor(() => tids('photo-card').length === 6 && photoCard('IMG_0250.jpg'), 'รูปทั้งหกของงานอบรม AI');
+      const order = tids('photo-card').map((c) => c.dataset.photoId);
+      const at = order.indexOf(pickedId);
+      await click(tid('photo-card-open', photoCard('IMG_0250.jpg')), 'เปิด IMG_0250');
+      await waitFor(() => tid('photo-viewer') && tids('film-thumb').length === 6, 'แถวภาพย่อครบหกรูป');
+      const film = (id, root = tid('photo-viewer')) => tids('film-thumb', root).find((t) => t.dataset.photoId === id);
+      const clickWith = (el, keys) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
+      const pickedCount = (n, root = tid('photo-viewer')) => waitFor(() => tid('film-picked-count', root) && text(tid('film-picked-count', root)) === `เลือก ${n} รูป`, `แถวภาพย่อบอกว่าเลือก ${n} รูป`);
+      expect(!tid('film-picked-bar'), 'ยังไม่เลือก: ไม่มีแถบ');
+      const end = at > 2 ? 0 : 5;
+      clickWith(film(order[end]), { shiftKey: true });
+      await pickedCount(Math.abs(end - at) + 1);
+      expect(location.hash.includes(pickedId), 'Shift+คลิกแล้วยังอยู่ที่รูปเดิม');
+      clickWith(film(order[at > 0 ? at - 1 : at + 1]), { shiftKey: true });
+      await pickedCount(2);
+      selectAllKey(document.body);
+      await pickedCount(6);
+      await click(tid('film-picked-clear'), 'ล้างที่เลือก');
+      await waitFor(() => !tid('film-picked-bar'), 'ล้างแล้วแถบหาย');
+
+      // แต่งรูปนี้แล้วให้อีกรูปเหมือนกัน: บันทึกรูปนี้ก่อนเอง ไม่ออกจากหน้าแต่งภาพ
+      await click(tid('viewer-edit'), 'แต่งภาพ');
+      const editor = await see('photo-editor');
+      await waitFor(() => !tid('editor-before').disabled || tid('editor-exposure') || tid('editor-tab-light'), 'หน้าแต่งภาพพร้อม');
+      press('Equal', '=');
+      press('Equal', '=');
+      await waitFor(() => tid('editor-keyed') && text(tid('editor-keyed')).includes('0.20'), 'ค่าแสง +0.20');
+      clickWith(film(rejectedId, editor), mod);
+      await pickedCount(2, editor);
+      await click(tid('film-match-edit', editor), 'แต่งเหมือนรูปนี้');
+      expect(text((await see('paste-edit')).closest('[role="dialog"]')).includes('ไปยัง 1 รูปที่เลือก'), 'วางให้รูปอื่นที่เลือก ไม่นับรูปต้นทาง');
+      await click(tid('paste-edit-confirm'), 'วาง');
+      await waitFor(() => !tid('paste-edit') && tid('photo-editor'), 'วางเสร็จ ยังอยู่ในหน้าแต่งภาพ');
+      const exposureOf = async (id) => (await rpc('get_photo_details', { photoId: id })).edit?.settings.adjust.exposure ?? 0;
+      expect(Math.abs((await exposureOf(pickedId)) - 0.2) < 1e-6 && Math.abs((await exposureOf(rejectedId)) - 0.2) < 1e-6, 'สองรูปค่าแสงเท่ากัน');
+      await stage('film-match-edit');
+      await click(tid('film-export', tid('photo-editor')), 'ส่งออกรูปที่เลือก');
+      expect(text(await see('export-intro')).includes('2 รูป'), 'หน้าต่างส่งออกของสองรูปที่เลือก');
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิก');
+      await waitFor(() => !tid('export-intro') && tid('photo-editor'), 'กลับมาที่หน้าแต่งภาพ');
+      await click(tid('editor-exit'), 'กลับไปตาราง');
+      await waitFor(() => !tid('photo-viewer') && tid('selection-count') && text(tid('selection-count')).includes('2'), 'ตารางยังเลือกสองรูปเดิม');
+      await click(tid('selection-clear'), 'ล้างที่เลือก');
+      for (const id of [pickedId, rejectedId]) await rpc('reset_photo_edit', { photoId: id });
+      await waitFor(() => text(tid('edit-progress')).includes('แต่งแล้ว 2 จาก 6'), 'คืนสองรูปเป็นยังไม่แต่ง');
+    }
 
     // ── AI ช่วยคัดภาพ (DECISIONS ข้อ 37): วัดรูปในงานเบื้องหลัง → ระดับการคัด → ใช้ผล → ป้าย AI · ไม่แตะรูปที่คัดเอง → ล้างการคัดของ AI
     location.hash = `#/events/${ai.id}`;

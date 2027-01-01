@@ -129,6 +129,17 @@
     overflow: hidden;
     cursor: default;
     overscroll-behavior: none;
+    /* โปรแกรม ไม่ใช่หน้าเว็บ: ลากหรือกด ⌘A แล้วข้อความบนหน้าจอไม่ถูกเลือก (DECISIONS ข้อ 89)
+       ข้อความที่มีไว้คัดลอก (ที่อยู่ไฟล์ คำตอบของ AI) เปิดเองด้วย select-text */
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'] {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   h1,

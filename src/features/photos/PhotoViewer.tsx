@@ -289,19 +289,31 @@ export function PhotoViewer() {
   });
 
   const filmMemory = useRef<FilmMemory>({ loaded: new Map(), left: null });
-  const filmstrip = (onPick: (id: Id) => void) =>
+  const picked = session.picked;
+  // การแต่งล่าสุดที่บันทึกแล้วของรูปนี้ (หน้าแต่งภาพบันทึกก่อนเรียก) → รูปอื่นที่เลือก
+  const matchEdit = () => {
+    const now = qc.getQueryData<PhotoDetails>(qk.photo(photoId));
+    if (now?.edit) picked?.matchEdit(photoId, { settings: now.edit.settings, filename: now.filename });
+    else toast.info('รูปนี้ยังไม่ได้แต่ง แต่งรูปนี้ก่อน แล้วกดอีกครั้ง', { id: 'match-edit' });
+  };
+  // `go` = ทำหลังเก็บงานของหน้าที่แสดงแถวนี้แล้ว (หน้าแต่งภาพบันทึกรูปนี้ก่อน)
+  const filmstrip = (go: (act: () => void) => void) =>
     ids.length > 1 &&
     index >= 0 && (
       <Filmstrip
         ids={ids}
         photoId={photoId}
-        // รูปที่เพิ่งแต่ง: ภาพย่อของการแต่งล่าสุด ไม่ใช่ภาพเดิมที่จำไว้
+        // รูปที่เพิ่งแต่ง: ภาพย่อของการแต่งล่าสุด ไม่ใช่ภาพเดิมที่จำไว้ · เพิ่งแต่งหลายรูปพร้อมกัน (ข้อมูลรายรูปที่จำไว้เก่าแล้ว): รุ่นจากรายการของหน้าที่มา
         srcOf={(id) => {
-          const known = id === photoId ? data : qc.getQueryData<PhotoDetails>(qk.photo(id));
-          return assetUrl('thumb', id, known ? (known.editId ?? known.revisionId) : undefined);
+          const key = qk.photo(id);
+          const known = id === photoId ? data : qc.getQueryState(key)?.isInvalidated ? undefined : qc.getQueryData<PhotoDetails>(key);
+          return assetUrl('thumb', id, known ? (known.editId ?? known.revisionId) : session.versions?.get(id));
         }}
         flagOf={flagOf}
-        onPick={onPick}
+        onPick={(id) => go(() => goTo(id))}
+        picked={picked}
+        onMatchEdit={() => go(matchEdit)}
+        onExport={() => go(() => picked?.exportAll())}
         onNearEnd={() => viewer.session.current.requestMore?.()}
         memory={filmMemory.current}
       />
@@ -569,7 +581,7 @@ export function PhotoViewer() {
               </button>
             )}
           </div>
-          {filmstrip(goTo)}
+          {filmstrip((act) => act())}
         </div>
 
         {inspectorOpen && (
@@ -624,7 +636,6 @@ export function PhotoViewer() {
               hasPrevious={Boolean(previousId)}
               hasNext={Boolean(nextId)}
               onStep={step}
-              onGoTo={goTo}
               onEdge={edge}
               onFlag={applyFlag}
               onSaved={applyEdited}

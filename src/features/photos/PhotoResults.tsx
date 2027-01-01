@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
 import { toast } from 'sonner';
@@ -6,7 +6,7 @@ import { ListChecks, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import { useViewer, useViewingPhotoId } from '@/app/navigation';
+import { useSelectAll, useViewer, useViewingPhotoId, type PickedPhotos } from '@/app/navigation';
 import { useUi } from '@/stores/ui';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { ExportDialog } from '@/features/export/ExportDialog';
@@ -15,14 +15,14 @@ import { ApplyPresetDialog } from './ApplyPresetDialog';
 import { GenerateDialog } from '@/features/assistant/GenerateDialog';
 import { MatchStyleDialog } from '@/features/assistant/MatchStyleDialog';
 import { PasteEditDialog } from './PasteEditDialog';
-import type { Coverage, Id, PhotoFlag, PhotoResult } from '@/lib/ipc/types';
+import type { Coverage, EditSettings, Id, PhotoFlag, PhotoResult } from '@/lib/ipc/types';
 import { usePhotoList, type PhotoQuery } from '@/lib/queries';
 import { PhotoGrid } from './PhotoGrid';
 import { FLAG_LABEL, useSetPhotoFlags } from './PhotoFlags';
 import { SelectionBar } from './SelectionBar';
 import { ThumbSizeSlider } from './ThumbSizeSlider';
 import { ViewToggle } from './ViewToggle';
-import { EMPTY_SELECTION, isSelected, selectSnapshot, selectionCount, toSelectionSpec, type Selection } from './selection';
+import { EMPTY_SELECTION, isSelected, selectBetween, selectSnapshot, selectionCount, togglePicked, toSelectionSpec, without, type Selection } from './selection';
 
 export interface PhotoResultsMeta {
   total: number;
@@ -81,6 +81,8 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   const [exportAll, setExportAll] = useState<Selection | null>(null);
   const [shrinking, setShrinking] = useState(false);
   const [pasting, setPasting] = useState(false);
+  // "แต่งเหมือนรูปนี้" จากตัวดูภาพ: วางการแต่งของรูปนั้นให้รูปอื่นที่เลือก · null = วางการแต่งที่คัดลอกไว้
+  const [matchFrom, setMatchFrom] = useState<{ photoId: Id; source: { settings: EditSettings; filename: string } } | null>(null);
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [matching, setMatching] = useState(false);
@@ -104,10 +106,10 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
       // แถบเลือกบอกจำนวนและขอบเขตเอง (ข้อความเด้งเคยบังปุ่มในแถบ)
       onSuccess: (r) => setSelection(selectSnapshot(r.selectionToken, r.count)),
     });
-  const exportSelected = () => {
+  const exportSelected = useCallback(() => {
     setExportAll(null);
     setExporting(true);
-  };
+  }, []);
   const exportEverything = () =>
     snapshot.mutate(undefined, {
       onSuccess: (r) => {
@@ -163,14 +165,36 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   };
   const flags = useMemo(() => new Map(items.flatMap((p) => (p.flag ? [[p.id, p.flag] as const] : []))), [items]);
+  const versions = useMemo(() => new Map(items.map((p) => [p.id, p.editId ?? p.revisionId])), [items]);
+  // รูปที่เลือกไว้ ใช้ต่อในตัวดูภาพและหน้าแต่งภาพได้ (แถวภาพย่อ) — ชุดเดียวกับที่ติ๊กในตาราง
+  const order = useRef(items);
+  order.current = items;
+  const picked = useMemo<PickedPhotos>(
+    () => ({
+      count: selectionCount(selection),
+      has: (id) => isSelected(selection, id),
+      toggle: (id, viewing) => setSelection((s) => togglePicked(s, id, viewing)),
+      range: (viewing, to) => setSelection(selectBetween(order.current.map((p) => p.id), viewing, to)),
+      clear: () => setSelection(EMPTY_SELECTION),
+      exportAll: exportSelected,
+      matchEdit: (viewing, source) => {
+        setMatchFrom({ photoId: viewing, source });
+        setPasting(true);
+      },
+    }),
+    [selection, exportSelected],
+  );
+  useSelectAll(() => {
+    if (items.length > 0 && !snapshot.isPending) selectAll();
+  }, owner);
   const sync = viewer.sync;
   useEffect(() => {
-    sync(owner, { ids: items.map((p) => p.id), total, flags, requestMore: hasNextPage ? () => requestMore.current() : undefined });
-  }, [sync, owner, items, total, flags, hasNextPage]);
+    sync(owner, { ids: items.map((p) => p.id), total, flags, versions, picked, requestMore: hasNextPage ? () => requestMore.current() : undefined });
+  }, [sync, owner, items, total, flags, versions, picked, hasNextPage]);
 
   // เปิดรูปตามลำดับของผลชุดนี้ (edit = เปิดมาที่หน้าแต่งภาพ แล้วไปต่อด้วย ← → ได้ทั้งชุด · โหมดแต่งภาพที่ค้างไว้ก็เปิดต่อ)
   const openPhoto = (photo: PhotoResult, edit = useUi.getState().photoEditing) =>
-    viewer.open(photo.id, { ids: items.map((p) => p.id), originLabel, total, owner, flags, requestMore: hasNextPage ? () => requestMore.current() : undefined, edit });
+    viewer.open(photo.id, { ids: items.map((p) => p.id), originLabel, total, owner, flags, versions, picked, requestMore: hasNextPage ? () => requestMore.current() : undefined, edit });
   // "ดูรูปใหญ่": ต่อจากรูปที่ดูล่าสุดของหน้านี้ · ยังไม่เคยดู (หรือรูปนั้นไม่อยู่ในผลแล้ว) = รูปแรก
   const openLarge = () => {
     const photo = items.find((p) => p.id === lastViewed.get(page)) ?? items[0];
@@ -258,6 +282,7 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   const ids = list.items.map((p) => p.id);
   const count = selected;
   const exported = exportAll ?? selection;
+  const pasteTo = matchFrom ? without(selection, matchFrom.photoId) : selection;
   // รูปแรกที่เลือกไว้ (ในลำดับที่เห็น) ใช้เป็นตัวอย่างลายน้ำ
   const previewPhotoId = list.items.find((p) => isSelected(exported, p.id))?.id ?? null;
   return (
@@ -288,7 +313,10 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
         selectingAll={snapshot.isPending}
         onExport={exportSelected}
         onShrink={() => setShrinking(true)}
-        onPasteEdit={() => setPasting(true)}
+        onPasteEdit={() => {
+          setMatchFrom(null);
+          setPasting(true);
+        }}
         onApplyPreset={() => setApplyingPreset(true)}
         onGenerate={() => setGenerating(true)}
         onMatchStyle={() => setMatching(true)}
@@ -300,7 +328,7 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
       />
       <ExportDialog open={exporting} onOpenChange={setExporting} selection={toSelectionSpec(exported)} count={selectionCount(exported)} previewPhotoId={previewPhotoId} />
       <ShrinkDialog open={shrinking} onOpenChange={setShrinking} selection={toSelectionSpec(selection)} count={count} />
-      <PasteEditDialog open={pasting} onOpenChange={setPasting} selection={toSelectionSpec(selection)} count={count} />
+      <PasteEditDialog open={pasting} onOpenChange={setPasting} selection={toSelectionSpec(pasteTo)} count={selectionCount(pasteTo)} source={matchFrom?.source} />
       <ApplyPresetDialog open={applyingPreset} onOpenChange={setApplyingPreset} selection={toSelectionSpec(selection)} count={count} />
       <GenerateDialog open={generating} onOpenChange={setGenerating} selection={toSelectionSpec(selection)} count={count} />
       <MatchStyleDialog open={matching} onOpenChange={setMatching} selection={toSelectionSpec(selection)} count={count} />

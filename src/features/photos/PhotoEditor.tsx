@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Aperture, ArrowLeft, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Flag, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, Thermometer, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
@@ -12,9 +12,10 @@ import { useRemembered } from '@/lib/useRemembered';
 import { errorMessage, formatCount, newRequestId } from '@/lib/format';
 import { MOD_KEY, isMac } from '@/lib/platform';
 import { assetUrl, call, renderPreview } from '@/lib/ipc/client';
-import type { BrushStroke, CropSuggestion, EditMask, EditSettings, Id, PhotoDetails, PhotoFlag, PreviewRequest, PreviewSource, RawPairInfo, UnitRect } from '@/lib/ipc/types';
+import type { BrushStroke, CropSuggestion, EditMask, EditSettings, PhotoDetails, PhotoFlag, PreviewRequest, PreviewSource, RawPairInfo, UnitRect } from '@/lib/ipc/types';
 import { NEUTRAL, histogram, isNeutral, type Adjust, type Histogram } from './adjust';
 import { ColorGradingPanel, DenoisePanel, HistogramView, HslPanel, LevelsPanel, SharpenPanel, SliderRow, ToneCurvePanel, VignettePanel } from './AdjustControls';
+import { BarButton } from './BarButton';
 import { BrushOverlay } from './BrushOverlay';
 import { BRUSH_DEFAULTS, BRUSH_SIZE, canAddStroke, resizeBrush, type BrushSettings, type Brushing } from './brushes';
 import { EditPresets } from './EditPresets';
@@ -166,7 +167,6 @@ interface PhotoEditorProps {
   hasNext: boolean;
   /** ไปรูปก่อนหน้า/ถัดไป โดยหน้าแต่งภาพยังเปิดอยู่ (เรียกหลังบันทึกรูปนี้แล้ว) */
   onStep: (by: 1 | -1) => void;
-  onGoTo: (id: Id) => void;
   /** ไปรูปแรก/รูปสุดท้ายของชุด */
   onEdge: (end: 'first' | 'last') => void;
   /** คัดรูปนี้ · advance = แล้วไปรูปถัดไป */
@@ -176,8 +176,8 @@ interface PhotoEditorProps {
   onDone: () => void;
   /** กลับไปหน้าที่มา */
   onExit: () => void;
-  /** แถวภาพย่อของรูปใกล้เคียง */
-  filmstrip: (onPick: (id: Id) => void) => ReactNode;
+  /** แถวภาพย่อของทั้งชุด · ทุกอย่างที่กดในนั้นทำหลังบันทึกรูปนี้แล้ว */
+  filmstrip: (go: (act: () => void) => void) => ReactNode;
   /** เปิดมาจากรายการรูป: มีปุ่มสลับกลับไปดูเป็นตาราง */
   fromList: boolean;
   initialPanel: EditorPanel;
@@ -200,7 +200,6 @@ export function PhotoEditor({
   hasPrevious,
   hasNext,
   onStep,
-  onGoTo,
   onEdge,
   onFlag,
   onSaved,
@@ -828,7 +827,7 @@ export function PhotoEditor({
           photoId={details.id}
           still={details.editId ?? details.revisionId}
           settled={settled}
-          filmstrip={filmstrip((id) => void leave(() => onGoTo(id)))}
+          filmstrip={filmstrip((act) => void leave(act))}
           sourceKind={sourceKind}
           onReady={setReady}
           failMessage={fromRaw ? (pair?.problem ?? 'เปิดไฟล์ RAW คู่ไม่ได้ ตรวจว่าไดรฟ์ต่ออยู่แล้วลองใหม่') : undefined}
@@ -1849,21 +1848,6 @@ interface CanvasBarProps {
   onBefore: ((holding: boolean) => void) | null;
   drawing: boolean;
   problem: string | null;
-}
-
-/** ปุ่มของแถบใต้ภาพ · `tip` ขึ้นเมื่อชี้ค้างไว้ (ปุ่มที่กดไม่ได้ให้ระบบแสดงแทน) */
-function BarButton({ tip, disabled, className, ...rest }: ComponentProps<'button'> & { tip: string }) {
-  return (
-    <Tooltip label={tip} delay={TIP_DELAY}>
-      <button
-        type="button"
-        disabled={disabled}
-        title={disabled ? tip : undefined}
-        className={cn('flex h-8 items-center justify-center text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent', className)}
-        {...rest}
-      />
-    </Tooltip>
-  );
 }
 
 /** แถบใต้ภาพ: เทียบก่อนปรับ และขยายภาพ — อยู่ที่เดิมทุกแท็บ ไม่ต้องเลื่อนแผงเครื่องมือหา (DECISIONS ข้อ 76) */

@@ -7,7 +7,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { InlineNotice } from '@/components/ui/Feedback';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { EditParts, SelectionSpec } from '@/lib/ipc/types';
+import type { EditParts, EditSettings, SelectionSpec } from '@/lib/ipc/types';
 import { useEditClipboard } from '@/stores/editClipboard';
 import { describeEdit } from './editSummary';
 
@@ -17,12 +17,15 @@ interface PasteEditDialogProps {
   selection: SelectionSpec;
   /** จำนวนรูปที่ผู้ใช้เห็นว่าเลือกไว้ */
   count: number;
+  /** วางจากรูปนี้แทนการแต่งที่คัดลอกไว้ (“แต่งเหมือนรูปนี้” ในตัวดูภาพ) */
+  source?: { settings: EditSettings; filename: string } | null;
 }
 
 /** วางการแต่งที่คัดลอกไว้ให้รูปที่เลือก โดยเลือกได้ว่าจะวางส่วนไหน (แบบ Paste Settings ของ Lightroom) */
-export function PasteEditDialog({ open, onOpenChange, selection, count }: PasteEditDialogProps) {
+export function PasteEditDialog({ open, onOpenChange, selection, count, source }: PasteEditDialogProps) {
   const qc = useQueryClient();
-  const copied = useEditClipboard((s) => s.copied);
+  const clipboard = useEditClipboard((s) => s.copied);
+  const copied = source ?? clipboard;
   const summary = copied ? describeEdit(copied.settings) : null;
   // ค่าเริ่มต้นแบบ Lightroom: วางแสงและสี ไม่วางการตัด/หมุน (แต่ละรูปมักตัดต่างกัน)
   const [parts, setParts] = useState<EditParts>({ geometry: false, light: true, color: true, masks: false, retouch: false });
@@ -69,7 +72,7 @@ export function PasteEditDialog({ open, onOpenChange, selection, count }: PasteE
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="วางการแต่ง"
+      title={source ? 'แต่งเหมือนรูปนี้' : 'วางการแต่ง'}
       description={copied ? `จาก ${copied.filename} ไปยัง ${formatCount(count)} รูปที่เลือก` : undefined}
       footer={
         <>

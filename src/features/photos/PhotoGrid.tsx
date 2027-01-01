@@ -9,7 +9,7 @@ import type { PhotoFlag, PhotoResult } from '@/lib/ipc/types';
 import { THUMB_SIZES, useSettings } from '@/stores/settings';
 import { FlagBadge, flagForKey } from './PhotoFlags';
 import { PhotoThumb } from './PhotoThumb';
-import { EMPTY_SELECTION, isSelected, selectLoaded, selectRange, selectionCount, toggle, type Selection } from './selection';
+import { EMPTY_SELECTION, isSelected, selectRange, selectionCount, toggle, type Selection } from './selection';
 
 /** ป้ายคนในรูป: คนที่ยืนยันแล้ว และคนที่ AI จัดให้ (มีรูปประกายบอกว่ายังไม่มีคนตรวจ) */
 function PeopleBadge({ photo }: { photo: PhotoResult }) {
@@ -74,7 +74,7 @@ interface PhotoGridProps {
   onFlag?: (flag: PhotoFlag | null) => void;
 }
 
-/** กริดรูปแบบคอลัมน์สม่ำเสมอ เลือกหลายรูปด้วย checkbox / Shift / ⌘A ได้ */
+/** กริดรูปแบบคอลัมน์สม่ำเสมอ เลือกหลายรูปด้วย checkbox / Shift ได้ (⌘A รับที่ PhotoResults) */
 export function PhotoGrid({ items, label, selection, onSelectionChange, onOpen, hasMore, loadingMore, onLoadMore, showEvent, total, onFlag }: PhotoGridProps) {
   const sentinel = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef(onLoadMore);
@@ -100,11 +100,7 @@ export function PhotoGrid({ items, label, selection, onSelectionChange, onOpen, 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
-      // ⌘A เลือกเฉพาะรูปที่โหลดอยู่ใน grid; "เลือกผลทั้งหมด" เป็นปุ่มแยกในแถบเลือก
-      event.preventDefault();
-      onSelectionChange(selectLoaded(selection, items.map((p) => p.id)));
-    } else if (event.key === 'Escape' && anySelected) {
+    if (event.key === 'Escape' && anySelected) {
       event.preventDefault();
       event.stopPropagation();
       onSelectionChange(EMPTY_SELECTION);

@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Calendar, CircleCheck, EllipsisVertical, Info, RefreshCw, Sparkles, UserRoundPen, UserRoundSearch, X } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { useViewParams } from '@/app/useViewParams';
-import { useViewer } from '@/app/navigation';
+import { useSelectAll, useViewer } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock } from '@/components/ui/Feedback';
@@ -432,6 +432,7 @@ function GroupPanel({
   // null = ค่าเริ่มต้น "เลือกทุกใบที่โหลด"; หลังทำคำสั่งแล้วกลุ่มยังเหลือใบหน้า จะเริ่มจากไม่เลือก เพื่อไม่ให้กดซ้ำแล้วยืนยันใบที่เหลือโดยไม่ตั้งใจ
   const [selection, setSelection] = useState<Set<Id> | null>(null);
   const effective = selection ?? selectAllFaces(faces);
+  useSelectAll(() => setSelection(selectAllFaces(faces)));
   const chosen = selectedFaceIds(faces, effective);
   const count = chosen.length;
   const [picking, setPicking] = useState(false);

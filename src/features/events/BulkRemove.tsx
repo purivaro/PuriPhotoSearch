@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArchiveRestore, CloudOff, FolderMinus, ImageMinus, X } from 'lucide-react';
+import { useSelectAll } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { errorMessage, formatCount } from '@/lib/format';
@@ -88,6 +89,7 @@ export function EventSelectionBar({
   onSelect: (ids: Id[]) => void;
 }) {
   const qc = useQueryClient();
+  useSelectAll(onSelectVisible);
   const onClear = () => onSelect([]);
   const [asking, setAsking] = useState(false);
   const [askingMissing, setAskingMissing] = useState(false);
@@ -265,6 +267,7 @@ export function RestoreSelectionBar({
   onClear: () => void;
 }) {
   const qc = useQueryClient();
+  useSelectAll(onSelectAll);
   const [asking, setAsking] = useState(false);
   const photoCount = selected.reduce((sum, event) => sum + event.photoCount, 0);
   // ไดรฟ์ไม่ได้ต่อ: ต่อกลับแล้วใช้ได้ตามเดิม · ไม่พบโฟลเดอร์: กลับเข้าคลังแบบ "เก็บไว้" แอปไม่นำออกเองซ้ำ
