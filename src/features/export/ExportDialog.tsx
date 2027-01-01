@@ -12,8 +12,9 @@ import type { ExportPlan, ExportReport, ExportResize, Id, JobSnapshot, Selection
 import { qk } from '@/lib/queries';
 import { useSettings } from '@/stores/settings';
 import { toast } from 'sonner';
+import { ExportModels } from './ExportModels';
 import { ResizePicker, type ResizeHints } from './ResizePicker';
-import { EXPORT_OPTIONS, EXPORT_WATERMARK_OPTIONS, toResize } from './resizeChoice';
+import { EXPORT_OPTIONS, toResize } from './resizeChoice';
 import { WatermarkRow, useWatermarks } from './WatermarkDialog';
 import { toWatermarkSpec, watermarkKeyOf } from './watermarkChoice';
 
@@ -74,7 +75,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
   const watermark = 'spec' in parsedWatermark ? parsedWatermark.spec : undefined;
   const watermarkError = 'error' in parsedWatermark ? parsedWatermark.error : null;
   const options = resize && watermark !== undefined ? { resize, watermark } : null;
-  const pickerOptions = watermarkChoice.enabled ? { options: EXPORT_WATERMARK_OPTIONS, hints: WATERMARK_HINTS } : { options: EXPORT_OPTIONS };
+  const pickerOptions = watermarkChoice.enabled ? { options: EXPORT_OPTIONS, hints: WATERMARK_HINTS } : { options: EXPORT_OPTIONS };
 
   useEffect(() => {
     if (open) return;
@@ -198,6 +199,8 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
   } else if (plan) {
     // แผนที่แสดงยังไม่ตรงกับขนาดที่เลือกล่าสุด (กำลังตรวจใหม่ หรือค่าที่กรอกยังไม่ถูกต้อง): ยังไม่ให้เริ่ม
     const outdated = preview.isPending || planKey !== optionsKey;
+    // ทุกรูปของแผนรอโมเดล AI อยู่: เริ่มไปก็ไม่ได้สักไฟล์
+    const waiting = plan.needsModels !== null && plan.needsModels.photoCount >= plan.photoCount - plan.unavailableInputs;
     const kept = plan.plannedOutputCount - plan.resizedCount;
     const sizeNote = plan.resizedCount > 0 ? ` · ย่อ ${formatCount(plan.resizedCount)} รูป` : '';
     body = (
@@ -240,6 +243,13 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
           <InlineNotice tone="danger" icon={<CircleAlert aria-hidden />}>
             {errorMessage(preview.error)}
           </InlineNotice>
+        )}
+        {plan.needsModels && (
+          <ExportModels
+            needs={plan.needsModels}
+            all={waiting}
+            onReady={() => options && preview.mutate({ destination: plan.destination, ...options })}
+          />
         )}
         {plan.unavailableInputs > 0 && (
           <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
@@ -287,7 +297,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
         )}
         <p className="flex items-center gap-1.5 text-[13px] text-muted">
           <Info className="size-4 shrink-0" aria-hidden />
-          {plan.watermark ? 'สร้างสำเนาใหม่ที่ใส่ลายน้ำ' : plan.resizedCount === 0 ? 'คัดลอกไฟล์ต้นฉบับแบบไม่แปลงไฟล์' : 'สร้างสำเนาที่ย่อแล้วเป็นไฟล์ใหม่'}{' '}
+          {plan.watermark ? 'สร้างสำเนาใหม่ที่ใส่ลายน้ำ' : plan.resizedCount === 0 ? 'สร้างสำเนาขนาดเดิม' : 'สร้างสำเนาที่ย่อแล้วเป็นไฟล์ใหม่'}{' '}
           รูปต้นฉบับไม่ถูกย้าย เปลี่ยนชื่อ หรือแก้ไข
         </p>
       </div>
@@ -298,7 +308,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
         <Button
           variant="primary"
           data-testid="export-confirm"
-          disabled={!plan.canStart || plan.plannedOutputCount === 0 || outdated}
+          disabled={!plan.canStart || plan.plannedOutputCount === 0 || outdated || waiting}
           busy={start.isPending}
           onClick={() => start.mutate(plan.planId)}
         >

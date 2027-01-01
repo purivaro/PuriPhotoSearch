@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { formatCount } from '@/lib/format';
+import { ListChecks, Upload, X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { errorMessage, formatCount } from '@/lib/format';
+import { call } from '@/lib/ipc/client';
 import { useRealLocation, useViewer } from '@/app/navigation';
 import { useSettings } from '@/stores/settings';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
@@ -17,7 +21,7 @@ import { FLAG_LABEL, useSetPhotoFlags } from './PhotoFlags';
 import { SelectionBar } from './SelectionBar';
 import { PhotoLarge } from './PhotoLarge';
 import { PhotoViewControls } from './PhotoViewControls';
-import { EMPTY_SELECTION, isSelected, selectionCount, toSelectionSpec, type Selection } from './selection';
+import { EMPTY_SELECTION, isSelected, selectSnapshot, selectionCount, toSelectionSpec, type Selection } from './selection';
 
 export interface PhotoResultsMeta {
   total: number;
@@ -25,7 +29,7 @@ export interface PhotoResultsMeta {
   coverage: Coverage | null;
   /** กำลังโหลดผลของเงื่อนไขใหม่/รีเฟรช */
   refreshing: boolean;
-  /** แต่งทีละรูป: เปิดรูปแรกของผลในหน้าแต่งภาพ แล้วบันทึกไปทีละรูปตามลำดับนี้ (null = ไม่มีรูป) */
+  /** แต่งทีละรูป: เปิดรูปแรกของผลในหน้าแต่งภาพ แล้วไปทีละรูปตามลำดับนี้ (null = ไม่มีรูป) */
   startEditing: (() => void) | null;
 }
 
@@ -60,6 +64,8 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   const viewer = useViewer();
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
   const [exporting, setExporting] = useState(false);
+  // ส่งออกทั้งชุดผลจากปุ่มในแถวหัว (ไม่ต้องติ๊กเลือกก่อน) · null = ส่งออกรูปที่เลือกไว้
+  const [exportAll, setExportAll] = useState<Selection | null>(null);
   const [shrinking, setShrinking] = useState(false);
   const [pasting, setPasting] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
@@ -77,6 +83,25 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
       { onSuccess: () => toast.success(flag ? `${FLAG_LABEL[flag]} ${formatCount(count)} รูปแล้ว` : `ล้างการคัด ${formatCount(count)} รูปแล้ว`, { id: 'photo-flags' }) },
     );
   };
+
+  // ผลทั้งหมดของเงื่อนไขปัจจุบัน ณ ตอนนี้ รวมรูปที่ยังไม่ได้โหลดในตาราง
+  const snapshot = useMutation({ mutationFn: () => call('create_selection', query), onError: (error) => toast.error(errorMessage(error)) });
+  const selectAll = () =>
+    snapshot.mutate(undefined, {
+      // แถบเลือกบอกจำนวนและขอบเขตเอง (ข้อความเด้งเคยบังปุ่มในแถบ)
+      onSuccess: (r) => setSelection(selectSnapshot(r.selectionToken, r.count)),
+    });
+  const exportSelected = () => {
+    setExportAll(null);
+    setExporting(true);
+  };
+  const exportEverything = () =>
+    snapshot.mutate(undefined, {
+      onSuccess: (r) => {
+        setExportAll(selectSnapshot(r.selectionToken, r.count));
+        setExporting(true);
+      },
+    });
 
   // มุมมองรูปใหญ่: รูปที่ดูอยู่จำไว้ที่นี่ จึงยังเป็นรูปเดิมเมื่อสลับไปตารางแล้วกลับมา · เปลี่ยนตามรูปล่าสุดที่เปิดในตัวดูภาพด้วย
   const view = useSettings((s) => s.photoView);
@@ -119,7 +144,7 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
     sync(owner, { ids: items.map((p) => p.id), total, requestMore: hasNextPage ? () => requestMore.current() : undefined });
   }, [sync, owner, items, total, hasNextPage]);
 
-  // เปิดรูปตามลำดับของผลชุดนี้ (edit = เปิดมาที่หน้าแต่งภาพ แล้ว "บันทึก แล้วไปรูปถัดไป" ได้ทั้งชุด)
+  // เปิดรูปตามลำดับของผลชุดนี้ (edit = เปิดมาที่หน้าแต่งภาพ แล้วไปต่อด้วย ← → ได้ทั้งชุด)
   const openPhoto = (photo: PhotoResult, edit = false) =>
     viewer.open(photo.id, { ids: items.map((p) => p.id), originLabel, total, owner, requestMore: hasNextPage ? () => requestMore.current() : undefined, edit });
   const first = items[0];
@@ -145,13 +170,37 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   };
 
   // แถวหัว: สรุปผลของแต่ละหน้า + สลับมุมมองและขนาดรูป (แสดงเมื่อมีรูปให้ปรับ)
-  const header = (withSize: boolean) => {
+  const selected = selectionCount(selection);
+  const header = (hasPhotos: boolean) => {
     const content = summary?.(meta);
-    if (!withSize) return content ? <div className="mb-3">{content}</div> : null;
+    if (!hasPhotos) return content ? <div className="mb-3">{content}</div> : null;
     return (
-      <div className="mb-3 flex items-center gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">{content}</div>
-        <PhotoViewControls />
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-[min(100%,20rem)] flex-1">{content}</div>
+        {/* เลือกทั้งหมดและส่งออกเห็นตั้งแต่แรก ไม่ต้องติ๊กรูปก่อนแถบเลือกจึงจะขึ้น */}
+        <div className="ml-auto flex items-center gap-2">
+          {selected >= list.total ? (
+            <Button size="sm" icon={<X className="size-4" aria-hidden />} onClick={() => setSelection(EMPTY_SELECTION)} data-testid="results-select-none">
+              ล้างที่เลือก
+            </Button>
+          ) : (
+            <Button size="sm" icon={<ListChecks className="size-4" aria-hidden />} busy={snapshot.isPending} onClick={selectAll} data-testid="results-select-all">
+              เลือกทั้งหมด
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<Upload className="size-4" aria-hidden />}
+            disabled={snapshot.isPending}
+            onClick={selected > 0 ? exportSelected : exportEverything}
+            title={selected > 0 ? 'ส่งออกสำเนาของรูปที่เลือก' : 'ส่งออกสำเนาของทุกรูปตามตัวกรองตอนนี้'}
+            data-testid="results-export"
+          >
+            ส่งออก {formatCount(selected || list.total)} รูป
+          </Button>
+        </div>
+        {sizeControl && <PhotoViewControls />}
       </div>
     );
   };
@@ -177,12 +226,13 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   }
 
   const ids = list.items.map((p) => p.id);
-  const count = selectionCount(selection);
+  const count = selected;
+  const exported = exportAll ?? selection;
   // รูปแรกที่เลือกไว้ (ในลำดับที่เห็น) ใช้เป็นตัวอย่างลายน้ำ
-  const previewPhotoId = list.items.find((p) => isSelected(selection, p.id))?.id ?? null;
+  const previewPhotoId = list.items.find((p) => isSelected(exported, p.id))?.id ?? null;
   return (
     <>
-      {header(sizeControl)}
+      {header(true)}
       {view === 'large' ? (
         <PhotoLarge
           items={list.items}
@@ -223,8 +273,9 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
         onSelectionChange={setSelection}
         loadedIds={ids}
         total={list.total}
-        query={query}
-        onExport={() => setExporting(true)}
+        onSelectAll={selectAll}
+        selectingAll={snapshot.isPending}
+        onExport={exportSelected}
         onShrink={() => setShrinking(true)}
         onPasteEdit={() => setPasting(true)}
         onApplyPreset={() => setApplyingPreset(true)}
@@ -236,7 +287,7 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
           clear: () => setSelection(EMPTY_SELECTION),
         })}
       />
-      <ExportDialog open={exporting} onOpenChange={setExporting} selection={toSelectionSpec(selection)} count={count} previewPhotoId={previewPhotoId} />
+      <ExportDialog open={exporting} onOpenChange={setExporting} selection={toSelectionSpec(exported)} count={selectionCount(exported)} previewPhotoId={previewPhotoId} />
       <ShrinkDialog open={shrinking} onOpenChange={setShrinking} selection={toSelectionSpec(selection)} count={count} />
       <PasteEditDialog open={pasting} onOpenChange={setPasting} selection={toSelectionSpec(selection)} count={count} />
       <ApplyPresetDialog open={applyingPreset} onOpenChange={setApplyingPreset} selection={toSelectionSpec(selection)} count={count} />

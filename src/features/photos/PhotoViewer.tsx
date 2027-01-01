@@ -21,14 +21,29 @@ import { aiFlagReason, FLAG_LABEL, flagForKey, useSetPhotoFlags } from './PhotoF
 import { AssistantButton } from '@/features/assistant/AssistantButton';
 import { GenerateDialog } from '@/features/assistant/GenerateDialog';
 import { useAssistant } from '@/stores/assistant';
+import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { PhotoEditor, type EditorTab } from './PhotoEditor';
+import { PhotoEditor, type EditorHistory, type EditorPanel } from './PhotoEditor';
 import { isTypingTarget, overlayOpen } from './viewerKeys';
 import { ViewerInspector } from './ViewerInspector';
 import { ViewerStage, type ViewerStageHandle } from './ViewerStage';
 import { FILE_MANAGER } from '@/lib/platform';
 
 const FILMSTRIP_RADIUS = 7;
+
+/**
+ * ภาพย่อในแถวรูปใกล้เคียง: รูปที่เพิ่งแต่งใช้ภาพเดิมไปก่อนจนภาพย่อใหม่มาถึง (RAW ใช้เวลาเตรียมครู่หนึ่ง) ช่องจึงไม่ว่าง
+ */
+function FilmThumb({ src }: { src: string }) {
+  const [shown, setShown] = useState(src);
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <>
+      {failed !== shown && <img src={shown} alt="" loading="lazy" draggable={false} className="size-full object-cover" onError={() => setFailed(shown)} />}
+      {shown !== src && <img src={src} alt="" className="hidden" onLoad={() => setShown(src)} />}
+    </>
+  );
+}
 
 /**
  * S15 — ตัวดูภาพ วางทับพื้นที่เนื้อหาโดยหน้าที่มายังอยู่ข้างหลัง
@@ -43,10 +58,13 @@ export function PhotoViewer() {
   const state = location.state as ViewerLocationState | null;
   const stage = useRef<ViewerStageHandle>(null);
 
-  const [showFaces, setShowFaces] = useState(true);
+  // เปิด/ปิดกรอบใบหน้าจำไว้ใช้กับทุกรูปและทุกครั้งที่เปิด · กำลังดูใบหน้าที่เลือกหรือวาดกรอบใหม่ = เห็นกรอบชั่วคราว ไม่เปลี่ยนที่ตั้งไว้
+  const facesOn = useSettings((s) => s.showFaces);
+  const setFacesOn = useSettings((s) => s.setShowFaces);
   const [drawMode, setDrawMode] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [selectedFaceId, setSelectedFaceId] = useState<Id | null>(null);
+  const showFaces = facesOn || drawMode || selectedFaceId !== null;
   const [zoom, setZoom] = useState(1);
   // zoom ที่เป็น 100% ของรูปนี้ (null = ยังไม่รู้ขนาด) — ตัวเลขบนปุ่มเป็นร้อยละของพิกเซลจริง แบบ Lightroom
   const [actual, setActual] = useState<number | null>(null);
@@ -69,26 +87,29 @@ export function PhotoViewer() {
   const ids = session.ids;
   const index = ids.indexOf(photoId);
   const total = Math.max(session.total ?? ids.length, ids.length);
-  const previousId = index > 0 ? ids[index - 1] : undefined;
-  const nextId = index >= 0 && index < ids.length - 1 ? ids[index + 1] : undefined;
+  // รูปหลุดจากชุดระหว่างดูอยู่ (เช่นดูเฉพาะ "ยังไม่แต่ง" แล้วแต่งรูปนี้) ก็ยังไปต่อได้: รูปที่มาอยู่ตำแหน่งเดิมคือรูปถัดไป
+  const lastIndex = useRef(0);
+  if (index >= 0) lastIndex.current = index;
+  const beside = (id: Id, step: 1 | -1): Id | undefined => {
+    const now = viewer.session.current.ids;
+    const at = now.indexOf(id);
+    return at >= 0 ? now[at + step] : now[step === 1 ? lastIndex.current : lastIndex.current - 1];
+  };
+  const previousId = beside(photoId, -1);
+  const nextId = beside(photoId, 1);
 
-  // แต่งทีละรูป (DECISIONS ข้อ 32): เปิดมาที่หน้าแต่งภาพเลย หรือเปิดหน้าแต่งภาพต่อให้รูปถัดไปหลัง "บันทึก แล้วไปรูปถัดไป" / "ข้าม"
-  // `editFor` = รูปที่ต้องเปิดหน้าแต่งภาพให้ · รันซ้ำได้ผลเดิม (StrictMode รัน effect สองรอบ) และล้างเมื่อไปรูปอื่นด้วยวิธีอื่น
-  const editFor = useRef<Id | null>(null);
-  // แท็บของหน้าแต่งภาพที่ใช้ล่าสุดในตัวดูภาพนี้ (รูปถัดไปเปิดที่แท็บเดิม)
-  const editorTab = useRef<EditorTab>('crop');
+  // โหมดแต่งภาพ (DECISIONS ข้อ 81) ค้างไว้จนกด "เสร็จ": ไปรูปอื่นแล้วแผงเครื่องมือยังอยู่ · เปิดมาที่โหมดนี้เลยได้ (แต่งทีละรูป — ข้อ 32)
+  // แท็บ/ส่วนที่เปิดไว้ และขั้นที่เลิกทำได้ของแต่ละรูป อยู่จนปิดตัวดูภาพ
+  const editorPanel = useRef<EditorPanel>({ tab: 'light', crop: false });
+  const editorHistory = useRef(new Map<Id, EditorHistory>());
   const sessionRef = viewer.session;
   useEffect(() => {
     setDrawMode(false);
     setSelectedFaceId(null);
     const opened = sessionRef.current;
-    if (opened.edit) {
-      editFor.current = photoId;
-      sessionRef.current = { ...opened, edit: false };
-    } else if (editFor.current !== photoId) {
-      editFor.current = null;
-    }
-    setEditing(editFor.current === photoId);
+    if (!opened.edit) return;
+    sessionRef.current = { ...opened, edit: false };
+    setEditing(true);
   }, [photoId, sessionRef]);
 
   // บันทึกการแต่งแล้ว: ใช้ข้อมูลใหม่ทันที และให้ภาพย่อในหน้าที่มาเปลี่ยนตาม
@@ -96,7 +117,6 @@ export function PhotoViewer() {
     (result: PhotoDetails) => {
       qc.setQueryData(qk.photo(result.id), result);
       void qc.invalidateQueries({ queryKey: ['photos'] });
-      setEditing(false);
     },
     [qc],
   );
@@ -124,22 +144,19 @@ export function PhotoViewer() {
     [navigate, location.state],
   );
 
-  // ไปรูปถัดไปโดยเปิดหน้าแต่งภาพค้างไว้ · โหลดข้อมูลของรูปถัดไปไว้ก่อน หน้าแต่งภาพจึงเปิดต่อได้ทันที
-  const editNext = nextId
-    ? (result?: PhotoDetails) => {
-        if (result) {
-          qc.setQueryData(qk.photo(result.id), result);
-          void qc.invalidateQueries({ queryKey: ['photos'] });
-        }
-        editFor.current = nextId;
-        goTo(nextId);
-      }
-    : null;
-  useQuery({
-    queryKey: qk.photo(nextId ?? ''),
-    queryFn: () => call('get_photo_details', { photoId: nextId as Id }),
-    enabled: editing && Boolean(nextId),
-  });
+  // กดลูกศรถี่กว่าที่ React วาดทัน: นับจากรูปที่อยู่ใน URL ตอนนั้น ไม่ใช่รูปที่ยังวาดค้างอยู่
+  const besideNow = useRef(beside);
+  besideNow.current = beside;
+  const step = useCallback((by: 1 | -1) => goTo(besideNow.current(viewerPhotoIdNow() ?? '', by)), [goTo]);
+
+  // โหมดแต่งภาพ: โหลดข้อมูลของรูปข้างเคียงไว้ก่อน ไปต่อแล้วแผงเครื่องมือจึงไม่หายไปชั่วครู่
+  useQuery({ queryKey: qk.photo(nextId ?? ''), queryFn: () => call('get_photo_details', { photoId: nextId as Id }), enabled: editing && Boolean(nextId) });
+  useQuery({ queryKey: qk.photo(previousId ?? ''), queryFn: () => call('get_photo_details', { photoId: previousId as Id }), enabled: editing && Boolean(previousId) });
+  // ข้อมูลของรูปใหม่ยังมาไม่ถึง: คงหน้าแต่งภาพของรูปก่อนหน้าไว้ ไม่ให้กะพริบ
+  const shownData = useRef<PhotoDetails | undefined>(undefined);
+  if (data || !editing) shownData.current = data;
+  const editorData = editing ? shownData.current : undefined;
+  const editable = editorData && editorData.width > 0 && editorData.originalAvailable;
 
   // คัดก่อนแต่ง (DECISIONS ข้อ 33): P เลือก · X ไม่เอา แล้วไปรูปถัดไปเอง · U ล้าง — เห็นผลทันที บันทึกตามหลัง
   const setFlags = useSetPhotoFlags();
@@ -202,11 +219,11 @@ export function PhotoViewer() {
       switch (event.key) {
         case 'ArrowLeft':
           event.preventDefault();
-          goTo(previousId);
+          step(-1);
           break;
         case 'ArrowRight':
           event.preventDefault();
-          goTo(nextId);
+          step(1);
           break;
         case 'Escape':
           event.preventDefault();
@@ -236,7 +253,7 @@ export function PhotoViewer() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goTo, previousId, nextId, close, drawMode, applyFlag]);
+  }, [step, close, drawMode, applyFlag]);
 
   const reveal = useMutation({
     mutationFn: () => call('reveal_photo', { photoId }),
@@ -257,6 +274,29 @@ export function PhotoViewer() {
 
   const filmStart = Math.max(0, index - FILMSTRIP_RADIUS);
   const film = index >= 0 ? ids.slice(filmStart, index + FILMSTRIP_RADIUS + 1) : [];
+  const filmstrip = (onPick: (id: Id) => void) =>
+    film.length > 1 && (
+      <ul aria-label="รูปใกล้เคียงในชุดนี้" className="flex shrink-0 justify-center gap-2 overflow-hidden px-3 pt-1 pb-3">
+        {film.map((id) => {
+          // รูปที่เพิ่งแต่ง: ภาพย่อของการแต่งล่าสุด ไม่ใช่ภาพเดิมที่จำไว้
+          const known = id === photoId ? data : qc.getQueryData<PhotoDetails>(qk.photo(id));
+          const src = assetUrl('thumb', id, known ? (known.editId ?? known.revisionId) : undefined);
+          return (
+            <li key={id} className="shrink-0">
+              <button
+                type="button"
+                aria-label={id === photoId ? 'รูปที่กำลังดู' : 'เปิดรูปนี้'}
+                aria-current={id === photoId || undefined}
+                onClick={() => onPick(id)}
+                className={cn('block h-[58px] w-[88px] overflow-hidden rounded-lg bg-white/5', id === photoId ? 'ring-[3px] ring-brand' : 'opacity-70 hover:opacity-100')}
+              >
+                <FilmThumb src={src} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
 
   return (
     <div role="dialog" aria-modal="false" aria-label="ตัวดูภาพ" data-testid="photo-viewer" className="anim-fade absolute inset-0 z-30 flex flex-col bg-canvas">
@@ -320,7 +360,11 @@ export function PhotoViewer() {
           type="button"
           role="switch"
           aria-checked={showFaces}
-          onClick={() => setShowFaces((v) => !v)}
+          onClick={() => {
+            setFacesOn(!showFaces);
+            setDrawMode(false);
+            setSelectedFaceId(null);
+          }}
           data-testid="viewer-toggle-faces"
           className={cn(
             'inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[13px] font-semibold',
@@ -406,10 +450,7 @@ export function PhotoViewer() {
             </MenuItem>
             <MenuItem
               icon={<ScanFace />}
-              onSelect={() => {
-                setShowFaces(true);
-                setDrawMode(true);
-              }}
+              onSelect={() => setDrawMode(true)}
             >
               เพิ่มกรอบใบหน้า
             </MenuItem>
@@ -515,30 +556,7 @@ export function PhotoViewer() {
               </button>
             )}
           </div>
-          {film.length > 1 && (
-            <ul aria-label="รูปใกล้เคียงในชุดนี้" className="flex shrink-0 justify-center gap-2 overflow-hidden px-3 pt-1 pb-3">
-              {film.map((id) => (
-                <li key={id} className="shrink-0">
-                  <button
-                    type="button"
-                    aria-label={id === photoId ? 'รูปที่กำลังดู' : 'เปิดรูปนี้'}
-                    aria-current={id === photoId || undefined}
-                    onClick={() => goTo(id)}
-                    className={cn('block h-[58px] w-[88px] overflow-hidden rounded-lg bg-white/5', id === photoId ? 'ring-[3px] ring-brand' : 'opacity-70 hover:opacity-100')}
-                  >
-                    <img
-                      src={assetUrl('thumb', id, id === photoId && data ? (data.editId ?? data.revisionId) : undefined)}
-                      alt=""
-                      loading="lazy"
-                      draggable={false}
-                      className="size-full object-cover"
-                      onError={(event) => (event.currentTarget.style.visibility = 'hidden')}
-                    />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          {filmstrip(goTo)}
         </div>
 
         {inspectorOpen && (
@@ -551,15 +569,9 @@ export function PhotoViewer() {
               <ViewerInspector
                 details={data}
                 selectedFaceId={selectedFaceId}
-                onSelectFace={(id) => {
-                  setSelectedFaceId(id);
-                  if (id) setShowFaces(true);
-                }}
+                onSelectFace={setSelectedFaceId}
                 drawMode={drawMode}
-                onDrawModeChange={(on) => {
-                  setDrawMode(on);
-                  if (on) setShowFaces(true);
-                }}
+                onDrawModeChange={setDrawMode}
                 onReveal={() => reveal.mutate()}
                 onOpenOriginal={() => openOriginal.mutate()}
                 onSetCover={() => setCover.mutate()}
@@ -572,12 +584,12 @@ export function PhotoViewer() {
       </div>
 
       {data && <ExportDialog open={exporting} onOpenChange={setExporting} selection={{ kind: 'explicit', photoIds: [photoId] }} count={1} previewPhotoId={photoId} />}
-      {editing && data && !(data.width > 0 && data.originalAvailable) && (
-        // แต่งทีละรูปมาถึงรูปที่แต่งไม่ได้ตอนนี้: บอกเหตุ แล้วให้ไปต่อได้ ไม่ค้างเงียบ ๆ
+      {editorData && !editable && (
+        // โหมดแต่งภาพมาถึงรูปที่แต่งไม่ได้ตอนนี้: บอกเหตุ แล้วให้ไปต่อได้ ไม่ค้างเงียบ ๆ
         <div role="status" data-testid="viewer-edit-skip" className="absolute bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm text-ink shadow-card">
-          {data.originalAvailable ? 'รูปนี้ยังเตรียมข้อมูลไม่เสร็จ จึงยังแต่งไม่ได้' : 'ไฟล์ต้นฉบับของรูปนี้ไม่พร้อม จึงแต่งไม่ได้ตอนนี้'}
-          {editNext ? (
-            <Button size="sm" variant="primary" icon={<ChevronRight className="size-4" aria-hidden />} onClick={() => editNext()}>
+          {editorData.originalAvailable ? 'รูปนี้ยังเตรียมข้อมูลไม่เสร็จ จึงยังแต่งไม่ได้' : 'ไฟล์ต้นฉบับของรูปนี้ไม่พร้อม จึงแต่งไม่ได้ตอนนี้'}
+          {nextId ? (
+            <Button size="sm" variant="primary" icon={<ChevronRight className="size-4" aria-hidden />} onClick={() => step(1)}>
               แต่งรูปถัดไป
             </Button>
           ) : (
@@ -587,16 +599,26 @@ export function PhotoViewer() {
           )}
         </div>
       )}
-      {editing && data && data.width > 0 && data.originalAvailable && (
+      {editable && (
         <WithoutHelpLinks>
           <PhotoEditor
-            key={photoId}
-            details={data}
-            onClose={() => setEditing(false)}
+            key={editorData.id}
+            details={editorData}
+            originLabel={viewer.session.current.originLabel}
+            position={index >= 0 && total > 1 ? { index, total } : null}
+            hasPrevious={Boolean(previousId)}
+            hasNext={Boolean(nextId)}
+            onStep={step}
+            onGoTo={goTo}
+            onFlag={applyFlag}
             onSaved={applyEdited}
-            sequence={index >= 0 && total > 1 ? { index, total, next: editNext } : undefined}
-            initialTab={editorTab.current}
-            onTabChange={(next) => (editorTab.current = next)}
+            onDone={() => setEditing(false)}
+            onExit={close}
+            filmstrip={filmstrip}
+            initialPanel={editorPanel.current}
+            onPanelChange={(panel) => (editorPanel.current = panel)}
+            history={editorHistory.current.get(editorData.id)}
+            onKeepHistory={(h) => editorHistory.current.set(editorData.id, h)}
           />
         </WithoutHelpLinks>
       )}

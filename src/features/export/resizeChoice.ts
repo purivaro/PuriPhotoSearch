@@ -15,7 +15,7 @@ export interface ResizeChoice {
 export const DEFAULT_RESIZE_CHOICE: ResizeChoice = { preset: 'original', customPx: '1280', maxValue: '1', maxUnit: 'MB' };
 
 export const PRESETS: { value: ResizePreset; label: string }[] = [
-  { value: 'original', label: 'ต้นฉบับ (คัดลอกไฟล์เดิม ไม่ย่อ)' },
+  { value: 'original', label: 'ขนาดเดิม (ไม่ย่อ)' },
   { value: '2048', label: 'ด้านยาว 2048 px — คมชัด เหมาะกับโพสต์และดูบนจอคอม' },
   { value: '1600', label: 'ด้านยาว 1600 px — เหมาะกับส่งทางแชต เช่น LINE' },
   { value: '1080', label: 'ด้านยาว 1080 px — ไฟล์เล็ก ดูบนมือถือ' },
@@ -37,12 +37,6 @@ export interface ResizeOptions {
 }
 
 export const EXPORT_OPTIONS: ResizeOptions = { presets: PRESETS, pxMin: PX_MIN, bytesMin: BYTES_MIN };
-
-/** ใส่ลายน้ำแล้วไม่มีการคัดลอกไฟล์เดิม: "ต้นฉบับ" หมายถึงขนาดเดิมที่บันทึกใหม่ */
-export const EXPORT_WATERMARK_OPTIONS: ResizeOptions = {
-  ...EXPORT_OPTIONS,
-  presets: PRESETS.map((p) => (p.value === 'original' ? { ...p, label: 'ขนาดเดิม (ไม่ย่อ)' } : p)),
-};
 
 // ย่อไฟล์ต้นฉบับ: ไม่ต่ำกว่าภาพที่ตัววิเคราะห์ใบหน้าใช้ (Rust: shrink::MIN_EDGE / MIN_BYTES)
 export const SHRINK_OPTIONS: ResizeOptions = {

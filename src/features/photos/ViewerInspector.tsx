@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, FolderOpen, Image as ImageIcon, ScanFace, ScanSearch, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
+import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, FolderOpen, Image as ImageIcon, Pencil, ScanFace, ScanSearch, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
 import { LevelBadge } from '@/features/faces/LevelBadge';
+import { suggestedName } from '@/features/review/reviewModel';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { InlineNotice, StatusBadge } from '@/components/ui/Feedback';
 import { HelpLink } from '@/components/ui/HelpLink';
 import { Menu, MenuContent, MenuItem, MenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Overlay';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
+import { PersonEditorDialog } from '@/features/people/PersonEditorDialog';
 import { PersonPicker } from '@/features/people/PersonPicker';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatCount, formatTakenAt, formatThaiDate } from '@/lib/format';
@@ -231,6 +233,7 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
   const { assign, confirmSuggestion, rejectSuggestion, unassign, ignore, setPersonCover } = useFaceMutations(photoId);
   const [picking, setPicking] = useState(false);
   const [confirmIgnore, setConfirmIgnore] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const rowRef = useRef<HTMLLIElement>(null);
   const navigate = useNavigate();
   // ค้นรูปที่มีหน้านี้ (S07): แสดงเมื่อมีตัววิเคราะห์ใบหน้าพร้อมใช้เท่านั้น — ไม่มีปุ่มที่กดแล้วใช้ไม่ได้
@@ -256,7 +259,7 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
         {/* ครอปของใบหน้านี้เอง ไม่ใช่ภาพตัวแทนของบุคคล */}
         <FaceAvatar asset={`face/${face.id}`} name={person?.displayName ?? ''} decorative className="size-11" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-bold text-ink">{person ? person.displayName : suggestion ? `อาจเป็น “${suggestion.person.displayName}”` : 'ยังไม่ทราบชื่อ'}</span>
+          <span className="block truncate text-[15px] font-bold text-ink">{person ? person.displayName : suggestion ? suggestedName(suggestion.level, suggestion.person.displayName) : 'ยังไม่ทราบชื่อ'}</span>
           {person ? (
             <StatusBadge tone="ok" icon={<CircleCheck aria-hidden />}>
               ยืนยันแล้ว
@@ -264,7 +267,7 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
           ) : suggestion ? (
             <span className="flex flex-wrap items-center gap-1">
               <StatusBadge tone="neutral" icon={<ScanFace aria-hidden />}>
-                AI เสนอ · รอตรวจสอบ
+                AI จับคู่ให้ · ยังไม่ยืนยัน
               </StatusBadge>
               <LevelBadge level={suggestion.level} />
             </span>
@@ -324,6 +327,11 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
             </MenuTrigger>
             <MenuContent>
               {person && (
+                <MenuItem icon={<Pencil />} onSelect={() => setRenaming(true)} data-testid="face-rename-person">
+                  แก้ไขชื่อ
+                </MenuItem>
+              )}
+              {person && (
                 <MenuItem icon={<ImageIcon />} onSelect={() => setPersonCover.mutate({ personId: person.id, faceId: face.id })}>
                   ใช้เป็นภาพตัวแทนของ {person.displayName}
                 </MenuItem>
@@ -341,6 +349,7 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
         </div>
       )}
 
+      {person && <PersonEditorDialog open={renaming} onOpenChange={setRenaming} personId={person.id} />}
       <ConfirmDialog
         open={confirmIgnore}
         onOpenChange={setConfirmIgnore}

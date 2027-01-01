@@ -5,7 +5,7 @@ import { EXPORT_OPTIONS, type ResizeChoice, type ResizeOptions, type ResizePrese
 export type ResizeHints = Record<'original' | 'long_edge' | 'max', string>;
 
 const EXPORT_HINTS: ResizeHints = {
-  original: 'คัดลอกไฟล์ต้นฉบับทุกไบต์ คมชัดที่สุด ขนาดไฟล์เท่าต้นฉบับ',
+  original: 'คมชัดที่สุด · รูปที่แต่งแล้วและไฟล์ RAW สร้างเป็น JPEG คุณภาพสูงขนาดเต็ม · รูปที่ไม่ได้แต่งคัดลอกไฟล์เดิมทุกไบต์',
   long_edge: 'ย่อเฉพาะรูปที่ใหญ่กว่านี้ (รูปที่เล็กกว่าคัดลอกไฟล์เดิม) · บันทึกเป็น JPEG คุณภาพสูง เก็บวันที่ถ่ายและข้อมูลกล้องไว้',
   max: 'ย่อเฉพาะรูปที่ไฟล์ใหญ่กว่านี้ โดยลดขนาดภาพก่อนแล้วใช้คุณภาพสูงสุดที่ยังไม่เกิน · บันทึกเป็น JPEG เก็บวันที่ถ่ายไว้',
 };

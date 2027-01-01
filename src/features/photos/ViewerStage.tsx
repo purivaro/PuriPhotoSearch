@@ -3,6 +3,7 @@ import { CircleCheck, CircleHelp, CloudOff, ScanFace, Sparkles, X } from 'lucide
 import { Button } from '@/components/ui/Button';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/Overlay';
 import { LevelBadge } from '@/features/faces/LevelBadge';
+import { suggestedName } from '@/features/review/reviewModel';
 import { PersonPicker, type PersonChoice } from '@/features/people/PersonPicker';
 import { cn } from '@/lib/cn';
 import { formatCount, newRequestId } from '@/lib/format';
@@ -463,7 +464,7 @@ interface FaceFrameProps {
 function FaceFrame({ face, selected, inert, naming, busy, onSelect, onNamingChange, onPick, onConfirmSuggestion, onRejectSuggestion }: FaceFrameProps) {
   const confirmed = Boolean(face.person);
   const suggestion = confirmed ? null : face.suggestion;
-  const label = confirmed ? `${face.person?.displayName} · ยืนยันแล้ว` : suggestion ? `อาจเป็น “${suggestion.person.displayName}” — รอตรวจสอบ` : 'ยังไม่ทราบชื่อ';
+  const label = confirmed ? `${face.person?.displayName} · ยืนยันแล้ว` : suggestion ? `${suggestedName(suggestion.level, suggestion.person.displayName)} · ${suggestion.level === 'close' ? 'AI จับคู่ให้' : 'ควรตรวจสอบ'}` : 'ยังไม่ทราบชื่อ';
   const frame = (
     <button
       type="button"
@@ -475,7 +476,7 @@ function FaceFrame({ face, selected, inert, naming, busy, onSelect, onNamingChan
         confirmed
           ? `ใบหน้าของ ${face.person?.displayName} ยืนยันแล้ว`
           : suggestion
-            ? `ใบหน้าที่ AI เสนอว่าอาจเป็น ${suggestion.person.displayName} รอตรวจสอบ กดเพื่อยืนยันหรือตั้งชื่อ`
+            ? `ใบหน้าที่ AI จับคู่ว่า${suggestion.level === 'close' ? 'เป็น' : 'อาจเป็น'} ${suggestion.person.displayName} ยังไม่ได้ยืนยัน กดเพื่อยืนยันหรือตั้งชื่อ`
             : 'ใบหน้าที่ยังไม่ทราบชื่อ กดเพื่อตั้งชื่อ'
       }
       aria-pressed={selected}

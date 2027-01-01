@@ -162,7 +162,7 @@ export function PersonDetailPage() {
           <Button
             icon={<SlidersHorizontal className="size-4" aria-hidden />}
             onClick={editThisPerson}
-            title="เปิดรูปของคนนี้ที่ยังไม่แต่งทีละรูป บันทึกแล้วไปรูปถัดไปได้เลย"
+            title="เปิดรูปของคนนี้ที่ยังไม่แต่งทีละรูป กด → เพื่อบันทึกแล้วไปรูปถัดไป"
             data-testid="person-edit-photos"
           >
             แต่งรูปของคนนี้
