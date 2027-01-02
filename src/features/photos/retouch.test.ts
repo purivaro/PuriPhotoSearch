@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Retouch } from '@/lib/ipc/types';
-import { AUTO_LOOKS, NO_LOOK, NO_RETOUCH, RETOUCH_ITEMS, bodyAmount, describeRetouch, lookOf, needsPoints, onBoxes, patchLook, retouchIsActive, retouchMoves, sameLook, setBody, shareLook, sharedIsActive, tidy } from './retouch';
+import { AUTO_LOOKS, NO_LOOK, NO_RETOUCH, RETOUCH_ITEMS, bodyAmount, describeRetouch, levelsOf, lookOf, needsPoints, onBoxes, patchLook, retouchIsActive, retouchMoves, sameLook, setBody, shareLook, sharedIsActive, tidy } from './retouch';
 
 describe('ตัวผอม (DECISIONS ข้อ 41)', () => {
   it('มีผลแม้ไม่มีกรอบใบหน้า และสรุปเป็นภาษาผู้ใช้', () => {
@@ -70,7 +70,16 @@ describe('แต่งหน้าทีละคน (DECISIONS ข้อ 98)', 
     const r = patchLook(null, both, null, full!)!;
     expect(needsPoints(r)).toBe(true);
     expect(sameLook(r, full!)).toBe(true);
-    expect(describeRetouch(r)).toBe('ผิวเนียน 65 · ลบสิวฝ้า 90 · ผิวเสมอ 60 · และอีก 7 อย่าง');
+    expect(describeRetouch(r)).toBe('ผิวเนียน 65 · ลบสิวฝ้า 90 · ผิวเสมอ 60 · และอีก 9 อย่าง');
+  });
+
+  it('แถบที่ปรับได้สองทาง: เก็บค่าติดลบ สรุปเป็นคำ และนับว่าขยับเนื้อภาพ', () => {
+    const r = patchLook(null, both, null, { chinLength: -40, mouthSize: 30 })!;
+    expect(r).toEqual({ faces: both, ...NO_LOOK, chinLength: -40, mouthSize: 30 });
+    expect(describeRetouch(r)).toBe('ปากใหญ่ขึ้น 30 · คางสั้นลง 40');
+    expect([retouchIsActive(r), retouchMoves(r), needsPoints(r)]).toEqual([true, true, true]);
+    expect(patchLook(r, both, null, { chinLength: 0, mouthSize: 0 })).toBeNull();
+    for (const item of RETOUCH_ITEMS) expect(levelsOf(item).some((l) => l.value < 0)).toBe(!!item.ways);
   });
 
   it('ผิวเนียน ลดริ้วรอย หน้าเรียวไม่ต้องมีตัวหาจุด', () => {

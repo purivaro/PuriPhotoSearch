@@ -15,12 +15,12 @@ import {
   NO_LOOK,
   NO_RETOUCH,
   RETOUCH_ITEMS,
-  RETOUCH_LEVELS,
   SHAPE_ITEMS,
   SKIN_ITEMS,
   bodyAmount,
   describeLook,
   faceBoxes,
+  levelsOf,
   lookNeedsPoints,
   lookOf,
   onBoxes,
@@ -32,7 +32,7 @@ import {
   type RetouchKey,
 } from './retouch';
 import { ToolGrid, ToolTile } from './ToolTile';
-import { BodyIcon, BrightIcon, EvenIcon, EyesIcon, ShineIcon, SlimIcon, SmoothIcon, SpotsIcon, TeethIcon, ThinIcon, UnderEyeIcon, WrinkleIcon } from './toolIcons';
+import { BodyIcon, BrightIcon, ChinIcon, EvenIcon, EyeSizeIcon, EyesIcon, MouthIcon, NoseIcon, ShineIcon, SlimIcon, SmileIcon, SmoothIcon, SpotsIcon, TeethIcon, ThinIcon, UnderEyeIcon, WrinkleIcon } from './toolIcons';
 import { bodyReady, type FacePoints, type SubjectMapState } from './useSubjectMap';
 
 interface BeautyPanelProps {
@@ -58,13 +58,21 @@ const ICONS: Record<ToolKey, () => React.ReactNode> = {
   wrinkles: WrinkleIcon,
   underEye: UnderEyeIcon,
   eyes: EyesIcon,
+  eyeSize: EyeSizeIcon,
   teeth: TeethIcon,
+  smile: SmileIcon,
+  mouthSize: MouthIcon,
   slim: SlimIcon,
   thin: ThinIcon,
+  chinLength: ChinIcon,
+  noseSlim: NoseIcon,
   body: BodyIcon,
 };
 const BODY = { key: 'body' as const, label: 'ตัวผอม', description: 'ลำตัวแคบลงทุกคนในรูป แอปเติมฉากหลังให้' };
-const TOOLS: { key: ToolKey; label: string; description: string; needs?: 'skin' | 'points' }[] = [...RETOUCH_ITEMS, BODY];
+type Tool = Omit<(typeof RETOUCH_ITEMS)[number], 'key'> & { key: ToolKey };
+const TOOLS: Tool[] = [...RETOUCH_ITEMS, BODY];
+/** ค่าบนช่องและแถบ: ปรับได้สองทาง = มีเครื่องหมายบอกทาง */
+const shown = (v: number, { ways }: Tool) => (ways && v > 0 ? `+${formatCount(v)}` : formatCount(v));
 const GROUPS = [
   { id: 'skin', title: 'ผิว', icon: Sparkles, items: SKIN_ITEMS },
   { id: 'eyes', title: 'ตาและปาก', icon: Eye, items: EYE_ITEMS },
@@ -161,7 +169,9 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
     );
 
   const editor = () => {
-    const { label, needs } = TOOLS.find((t) => t.key === tool)!;
+    const item = TOOLS.find((t) => t.key === tool)!;
+    const { label, needs, ways } = item;
+    const levels = levelsOf(item);
     const isBody = tool === 'body';
     const model: Want['model'] | null = isBody ? 'body' : needs ? 'eyes' : null;
     const unsupported = isBody
@@ -190,16 +200,17 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
                 id={sliderId(tool)}
                 label={label}
                 value={value}
-                min={0}
+                min={ways ? -100 : 0}
                 max={100}
                 step={1}
                 defaultValue={0}
-                format={(v) => formatCount(v)}
+                ends={ways}
+                format={(v) => shown(v, item)}
                 onChange={(v) => (isBody ? applyBody(v, false) : apply({ [tool]: v }, false))}
               />
             )}
-            <div className="grid grid-cols-4 gap-1" role="group" aria-label={`ระดับ${label}`}>
-              {RETOUCH_LEVELS.map((level) => (
+            <div className={cn('grid gap-1', ways ? 'grid-cols-3' : 'grid-cols-4')} role="group" aria-label={`ระดับ${label}`}>
+              {levels.map((level) => (
                 <button
                   key={level.label}
                   type="button"
@@ -232,7 +243,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
     );
   };
 
-  const tile = (t: (typeof TOOLS)[number]) => {
+  const tile = (t: Tool) => {
     const Icon = ICONS[t.key];
     const v = t.key === 'body' ? bodyAmount(current) : valueOf(look, t.key);
     const everyone = t.key === 'body' && person !== null;
@@ -243,7 +254,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
         label={t.label}
         tip={everyone ? 'ตัวผอมใช้กับทุกคนในรูป เลือก “ทุกคน” ก่อน' : t.description}
         selected={tool === t.key}
-        value={v > 0 ? formatCount(v) : null}
+        value={v !== 0 ? shown(v, t) : null}
         disabled={everyone || (t.needs === 'points' && seen === 0)}
         onClick={() => {
           setTool(t.key);
@@ -293,7 +304,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
       )}
       {GROUPS.filter((g) => !noFaces || g.id === 'shape').map((g) => {
         const shape = g.id === 'shape';
-        const items: typeof TOOLS = [...(noFaces ? [] : g.items), ...(shape ? [BODY] : [])];
+        const items: Tool[] = [...(noFaces ? [] : g.items), ...(shape ? [BODY] : [])];
         const body = shape ? bodyAmount(current) : 0;
         const summary = [noFaces ? null : describeLook(look, g.items), body > 0 && `ตัวผอม ${formatCount(body)}`].filter(Boolean).join(' · ') || null;
         return (

@@ -952,7 +952,7 @@ export interface Removal {
   brush?: [number, number, number][];
 }
 
-/** แถบแต่งหน้าของคนหนึ่ง (DECISIONS ข้อ 31, 98) · ค่า 0–100 · แถบที่ไม่มี = 0 */
+/** แถบแต่งหน้าของคนหนึ่ง (DECISIONS ข้อ 31, 98, 99) · ค่า 0–100 · แถบที่ไม่มี = 0 */
 export interface FaceLook {
   /** ผิวเนียน */
   smooth: number;
@@ -976,6 +976,16 @@ export interface FaceLook {
   eyes?: number;
   /** ฟันขาว */
   teeth?: number;
+  /** ตาโต */
+  eyeSize?: number;
+  /** จมูกเรียว */
+  noseSlim?: number;
+  /** คาง: สั้นลง −100 ถึงยาวขึ้น 100 */
+  chinLength?: number;
+  /** ปาก: เล็กลง −100 ถึงใหญ่ขึ้น 100 */
+  mouthSize?: number;
+  /** ยิ้ม */
+  smile?: number;
 }
 
 /** แต่งหน้าและรูปร่าง: แถบของทุกคนที่มีกรอบใบหน้า */

@@ -27,6 +27,7 @@ pub mod export;
 pub mod eyes;
 pub mod face_search;
 pub mod face_shape;
+mod face_warp;
 pub mod faces;
 pub mod filters;
 pub mod history;

@@ -817,9 +817,10 @@ fn develop_framed(raw_bytes: &[u8], base: &RawBase, s: &EditSettings, max_edge: 
     let aspect = base.jpeg.0 as f64 / base.jpeg.1.max(1) as f64;
     // แก้เลนส์: กรอบของ JPEG อยู่บนภาพที่แก้แล้ว → จุดเดียวกันบนภาพจากเซนเซอร์ (DECISIONS ข้อ 34)
     let lens = info.lens.filter(|_| base.lens);
+    let moved = s.retouch.as_ref().and_then(|r| r.warp(aspect));
     let point = |a: f64, b: f64| {
         let (u, v) = g.inverse(a, b);
-        s.retouch.as_ref().map_or((u, v), |r| r.source_point(u, v, aspect))
+        moved.as_ref().map_or((u, v), |m| m.face_point(u, v))
     };
     let to_raw = |u: f64, v: f64| {
         let (x, y) = base.frame.to_raw(u, v, upright, o);

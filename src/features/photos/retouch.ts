@@ -1,7 +1,7 @@
 import type { FaceBox, FaceLook, Retouch } from '@/lib/ipc/types';
 
 /**
- * แต่งหน้าและรูปร่าง (DECISIONS ข้อ 31, 41, 98) ฝั่ง UI — ภาพคิดใน Rust (`crates/core/src/retouch.rs` `beauty.rs`) ทั้งตัวอย่างสดและไฟล์ที่บันทึก
+ * แต่งหน้าและรูปร่าง (DECISIONS ข้อ 31, 41, 98, 99) ฝั่ง UI — ภาพคิดใน Rust (`crates/core/src/retouch.rs` `beauty.rs` `face_warp.rs`) ทั้งตัวอย่างสดและไฟล์ที่บันทึก
  */
 
 export type RetouchKey = keyof FaceLook;
@@ -21,7 +21,14 @@ interface RetouchItem {
   description: string;
   /** ใช้จุดบนใบหน้า (ต้องมีตัวหาจุด): skin = หน้าที่หาจุดไม่ได้ยังแต่งจากสีผิวได้ · points = ต้องหาจุดเจอ */
   needs?: 'skin' | 'points';
+  /** ปรับได้สองทาง −100 ถึง 100: คำของแต่ละทาง [ลบ, บวก] */
+  ways?: [string, string];
 }
+
+/** ปุ่มระดับของแถบหนึ่ง */
+export const levelsOf = ({ ways }: Pick<RetouchItem, 'ways'>): { label: string; value: number }[] =>
+  ways ? [{ label: ways[0], value: -50 }, { label: 'เท่าเดิม', value: 0 }, { label: ways[1], value: 50 }] : RETOUCH_LEVELS;
+
 export const SKIN_ITEMS: RetouchItem[] = [
   { key: 'smooth', label: 'ผิวเนียน', description: 'ลดรูขุมขนและผิวไม่เรียบ ตา คิ้ว ปากยังคม' },
   { key: 'spots', label: 'ลบสิวฝ้า', description: 'สิว จุดแดง และจุดด่างดำหายไป ร่องแก้มและไรผมอยู่ครบ', needs: 'skin' },
@@ -33,17 +40,23 @@ export const SKIN_ITEMS: RetouchItem[] = [
 export const EYE_ITEMS: RetouchItem[] = [
   { key: 'underEye', label: 'ใต้ตาสว่าง', description: 'ถุงใต้ตาและรอยคล้ำใต้ตาจางลง', needs: 'points' },
   { key: 'eyes', label: 'ตาใส', description: 'ตาขาวสะอาด ตาดำคมชัด', needs: 'points' },
+  { key: 'eyeSize', label: 'ตาโต', description: 'ตาโตขึ้นทั้งสองข้าง', needs: 'points' },
   { key: 'teeth', label: 'ฟันขาว', description: 'ฟันขาวขึ้นและไม่เหลือง', needs: 'points' },
+  { key: 'smile', label: 'ยิ้ม', description: 'มุมปากยกขึ้น', needs: 'points' },
+  { key: 'mouthSize', label: 'ปาก', description: 'ปากเล็กลงหรือใหญ่ขึ้น', needs: 'points', ways: ['เล็กลง', 'ใหญ่ขึ้น'] },
 ];
 export const SHAPE_ITEMS: RetouchItem[] = [
   { key: 'slim', label: 'หน้าเรียว', description: 'กรามถึงคางเรียวลง' },
   { key: 'thin', label: 'หน้าผอม', description: 'แก้มเล็กลง' },
+  { key: 'chinLength', label: 'คาง', description: 'คางสั้นลงหรือยาวขึ้น', needs: 'points', ways: ['สั้นลง', 'ยาวขึ้น'] },
+  { key: 'noseSlim', label: 'จมูกเรียว', description: 'ปีกจมูกแคบลง', needs: 'points' },
 ];
 export const RETOUCH_ITEMS: RetouchItem[] = [...SKIN_ITEMS, ...EYE_ITEMS, ...SHAPE_ITEMS];
 
 /** เรียงตามที่ Rust เก็บ (`Look`) — ค่าที่เก็บไว้กับค่าบนจอจึงเทียบกันได้ตรง ๆ */
 const ALWAYS = ['smooth', 'wrinkles', 'slim', 'thin'] as const;
-const OPTIONAL = ['spots', 'even', 'shine', 'bright', 'underEye', 'eyes', 'teeth'] as const;
+const SHAPES = ['eyeSize', 'noseSlim', 'chinLength', 'mouthSize', 'smile'] as const;
+const OPTIONAL = ['spots', 'even', 'shine', 'bright', 'underEye', 'eyes', 'teeth', ...SHAPES] as const;
 
 export const NO_LOOK: FaceLook = { smooth: 0, wrinkles: 0, slim: 0, thin: 0 };
 export const NO_RETOUCH: Retouch = { faces: [], ...NO_LOOK };
@@ -52,7 +65,7 @@ export const NO_RETOUCH: Retouch = { faces: [], ...NO_LOOK };
 export const AUTO_LOOKS: { key: string; label: string; look: FaceLook }[] = [
   { key: 'natural', label: 'ธรรมชาติ', look: { ...NO_LOOK, smooth: 25, spots: 50, even: 25, shine: 20, underEye: 30, eyes: 15, teeth: 20 } },
   { key: 'glow', label: 'สวยใส', look: { ...NO_LOOK, smooth: 45, wrinkles: 25, spots: 70, even: 45, shine: 35, bright: 30, underEye: 50, eyes: 35, teeth: 40 } },
-  { key: 'full', label: 'จัดเต็ม', look: { ...NO_LOOK, smooth: 65, wrinkles: 50, slim: 25, spots: 90, even: 60, shine: 50, bright: 50, underEye: 70, eyes: 50, teeth: 60 } },
+  { key: 'full', label: 'จัดเต็ม', look: { ...NO_LOOK, smooth: 65, wrinkles: 50, slim: 25, spots: 90, even: 60, shine: 50, bright: 50, underEye: 70, eyes: 50, teeth: 60, eyeSize: 25, noseSlim: 20 } },
 ];
 
 export const valueOf = (look: FaceLook, key: RetouchKey): number => look[key] ?? 0;
@@ -60,7 +73,7 @@ export const valueOf = (look: FaceLook, key: RetouchKey): number => look[key] ??
 /** เฉพาะแถบแต่งหน้า เรียงแบบเดียวกันเสมอ และไม่มีแถบที่เป็น 0 (ยกเว้นสี่แถบแรกที่ Rust เก็บเสมอ) */
 function plain(look: FaceLook): FaceLook {
   const out: FaceLook = { smooth: look.smooth, wrinkles: look.wrinkles, slim: look.slim, thin: look.thin };
-  for (const key of OPTIONAL) if (valueOf(look, key) > 0) out[key] = look[key];
+  for (const key of OPTIONAL) if (valueOf(look, key) !== 0) out[key] = look[key];
   return out;
 }
 export const sameLook = (a: FaceLook, b: FaceLook) => [...ALWAYS, ...OPTIONAL].every((key) => valueOf(a, key) === valueOf(b, key));
@@ -80,11 +93,11 @@ export const retouchIsActive = (r: Retouch | null | undefined): r is Retouch => 
 /** วางให้รูปอื่นได้: ค่าของทุกคนหรือตัวผอม (ที่ตั้งแยกทีละคนเป็นของคนในรูปนี้เท่านั้น) */
 export const sharedIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && ((r.faces.length > 0 && lookIsActive(r)) || bodyAmount(r) > 0);
 
-/** ขยับเนื้อภาพ (หน้าเรียว หน้าผอม ตัวผอม) */
-export const retouchMoves = (r: Retouch | null | undefined) => looksOf(r).some((l) => l.slim > 0 || l.thin > 0) || bodyAmount(r) > 0;
+/** ขยับเนื้อภาพ (รูปหน้า ตา จมูก ปาก ตัวผอม) */
+export const retouchMoves = (r: Retouch | null | undefined) => looksOf(r).some((l) => l.slim > 0 || l.thin > 0 || SHAPES.some((key) => valueOf(l, key) !== 0)) || bodyAmount(r) > 0;
 
 /** ใช้เครื่องมือที่ต้องมีตัวหาจุดบนใบหน้า */
-export const lookNeedsPoints = (look: Partial<FaceLook>) => OPTIONAL.some((key) => (look[key] ?? 0) > 0);
+export const lookNeedsPoints = (look: Partial<FaceLook>) => OPTIONAL.some((key) => (look[key] ?? 0) !== 0);
 export const needsPoints = (r: Retouch | null | undefined) => looksOf(r).some(lookNeedsPoints);
 
 /** กรอบของใบหน้าทุกหน้าของรูป (บนภาพเดิม) */
@@ -139,7 +152,11 @@ export function setBody(r: Retouch | null, boxes: Box[], body: number): Retouch 
   return retouchIsActive(next) ? tidy(next) : null;
 }
 
-const listed = (look: FaceLook, items = RETOUCH_ITEMS) => items.filter(({ key }) => valueOf(look, key) > 0).map(({ key, label }) => `${label} ${valueOf(look, key)}`);
+const listed = (look: FaceLook, items = RETOUCH_ITEMS) =>
+  items.flatMap(({ key, label, ways }) => {
+    const v = valueOf(look, key);
+    return v === 0 ? [] : [`${label}${ways ? ways[v < 0 ? 0 : 1] : ''} ${Math.abs(v)}`];
+  });
 
 const MAX_LISTED = 3;
 const brief = (parts: string[]) => (parts.length > MAX_LISTED + 1 ? [...parts.slice(0, MAX_LISTED), `และอีก ${parts.length - MAX_LISTED} อย่าง`] : parts).join(' · ');

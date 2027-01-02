@@ -81,6 +81,21 @@ pub struct Look {
     /// ฟันขาว
     #[serde(skip_serializing_if = "zero")]
     pub teeth: f64,
+    /// ตาโต — ตั้งแต่แถบนี้ลงไปขยับเนื้อภาพรอบจุดบนใบหน้า ([`crate::face_warp`] DECISIONS ข้อ 99)
+    #[serde(skip_serializing_if = "zero")]
+    pub eye_size: f64,
+    /// จมูกเรียว
+    #[serde(skip_serializing_if = "zero")]
+    pub nose_slim: f64,
+    /// คาง: สั้นลง −100 ถึงยาวขึ้น 100
+    #[serde(skip_serializing_if = "zero")]
+    pub chin_length: f64,
+    /// ปาก: เล็กลง −100 ถึงใหญ่ขึ้น 100
+    #[serde(skip_serializing_if = "zero")]
+    pub mouth_size: f64,
+    /// ยิ้ม (มุมปากยกขึ้น)
+    #[serde(skip_serializing_if = "zero")]
+    pub smile: f64,
 }
 
 fn zero(v: &f64) -> bool {
@@ -101,13 +116,27 @@ impl Look {
         [self.spots, self.even, self.shine, self.bright, self.under_eye, self.eyes, self.teeth].iter().any(|v| *v > 0.0)
     }
 
+    /// ขยับเนื้อภาพรอบจุดบนใบหน้า
+    pub(crate) fn reshapes(&self) -> bool {
+        [self.eye_size, self.nose_slim, self.chin_length, self.mouth_size, self.smile].iter().any(|v| *v != 0.0)
+    }
+
+    /// ต้องมีตัวหาจุดบนใบหน้า
+    pub(crate) fn needs_points(&self) -> bool {
+        self.paints() || self.reshapes()
+    }
+
     fn is_active(&self) -> bool {
-        self.warps() || self.smooths() || self.paints()
+        self.warps() || self.smooths() || self.needs_points()
     }
 
     fn valid(&self) -> bool {
-        let Look { smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth } = *self;
-        [smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth].into_iter().all(amount)
+        let Look { smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth, .. } = *self;
+        let Look { eye_size, nose_slim, chin_length, mouth_size, smile, .. } = *self;
+        [smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth, eye_size, nose_slim, smile]
+            .into_iter()
+            .all(amount)
+            && [chin_length, mouth_size].into_iter().all(|v| amount(v.abs()))
     }
 }
 
@@ -153,11 +182,7 @@ impl Retouch {
 
     /// ต้องแนบจุดบนใบหน้าก่อนสร้างภาพ
     pub fn needs_shapes(&self) -> bool {
-        self.any(Look::paints)
-    }
-
-    fn warps(&self) -> bool {
-        self.any(Look::warps)
+        self.any(Look::needs_points)
     }
 
     /// ตัวผอมที่ใช้ได้ตอนนี้: (ระดับ, แผนที่แนบแล้ว) — ยังไม่แนบแผน (กำลังเตรียมรูป) = ยังไม่มีผลกับภาพ
@@ -165,27 +190,12 @@ impl Retouch {
         self.plan.0.as_ref().filter(|_| self.body > 0.0).map(|p| (self.body, p))
     }
 
-    /// ขยับเนื้อภาพ (หน้าเรียว/หน้าผอม หรือตัวผอมที่แนบแผนแล้ว) — บริเวณของ Mask และเส้นแปรงตามเนื้อภาพไปด้วย [`Retouch::origin`]
-    pub fn moves(&self) -> bool {
-        self.warps() || self.body_plan().is_some()
-    }
-
-    /// เนื้อภาพที่เห็นที่จุด (u, v) ของภาพหลังรีทัช มาจากจุดไหนของภาพเดิม (สัดส่วน) — ลำดับเดียวกับภาพ: หน้าเรียว/หน้าผอม แล้วตัวผอม
-    /// · บริเวณที่หาจากเนื้อภาพ (ใบหน้า ตัวคน ส่วนของคน ท้องฟ้า) และเส้นแปรงคิดที่จุดนี้ จึงอยู่บนตัวคนที่ขยับไปแล้ว
-    /// (DECISIONS ข้อ 69) · ข้างตัวคนขยับตามตัวคนแล้วค่อย ๆ หมดไปตามระยะ ([`crate::body::BodyPlan::origin`])
-    pub fn origin(&self, u: f64, v: f64, aspect: f64) -> (f64, f64) {
-        let (u, v) = self.source_point(u, v, aspect);
-        (self.body_plan().map_or(u, |(amount, plan)| plan.origin(amount, u, v)), v)
-    }
-
-    /// ระยะมากสุดที่เนื้อภาพขยับตามแนวนอน (สัดส่วนของความกว้างภาพเดิม) — ขอบเผื่อของกรอบที่ Mask ต้องคิด
-    pub fn reach(&self) -> f64 {
-        let push = |(i, b): (usize, &[f64; 4])| {
-            let look = self.look_of(i);
-            (look.slim / 100.0 * JAW_PUSH + look.thin / 100.0 * CHEEK_PUSH) * b[2] / 2.0
-        };
-        self.faces.iter().enumerate().map(push).fold(0.0, f64::max)
-            + self.body_plan().map_or(0.0, |(amount, plan)| plan.reach(amount))
+    /// การขยับเนื้อภาพของรีทัชนี้ตามที่แนบมาแล้ว — None = เนื้อภาพไม่ขยับ · ยังไม่แนบแผนตัวผอมหรือจุดบนใบหน้า (กำลังเตรียมรูป)
+    /// = ส่วนนั้นยังไม่ขยับ · ทุกที่ที่ต้องรู้ว่าเนื้อภาพไปอยู่ไหนใช้ตัวนี้ตัวเดียว · `aspect` = กว้าง/สูงของภาพเดิม
+    pub fn warp(&self, aspect: f64) -> Option<Warp<'_>> {
+        let faces: Vec<FaceWarp> = (0..self.faces.len()).filter_map(|i| FaceWarp::of(self, i, aspect)).collect();
+        let body = self.body_plan();
+        (!faces.is_empty() || body.is_some()).then_some(Warp { faces, body, aspect })
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -223,36 +233,105 @@ impl Retouch {
     pub fn on_faces(&self, faces: &[[f64; 4]]) -> Retouch {
         Retouch { faces: faces.to_vec(), look: self.look, body: self.body, ..Default::default() }
     }
+}
 
-    /// จุดบนภาพเดิม (สัดส่วน) ที่ภาพหลังหน้าเรียว/หน้าผอมนำสีมา — `aspect` = กว้าง/สูงของภาพเดิม
-    /// (คิดระยะในหน่วยความสูงของภาพ ไม่ขึ้นกับความละเอียด) · ดันไม่เกินความชันของแถบ เนื้อภาพจึงไม่พับทับกัน
-    pub fn source_point(&self, u: f64, v: f64, aspect: f64) -> (f64, f64) {
-        if !self.warps() {
+/// การขยับเนื้อภาพของรีทัช ([`Retouch::warp`]) — เตรียมครั้งเดียวต่อภาพ แล้วถามทีละจุด
+pub struct Warp<'a> {
+    faces: Vec<FaceWarp>,
+    body: Option<(f64, &'a crate::body::BodyPlan)>,
+    aspect: f64,
+}
+
+impl Warp<'_> {
+    /// จุดบนภาพเดิม (สัดส่วน) ที่ภาพหลังปรับรูปหน้านำสีมา (ไม่รวมตัวผอม — ภาพของตัวผอมสร้างจากแผนเอง)
+    pub fn face_point(&self, u: f64, v: f64) -> (f64, f64) {
+        if self.faces.is_empty() {
             return (u, v);
         }
-        let mut x = u * aspect;
-        for (i, b) in self.faces.iter().enumerate() {
-            let look = self.look_of(i);
-            if !look.warps() {
-                continue;
-            }
-            let (bx, bw) = (b[0] * aspect, b[2] * aspect);
-            let ty = (v - b[1]) / b[3];
-            // ครึ่งความกว้างของหน้าที่ระดับนี้
-            let narrow = ((ty - CONTOUR_FROM).max(0.0) / CONTOUR_SPAN).min(1.0);
-            let half = bw / 2.0 * (1.0 - narrow * narrow).sqrt().max(CONTOUR_MIN);
-            let cx = bx + bw / 2.0;
-            let t = (x - cx).abs() / half;
-            let across = smoothstep(INNER, 1.0, t) * (1.0 - smoothstep(1.0, OUTER, t));
-            if across <= 0.0 {
-                continue;
-            }
-            let push = look.slim / 100.0 * band(ty, JAW_BAND) * JAW_PUSH
-                + look.thin / 100.0 * band(ty, CHEEK_BAND) * CHEEK_PUSH;
-            // ภาพผลนำสีมาจากด้านนอกกว่า = ขอบหน้าขยับเข้า
-            x += (x - cx).signum() * push * across * half;
+        // ระยะทุกอย่างคิดในหน่วยความสูงของภาพ ไม่ขึ้นกับความละเอียด
+        let [x, y] = self.faces.iter().fold([u * self.aspect, v], |p, f| f.source(p));
+        (x / self.aspect, y)
+    }
+
+    /// เนื้อภาพที่เห็นที่จุด (u, v) ของภาพหลังรีทัช มาจากจุดไหนของภาพเดิม (สัดส่วน) — ลำดับเดียวกับภาพ: รูปหน้า แล้วตัวผอม
+    /// · บริเวณที่หาจากเนื้อภาพ (ใบหน้า ตัวคน ส่วนของคน ท้องฟ้า) และเส้นแปรงคิดที่จุดนี้ จึงอยู่บนตัวคนที่ขยับไปแล้ว
+    /// (DECISIONS ข้อ 69) · ข้างตัวคนขยับตามตัวคนแล้วค่อย ๆ หมดไปตามระยะ ([`crate::body::BodyPlan::origin`])
+    pub fn origin(&self, u: f64, v: f64) -> (f64, f64) {
+        let (u, v) = self.face_point(u, v);
+        (self.body.map_or(u, |(amount, plan)| plan.origin(amount, u, v)), v)
+    }
+
+    /// ระยะมากสุดที่เนื้อภาพขยับไม่ว่าทิศไหน (เทียบกับความกว้างของภาพเดิม) — ขอบเผื่อของกรอบที่ Mask และการแต่งหน้าต้องคิด
+    pub fn reach(&self) -> f64 {
+        self.faces.iter().map(|f| f.reach).fold(0.0, f64::max) / self.aspect
+            + self.body.map_or(0.0, |(amount, plan)| plan.reach(amount))
+    }
+}
+
+/// การขยับของใบหน้าหนึ่งใบ (ทุกระยะในหน่วยความสูงของภาพเดิม)
+struct FaceWarp {
+    /// กรอบใบหน้า x y w h
+    face: [f64; 4],
+    /// ระยะดันของกรามและแก้ม
+    jaw: f64,
+    cheek: f64,
+    features: Option<crate::face_warp::Features>,
+    /// นอกกรอบนี้ไม่ขยับเลย x0 y0 x1 y1
+    within: [f64; 4],
+    reach: f64,
+}
+
+impl FaceWarp {
+    fn of(r: &Retouch, i: usize, aspect: f64) -> Option<FaceWarp> {
+        let look = r.look_of(i);
+        let b = &r.faces[i];
+        let face = [b[0] * aspect, b[1], b[2] * aspect, b[3]];
+        let (jaw, cheek) = (look.slim / 100.0 * JAW_PUSH, look.thin / 100.0 * CHEEK_PUSH);
+        let features = r.shapes.of(i).and_then(|crate::face_shape::FaceShape(p)| {
+            let points: Vec<[f64; 2]> = p.iter().map(|p| [p[0] * aspect, p[1]]).collect();
+            crate::face_warp::Features::of(&points, look)
+        });
+        let half = face[2] / 2.0;
+        let sides = look.warps().then(|| {
+            let cx = face[0] + half;
+            let level = |t: f64| face[1] + face[3] * t;
+            let out = [cx - OUTER * half, level(CHEEK_BAND.0), cx + OUTER * half, level(JAW_BAND.2)];
+            (out, (jaw + cheek) * half)
+        });
+        let moved = features.as_ref().map(crate::face_warp::Features::extent);
+        let (within, reach) = match (sides, moved) {
+            (Some((a, m)), Some((b, n))) => ([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])], m + n),
+            (a, b) => a.or(b)?,
+        };
+        Some(FaceWarp { face, jaw, cheek, features, within, reach })
+    }
+
+    /// จุดในภาพผลนำสีมาจากจุดไหน · ดันไม่เกินความชันของแถบ เนื้อภาพจึงไม่พับทับกัน
+    fn source(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [x0, y0, x1, y1] = self.within;
+        if x < x0 || x > x1 || y < y0 || y > y1 {
+            return [x, y];
         }
-        (x / aspect, v)
+        let p = [self.sides(x, y), y];
+        self.features.as_ref().map_or(p, |f| f.source(p))
+    }
+
+    /// หน้าเรียว/หน้าผอม
+    fn sides(&self, x: f64, y: f64) -> f64 {
+        let [bx, by, bw, bh] = self.face;
+        let ty = (y - by) / bh;
+        let push = band(ty, JAW_BAND) * self.jaw + band(ty, CHEEK_BAND) * self.cheek;
+        if push <= 0.0 {
+            return x;
+        }
+        // ครึ่งความกว้างของหน้าที่ระดับนี้
+        let narrow = ((ty - CONTOUR_FROM).max(0.0) / CONTOUR_SPAN).min(1.0);
+        let half = bw / 2.0 * (1.0 - narrow * narrow).sqrt().max(CONTOUR_MIN);
+        let cx = bx + bw / 2.0;
+        let t = (x - cx).abs() / half;
+        let across = smoothstep(INNER, 1.0, t) * (1.0 - smoothstep(1.0, OUTER, t));
+        // ภาพผลนำสีมาจากด้านนอกกว่า = ขอบหน้าขยับเข้า
+        x + (x - cx).signum() * push * across * half
     }
 }
 
@@ -284,23 +363,23 @@ pub(crate) fn warp_image(img: DynamicImage, s: &crate::edit::EditSettings) -> Dy
     // ลบคน/สิ่งของและตัวผอม: รอบเดียวกับหน้าเรียว ลำดับเดียวกับตัวอย่างสด (จุดของหน้าเรียว → ตัวผอมที่จุดนั้น → ภาพเดิมหลังลบ)
     // ได้ภาพเดียวกันทุกพิกเซล
     let body = retouch.and_then(Retouch::body_plan);
+    let moved = retouch.and_then(|r| r.warp(img.width() as f64 / img.height() as f64));
     if body.is_some() || crate::remove::active(&s.removals) {
-        let aspect = img.width() as f64 / img.height() as f64;
         return crate::body::apply(img, body, &s.removals, |u, v| {
-            retouch.map_or((u, v), |r| r.source_point(u, v, aspect))
+            moved.as_ref().map_or((u, v), |m| m.face_point(u, v))
         });
     }
-    let Some(r) = retouch.filter(|r| r.warps()) else { return img };
+    let Some(r) = &moved else { return img };
     match img {
-        DynamicImage::ImageRgb8(src) => DynamicImage::ImageRgb8(warp(&src, r)),
-        DynamicImage::ImageRgba8(src) => DynamicImage::ImageRgba8(warp(&src, r)),
-        DynamicImage::ImageRgb32F(src) => DynamicImage::ImageRgb32F(warp(&src, r)),
-        other => DynamicImage::ImageRgba8(warp(&other.to_rgba8(), r)),
+        DynamicImage::ImageRgb8(src) => DynamicImage::ImageRgb8(warped(&src, r)),
+        DynamicImage::ImageRgba8(src) => DynamicImage::ImageRgba8(warped(&src, r)),
+        DynamicImage::ImageRgb32F(src) => DynamicImage::ImageRgb32F(warped(&src, r)),
+        other => DynamicImage::ImageRgba8(warped(&other.to_rgba8(), r)),
     }
 }
 
-/// ทุกพิกเซลย้อนไปหาจุดต้นทางของ [`Retouch::source_point`] แล้วผสมสี่พิกเซลรอบ ๆ (bilinear) — แบบเดียวกับการสุ่มของตัวอย่างสด
-fn warp<P>(src: &ImageBuffer<P, Vec<P::Subpixel>>, r: &Retouch) -> ImageBuffer<P, Vec<P::Subpixel>>
+/// ทุกพิกเซลย้อนไปหาจุดต้นทางของ [`Warp::face_point`] แล้วผสมสี่พิกเซลรอบ ๆ (bilinear) — แบบเดียวกับการสุ่มของตัวอย่างสด
+fn warped<P>(src: &ImageBuffer<P, Vec<P::Subpixel>>, by: &Warp) -> ImageBuffer<P, Vec<P::Subpixel>>
 where
     P: Pixel + Send + Sync,
     P::Subpixel: crate::edit::Channel + Send + Sync,
@@ -308,13 +387,12 @@ where
     use crate::edit::Channel;
     let n = P::CHANNEL_COUNT as usize;
     let (w, h) = (src.width() as usize, src.height() as usize);
-    let aspect = w as f64 / h as f64;
     let raw = src.as_raw();
     let mut out = raw.clone();
     out.par_chunks_mut(w * n).enumerate().for_each(|(y, line)| {
         for x in 0..w {
             let (u, v) = ((x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64);
-            let (su, sv) = r.source_point(u, v, aspect);
+            let (su, sv) = by.face_point(u, v);
             if (su, sv) == (u, v) {
                 continue;
             }
@@ -526,11 +604,12 @@ mod tests {
         let r = Retouch { faces: vec![[0.3, 0.2, 0.4, 0.6]], look, ..Default::default() };
         // จุดที่ขอบกรามซ้ายนำสีมาจากด้านนอก (ขอบหน้าจึงขยับเข้า) · กลางหน้าและฉากไกล ๆ อยู่ที่เดิม
         let (u, v) = (0.3 + 0.4 * 0.12, 0.2 + 0.6 * 0.78);
-        let (su, _) = r.source_point(u, v, 1.0);
+        let moved = r.warp(1.0).unwrap();
+        let (su, _) = moved.face_point(u, v);
         assert!(su < u - 0.005, "{su} < {u}");
-        let (ru, _) = r.source_point(0.3 + 0.4 * 0.88, v, 1.0);
+        let (ru, _) = moved.face_point(0.3 + 0.4 * 0.88, v);
         assert!(ru > 0.3 + 0.4 * 0.88 + 0.005);
-        assert_eq!(r.source_point(0.05, 0.05, 1.0), (0.05, 0.05));
+        assert_eq!(moved.face_point(0.05, 0.05), (0.05, 0.05));
         // ภาพจริง: กรอบตรงกับ "หน้า" ที่วาด (x 30–170, y 15–195) — ความกว้างที่ระดับกรามและแก้มแคบลง ตาไม่ขยับ
         let img = portrait();
         let fit = Retouch { faces: vec![[0.15, 0.075, 0.7, 0.9]], ..r.clone() };
@@ -579,9 +658,10 @@ mod tests {
         let own = Look { slim: 80.0, ..Default::default() };
         let r = Retouch { own: vec![None, Some(own)], ..r };
         let (jaw, v) = (0.12 * 0.2, 0.1 + 0.3 * 0.8);
-        assert_eq!(r.source_point(0.1 + jaw, v, 1.0).0, 0.1 + jaw);
-        assert!(r.source_point(0.6 + jaw, v, 1.0).0 < 0.6 + jaw);
-        assert!(r.reach() > 0.0);
+        let warp = r.warp(1.0).unwrap();
+        assert_eq!(warp.face_point(0.1 + jaw, v).0, 0.1 + jaw);
+        assert!(warp.face_point(0.6 + jaw, v).0 < 0.6 + jaw);
+        assert!(warp.reach() > 0.0);
         let json = serde_json::to_string(&r).unwrap();
         assert_eq!(serde_json::from_str::<Retouch>(&json).unwrap(), r, "{json}");
         // กรอบของรูปนี้เปลี่ยน (หน้าใหม่แทรกหน้าแรก คนแรกหายไป): แถบเฉพาะคนยังเป็นของคนเดิม
@@ -591,6 +671,6 @@ mod tests {
         // วางให้รูปอื่น: ใช้แถบของทุกคนเท่านั้น
         let other = r.on_faces(&[[0.2, 0.2, 0.2, 0.2]]);
         assert_eq!((other.look.smooth, other.own.len()), (25.0, 0));
-        assert!(!other.warps());
+        assert!(other.warp(1.0).is_none());
     }
 }
