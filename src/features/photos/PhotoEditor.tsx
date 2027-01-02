@@ -1162,7 +1162,7 @@ export function PhotoEditor({
                   <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
                 </>
               ) : tab === 'masks' ? (
-                <>
+                <div className="space-y-2.5">
                   <RetouchPanel
                     retouch={settings.retouch ?? null}
                     faces={details.faces}
@@ -1181,27 +1181,25 @@ export function PhotoEditor({
                     onBrushSize={setBrushSize}
                     onHover={setHoverRemoval}
                   />
-                  <div className="border-t border-line pt-4">
-                    <MaskPanel
-                      masks={settings.masks ?? []}
-                      faces={details.faces}
-                      selected={activeMask}
-                      onSelect={selectMask}
-                      onChange={changeMasks}
-                      onShowArea={setShowArea}
-                      gradientTool={gradientTool}
-                      onGradientTool={chooseGradientTool}
-                      brushing={activeBrushing}
-                      onBrushing={chooseBrushing}
-                      brush={brush}
-                      onBrush={(patch) => setBrush({ ...brush, ...patch })}
-                      brushOverlay={brushOverlay}
-                      onBrushOverlay={setBrushOverlay}
-                      onUndoStroke={undoStroke}
-                      subject={subject}
-                    />
-                  </div>
-                </>
+                  <MaskPanel
+                    masks={settings.masks ?? []}
+                    faces={details.faces}
+                    selected={activeMask}
+                    onSelect={selectMask}
+                    onChange={changeMasks}
+                    onShowArea={setShowArea}
+                    gradientTool={gradientTool}
+                    onGradientTool={chooseGradientTool}
+                    brushing={activeBrushing}
+                    onBrushing={chooseBrushing}
+                    brush={brush}
+                    onBrush={(patch) => setBrush({ ...brush, ...patch })}
+                    brushOverlay={brushOverlay}
+                    onBrushOverlay={setBrushOverlay}
+                    onUndoStroke={undoStroke}
+                    subject={subject}
+                  />
+                </div>
               ) : (
                 <>
                   <EditPresets

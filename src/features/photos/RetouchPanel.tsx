@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
-import { PersonStanding, Smile } from 'lucide-react';
-import { TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
+import { useContext, useEffect, useState } from 'react';
+import { Smile } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatCount } from '@/lib/format';
+import { useRemembered } from '@/lib/useRemembered';
 import type { FaceBox, Retouch } from '@/lib/ipc/types';
-import { SliderRow } from './AdjustControls';
-import { NO_RETOUCH, RETOUCH_ITEMS, RETOUCH_LEVELS, bodyAmount, faceBoxes, retouchIsActive, type RetouchKey } from './retouch';
+import { Collapsible, SliderRow } from './AdjustControls';
+import { NO_RETOUCH, RETOUCH_ITEMS, RETOUCH_LEVELS, bodyAmount, describeRetouch, faceBoxes, retouchIsActive, type RetouchKey } from './retouch';
 import { FillModelsInstall } from './FillModelsInstall';
+import { KeySliderContext } from './keySliders';
+import { ToolGrid, ToolTile } from './ToolTile';
+import { BodyIcon, SlimIcon, SmoothIcon, ThinIcon, WrinkleIcon } from './toolIcons';
 import { bodyReady, type SubjectMapState } from './useSubjectMap';
 
 interface RetouchPanelProps {
@@ -17,151 +20,136 @@ interface RetouchPanelProps {
   subject: SubjectMapState;
 }
 
-/** ปุ่มระดับ ไม่/เบา/กลาง/มาก */
-function Levels({ label, value, onPick, testId, disabled }: { label: string; value: number; onPick: (v: number) => void; testId: string; disabled?: boolean }) {
-  return (
-    <div className="flex shrink-0 gap-1" role="group" aria-label={`ระดับ${label}`}>
-      {RETOUCH_LEVELS.map((level) => (
-        <button
-          key={level.label}
-          type="button"
-          onClick={() => onPick(level.value)}
-          disabled={disabled}
-          aria-pressed={value === level.value}
-          className={cn(
-            'h-7 rounded-full border px-2.5 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-            value === level.value ? 'border-action bg-action text-white' : 'border-line-strong bg-surface text-ink enabled:hover:border-action enabled:hover:text-action',
-          )}
-          data-testid={testId}
-        >
-          {level.label}
-        </button>
-      ))}
-    </div>
-  );
-}
+type ToolKey = RetouchKey | 'body';
+const ICONS = { smooth: SmoothIcon, wrinkles: WrinkleIcon, slim: SlimIcon, thin: ThinIcon, body: BodyIcon };
+const TOOLS: { key: ToolKey; label: string; description: string }[] = [...RETOUCH_ITEMS, { key: 'body', label: 'ตัวผอม', description: 'ลำตัวแคบลงทุกคนในรูป แอปเติมฉากหลังให้' }];
+const sliderId = (key: ToolKey) => `retouch-${key}-slider`;
 
 /**
- * รีทัชใบหน้า (DECISIONS ข้อ 31): ผิวเนียน ลดริ้วรอย หน้าเรียว หน้าผอม — ทุกใบหน้าของรูป เลือกระดับหรือเลื่อนแถบละเอียด
- * · รูปร่าง (ข้อ 41): ตัวผอม — ทุกคนในรูป ใช้ตัวแยกตัวคน + ตัวเติมฉากหลัง (ดาวน์โหลดครั้งเดียว)
+ * หน้าและรูปร่าง (DECISIONS ข้อ 31, 41, 96): เลือกเครื่องมือจากตาราง แถบข้างล่างเป็นของเครื่องมือที่เลือก — มีผลกับทุกคนในรูป
+ * · ตัวผอมใช้ตัวแยกตัวคน + ตัวเติมฉากหลัง: ยังไม่มี = ถามดาวน์โหลดก่อน แล้วตั้งระดับที่เลือกไว้ให้เองเมื่อเสร็จ
  */
 export function RetouchPanel({ retouch, faces, onChange, subject }: RetouchPanelProps) {
   const current = retouch ?? NO_RETOUCH;
+  const [tool, setTool] = useRemembered<ToolKey>('editor.beautyTool', 'smooth', (v) => TOOLS.some((t) => t.key === v));
+  const { choose } = useContext(KeySliderContext);
+  const valueOf = (key: ToolKey) => (key === 'body' ? bodyAmount(current) : current[key]);
   // ใช้ใบหน้าของรูปตอนนี้ทุกครั้งที่ปรับ (ใบหน้าที่เพิ่ง/ลบในตัวดูภาพก็ตามทัน — ตัวผอมใช้หาคอของแต่ละคน)
-  const set = (key: RetouchKey | 'body', value: number) => {
+  const set = (key: ToolKey, value: number) => {
     const next = { ...current, faces: faceBoxes(faces), [key]: value };
     onChange(retouchIsActive(next) ? next : null);
   };
 
-  return (
-    <div className="space-y-5">
-      <section className="space-y-3" data-testid="retouch-panel">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-          <Smile className="size-4 text-muted" aria-hidden /> รีทัชใบหน้า
-          {faces.length > 0 && <span className="font-normal text-muted">· {formatCount(faces.length)} คน</span>}
-        </h3>
-        {faces.length === 0 ? (
-          <p className="text-[12.5px] text-muted">ยังไม่มีใบหน้าในรูปนี้ — เพิ่มกรอบใบหน้าได้ในตัวดูภาพ</p>
-        ) : (
-          <>
-            {RETOUCH_ITEMS.map(({ key, label, description }) => (
-              <div key={key} className="space-y-1.5" data-testid={`retouch-${key}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <Tooltip label={description} delay={TIP_DELAY} side="left">
-                    <span className="text-[13px] font-semibold text-ink">{label}</span>
-                  </Tooltip>
-                  <Levels label={label} value={current[key]} onPick={(v) => set(key, v)} testId={`retouch-${key}-level`} />
-                </div>
-                <SliderRow
-                  id={`retouch-${key}-slider`}
-                  label="ปรับละเอียด"
-                  value={current[key]}
-                  min={0}
-                  max={100}
-                  step={1}
-                  defaultValue={0}
-                  format={(v) => formatCount(v)}
-                  onChange={(v) => set(key, v)}
-                />
-              </div>
-            ))}
-          </>
-        )}
-      </section>
-      <BodySection value={bodyAmount(current)} onChange={(v) => set('body', v)} subject={subject} />
-    </div>
-  );
-}
-
-/** ตัวผอม: ยังไม่มีตัวแยกตัวคน/ตัวเติมฉากหลัง = ถามดาวน์โหลดก่อน แล้วตั้งระดับที่เลือกไว้ให้เองเมื่อเสร็จ */
-function BodySection({ value, onChange, subject }: { value: number; onChange: (v: number) => void; subject: SubjectMapState }) {
   const status = subject.status;
   const ready = bodyReady(status);
   const unsupported = !!status && (status.state === 'unsupported' || status.fill.state === 'unsupported');
-  // ระดับที่เลือกไว้ระหว่างรอดาวน์โหลด
+  // ระดับของตัวผอมที่เลือกไว้ระหว่างรอดาวน์โหลด
   const [want, setWant] = useState<number | null>(null);
-  const pick = (v: number) => {
-    if (ready || v === 0) {
+  useEffect(() => {
+    if (ready && want !== null) {
+      set('body', want);
       setWant(null);
-      onChange(v);
+    }
+    // set เปลี่ยนทุกครั้งที่วาดใหม่ — รอเฉพาะตอนพร้อม
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, want]);
+
+  const { label } = TOOLS.find((t) => t.key === tool)!;
+  const isBody = tool === 'body';
+  const noFaces = !isBody && faces.length === 0;
+  const pick = (v: number) => {
+    if (!isBody || ready || v === 0) {
+      setWant(null);
+      set(tool, v);
     } else {
       setWant(v);
     }
   };
-  useEffect(() => {
-    if (ready && want !== null) {
-      onChange(want);
-      setWant(null);
-    }
-    // onChange เปลี่ยนทุกครั้งที่วาดใหม่ — รอเฉพาะตอนพร้อม
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, want]);
+  const value = isBody ? (want ?? valueOf(tool)) : valueOf(tool);
 
   return (
-    <section className="space-y-3 border-t border-line pt-4" data-testid="body-panel">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-        <PersonStanding className="size-4 text-muted" aria-hidden /> รูปร่าง
-      </h3>
-      <div className="space-y-1.5" data-testid="retouch-body">
-        <div className="flex items-center justify-between gap-2">
-          <Tooltip label="ลำตัวแคบลงทุกคนในรูป แอปเติมฉากหลังให้" delay={TIP_DELAY} side="left">
-            <span className="text-[13px] font-semibold text-ink">ตัวผอม</span>
-          </Tooltip>
-          <Levels label="ตัวผอม" value={want ?? value} onPick={pick} testId="retouch-body-level" disabled={!status || unsupported} />
-        </div>
-        {unsupported ? (
+    <Collapsible
+      title="หน้าและรูปร่าง"
+      icon={<Smile className="size-4 shrink-0 text-muted" aria-hidden />}
+      tip={faces.length > 0 ? `มีผลกับทุกคนในรูป (${formatCount(faces.length)} คน)` : undefined}
+      active={retouchIsActive(retouch)}
+      summary={describeRetouch(retouch)}
+      onReset={() => {
+        setWant(null);
+        onChange(null);
+      }}
+      startOpen
+      testId="retouch"
+    >
+      <ToolGrid label="เครื่องมือแต่งหน้าและรูปร่าง">
+        {TOOLS.map((t) => {
+          const Icon = ICONS[t.key];
+          const v = valueOf(t.key);
+          return (
+            <ToolTile
+              key={t.key}
+              icon={<Icon />}
+              label={t.label}
+              tip={t.description}
+              selected={tool === t.key}
+              value={v > 0 && (t.key === 'body' || faces.length > 0) ? formatCount(v) : null}
+              onClick={() => {
+                setTool(t.key);
+                choose(sliderId(t.key));
+              }}
+              testId={`retouch-tool-${t.key}`}
+            />
+          );
+        })}
+      </ToolGrid>
+      <div className="space-y-2 rounded-xl bg-sunken/60 p-3" data-testid={`retouch-${tool}`}>
+        {noFaces ? (
+          <p className="text-[12.5px] text-muted" data-testid="retouch-no-faces">
+            ยังไม่มีใบหน้าในรูปนี้ — เพิ่มกรอบใบหน้าได้ในตัวดูภาพ
+          </p>
+        ) : isBody && unsupported ? (
           <p className="text-[12.5px] text-muted" data-testid="body-unsupported">
             {status.state === 'unsupported' ? status.reason : status.fill.reason}
           </p>
-        ) : ready ? (
-          <SliderRow
-            id="retouch-body-slider"
-            label="ปรับละเอียด"
-            value={value}
-            min={0}
-            max={100}
-            step={1}
-            defaultValue={0}
-            format={(v) => formatCount(v)}
-            onChange={onChange}
-          />
         ) : (
-          want !== null && <BodyInstall subject={subject} onCancel={() => setWant(null)} />
+          <>
+            {(!isBody || ready) && (
+              <SliderRow key={tool} id={sliderId(tool)} label={label} value={valueOf(tool)} min={0} max={100} step={1} defaultValue={0} format={(v) => formatCount(v)} onChange={(v) => set(tool, v)} />
+            )}
+            <div className="grid grid-cols-4 gap-1" role="group" aria-label={`ระดับ${label}`}>
+              {RETOUCH_LEVELS.map((level) => (
+                <button
+                  key={level.label}
+                  type="button"
+                  onClick={() => pick(level.value)}
+                  disabled={isBody && !status}
+                  aria-pressed={value === level.value}
+                  className={cn(
+                    'h-7 rounded-lg border text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                    value !== level.value
+                      ? 'border-line-strong bg-surface text-ink enabled:hover:border-action enabled:hover:text-action'
+                      : level.value === 0
+                        ? 'border-line-strong bg-line-strong/50 text-ink'
+                        : 'border-action bg-action text-on-action',
+                  )}
+                  data-testid={`retouch-${tool}-level`}
+                >
+                  {level.label}
+                </button>
+              ))}
+            </div>
+            {isBody && !ready && want !== null && (
+              <FillModelsInstall
+                subject={subject}
+                onCancel={() => setWant(null)}
+                title="ตัวผอมต้องดาวน์โหลดก่อน (ครั้งเดียว)"
+                after="เสร็จแล้วแอปตั้งตัวผอมตามที่เลือกไว้ให้เอง"
+                testId="body"
+              />
+            )}
+          </>
         )}
       </div>
-    </section>
-  );
-}
-
-/** ถามดาวน์โหลดสิ่งที่ตัวผอมใช้ (เฉพาะตัวที่ยังไม่มี) */
-function BodyInstall({ subject, onCancel }: { subject: SubjectMapState; onCancel: () => void }) {
-  return (
-    <FillModelsInstall
-      subject={subject}
-      onCancel={onCancel}
-      title="ตัวผอมต้องดาวน์โหลดก่อน (ครั้งเดียว)"
-      after="เสร็จแล้วแอปตั้งตัวผอมตามที่เลือกไว้ให้เอง"
-      testId="body"
-    />
+    </Collapsible>
   );
 }

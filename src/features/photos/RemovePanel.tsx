@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Brush, Eraser, RotateCcw, SquareDashedMousePointer, TriangleAlert, Undo2 } from 'lucide-react';
+import { Brush, Eraser, RotateCcw, SquareDashedMousePointer, TriangleAlert, Undo2, UserRoundX } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { cn } from '@/lib/cn';
@@ -7,9 +7,10 @@ import { formatCount, newRequestId } from '@/lib/format';
 import { MOD_KEY } from '@/lib/platform';
 import type { FaceBox, Removal } from '@/lib/ipc/types';
 import { FaceAvatar } from '../people/FaceAvatar';
-import { SliderRow } from './AdjustControls';
+import { Collapsible, SliderRow } from './AdjustControls';
 import { FillModelsInstall } from './FillModelsInstall';
 import { REMOVE_BRUSH, faceRemoved, personRect } from './removals';
+import { ToolGrid, ToolTile } from './ToolTile';
 import type { RemovalsState } from './useRemovals';
 import { bodyReady, type SubjectMapState } from './useSubjectMap';
 
@@ -36,7 +37,7 @@ interface RemovePanelProps {
 }
 
 /**
- * ลบคนหรือสิ่งของ (DECISIONS ข้อ 42): ลากกรอบบนภาพ หรือเลือกจากใบหน้าที่แอปพบ → แอปหาคน/สิ่งของในกรอบแล้วเติมฉากหลังแทน
+ * ลบคนหรือสิ่งของ (DECISIONS ข้อ 42, 96): เลือกจากใบหน้าที่แอปพบ ลากกรอบ หรือระบายบนภาพ → แอปหาคน/สิ่งของในกรอบแล้วเติมฉากหลังแทน
  * · เอาคืนได้ทีละส่วน · ไฟล์ต้นฉบับไม่ถูกแตะ
  */
 export function RemovePanel({ removals, onChange, faces, subject, state, tool, onTool, brushSize, onBrushSize, onHover }: RemovePanelProps) {
@@ -45,57 +46,91 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
   const unsupported = !!status && (status.state === 'unsupported' || status.fill.state === 'unsupported');
   const full = removals.length >= MAX_REMOVALS;
   // กดเครื่องมือระหว่างที่ยังไม่มีโมเดล: ถามดาวน์โหลดก่อน เสร็จแล้วเข้าเครื่องมือนั้นให้เอง
-  const [want, setWant] = useState<RemoveTool | null>(null);
-  useEffect(() => {
-    if (ready && want) {
-      onTool(want);
-      setWant(null);
+  const [want, setWant] = useState<RemoveTool | 'person' | null>(null);
+  // เลือกคนที่จะลบจากใบหน้า
+  const [people, setPeople] = useState(false);
+  const choose = (t: RemoveTool | 'person') => {
+    setWant(null);
+    if (!ready) {
+      setPeople(false);
+      onTool(null);
+      setWant(want === t ? null : t);
+    } else if (t === 'person') {
+      onTool(null);
+      setPeople(!people);
+    } else {
+      setPeople(false);
+      onTool(tool === t ? null : t);
     }
-    // onTool เปลี่ยนทุกครั้งที่วาดใหม่ — รอเฉพาะตอนพร้อม
+  };
+  useEffect(() => {
+    if (ready && want) choose(want);
+    // choose เปลี่ยนทุกครั้งที่วาดใหม่ — รอเฉพาะตอนพร้อม
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, want]);
-  const choose = (t: RemoveTool) => (tool === t ? onTool(null) : ready ? onTool(t) : setWant(t));
   const add = (rect: Removal['rect'], anchor: Removal['anchor']) => onChange([...removals, { id: newRequestId(), rect, anchor }]);
   const pickable = faces.filter((f) => !faceRemoved(f.sourceBbox, removals));
 
   return (
-    <section className="space-y-3 border-t border-line pt-4" data-testid="remove-panel">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-        <Eraser className="size-4 text-muted" aria-hidden /> ลบคนหรือสิ่งของ
-        {removals.length > 0 && <span className="font-normal text-muted">· {formatCount(removals.length)} ส่วน</span>}
-      </h3>
+    <Collapsible
+      title="ลบคนหรือสิ่งของ"
+      icon={<Eraser className="size-4 shrink-0 text-muted" aria-hidden />}
+      active={removals.length > 0}
+      summary={removals.length > 0 ? `${formatCount(removals.length)} ส่วน` : null}
+      status={
+        state.phase === 'preparing' ? (
+          <Spinner className="size-3.5 shrink-0" />
+        ) : removals.length > 0 && (state.phase === 'failed' || state.phase === 'needs_model') ? (
+          <TriangleAlert className="size-4 shrink-0 text-warn" aria-label="ยังลบไม่สำเร็จ" />
+        ) : null
+      }
+      onReset={() => {
+        onHover(null);
+        onChange([]);
+      }}
+      busy={tool !== null}
+      onFold={() => {
+        setPeople(false);
+        onTool(null);
+      }}
+      startOpen
+      testId="remove"
+    >
       {unsupported ? (
         <p className="text-[12.5px] text-muted" data-testid="remove-unsupported">
           {status.state === 'unsupported' ? status.reason : status.fill.reason}
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-1.5">
-            <Button
-              size="sm"
-              variant={tool === 'box' ? 'primary' : 'secondary'}
-              icon={<SquareDashedMousePointer className="size-4" aria-hidden />}
+          <ToolGrid label="วิธีเลือกสิ่งที่จะลบ">
+            <ToolTile
+              icon={<UserRoundX />}
+              label="เลือกคน"
+              tip={faces.length === 0 ? 'ยังไม่มีใบหน้าในรูปนี้ — ใช้ลากกรอบแทน' : 'กดที่ใบหน้าของคนที่จะลบ'}
+              pressed={people || want === 'person'}
+              disabled={!status || full || pickable.length === 0}
+              onClick={() => choose('person')}
+              testId="remove-people"
+            />
+            <ToolTile
+              icon={<SquareDashedMousePointer />}
+              label="ลากกรอบ"
+              tip="เหมาะกับคนและของชิ้นใหญ่"
+              pressed={tool === 'box' || want === 'box'}
               disabled={!status || full}
-              aria-pressed={tool === 'box'}
               onClick={() => choose('box')}
-              title="เหมาะกับคนและของชิ้นใหญ่"
-              data-testid="remove-draw"
-            >
-              ลากกรอบ
-            </Button>
-            <Button
-              size="sm"
-              variant={tool === 'brush' ? 'primary' : 'secondary'}
-              icon={<Brush className="size-4" aria-hidden />}
+              testId="remove-draw"
+            />
+            <ToolTile
+              icon={<Brush />}
+              label="ระบาย"
+              tip="เหมาะกับของเล็ก ๆ สายไฟ ขยะบนพื้น"
+              pressed={tool === 'brush' || want === 'brush'}
               disabled={!status || full}
-              aria-pressed={tool === 'brush'}
               onClick={() => choose('brush')}
-              title="เหมาะกับของเล็ก ๆ สายไฟ ขยะบนพื้น"
-              data-testid="remove-brush"
-            >
-              ระบาย
-            </Button>
-          </div>
+              testId="remove-brush"
+            />
+          </ToolGrid>
           {full && <p className="text-[12.5px] text-muted">ลบได้ไม่เกิน {MAX_REMOVALS} ส่วนต่อรูป — เอาคืนบางส่วนก่อน</p>}
           {tool === 'brush' && (
             <div data-testid="remove-brush-size-row">
@@ -122,27 +157,24 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
               testId="remove"
             />
           )}
-          {ready && pickable.length > 0 && !full && (
-            <div className="space-y-1.5">
-              <p className="text-[12.5px] text-muted">หรือเลือกคนที่จะลบ</p>
-              <div className="flex flex-wrap gap-1.5">
-                {pickable.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => add(personRect(f.sourceBbox), [f.sourceBbox.x + f.sourceBbox.w / 2, f.sourceBbox.y + f.sourceBbox.h / 2])}
-                    title={`ลบ${f.person ? ` ${f.person.displayName}` : 'คนนี้'}ออกจากรูป`}
-                    aria-label={`ลบ${f.person ? ` ${f.person.displayName}` : 'คนนี้'}ออกจากรูป`}
-                    className="group relative rounded-full ring-2 ring-transparent transition hover:ring-danger focus-visible:ring-danger"
-                    data-testid="remove-face"
-                  >
-                    <FaceAvatar asset={`face/${f.id}`} name={f.person?.displayName ?? ''} decorative className="size-10" />
-                    <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-danger text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
-                      <Eraser className="size-2.5" aria-hidden />
-                    </span>
-                  </button>
-                ))}
-              </div>
+          {people && !full && pickable.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="เลือกคนที่จะลบ" data-testid="remove-faces">
+              {pickable.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => add(personRect(f.sourceBbox), [f.sourceBbox.x + f.sourceBbox.w / 2, f.sourceBbox.y + f.sourceBbox.h / 2])}
+                  title={`ลบ${f.person ? ` ${f.person.displayName}` : 'คนนี้'}ออกจากรูป`}
+                  aria-label={`ลบ${f.person ? ` ${f.person.displayName}` : 'คนนี้'}ออกจากรูป`}
+                  className="group relative rounded-full ring-2 ring-transparent transition hover:ring-danger focus-visible:ring-danger"
+                  data-testid="remove-face"
+                >
+                  <FaceAvatar asset={`face/${f.id}`} name={f.person?.displayName ?? ''} decorative className="size-10" />
+                  <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-danger text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
+                    <Eraser className="size-2.5" aria-hidden />
+                  </span>
+                </button>
+              ))}
             </div>
           )}
         </>
@@ -208,6 +240,6 @@ export function RemovePanel({ removals, onChange, faces, subject, state, tool, o
           </ul>
         </>
       )}
-    </section>
+    </Collapsible>
   );
 }
