@@ -160,6 +160,23 @@ mod tests {
     }
 
     /// สีในไฟล์เป็น Display P3: (200, 80, 60) บน P3 = ราว (217, 69, 51) บน sRGB · เทาไม่เปลี่ยน
+    /// iPhone บอกใน EXIF ว่าภาพไม่ใช่ sRGB (เป็น Display P3): สำเนาเป็น sRGB แล้วจึงต้องบอกตามจริง
+    #[test]
+    fn the_copy_says_it_is_srgb() {
+        // ช่องค่า ISO ของไฟล์ทดสอบ → ColorSpace 65535 แบบที่ iPhone เขียน
+        let (iso, space) = (b"\x88\x27\0\x03\0\0\0\x01\0\x40", b"\xA0\x01\0\x03\0\0\0\x01\xFF\xFF");
+        let at = PHONE.windows(iso.len()).position(|w| w == iso).unwrap();
+        let mut phone = PHONE.to_vec();
+        phone[at..at + space.len()].copy_from_slice(space);
+        let color_space = |bytes: &[u8]| {
+            let exif = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(bytes)).unwrap();
+            exif.get_field(exif::Tag::ColorSpace, exif::In::PRIMARY).and_then(|f| f.value.get_uint(0))
+        };
+        let jpeg = media::export_jpeg(&phone, media::Fit::Original, None, None).unwrap();
+        assert_eq!((color_space(&phone), color_space(&jpeg)), (Some(65535), Some(1)));
+        assert!(media::read_exif(&jpeg).taken_at_local.is_some());
+    }
+
     #[test]
     fn colours_become_srgb() {
         let [left, right, ..] = corners(&decode(P3).unwrap());

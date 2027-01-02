@@ -664,6 +664,8 @@ fn metadata_segments(src: &[u8]) -> Vec<Vec<u8>> {
     if crate::heic::is_heic_bytes(src) {
         if let Some(mut tiff) = crate::heic::exif_tiff(src) {
             set_orientation_upright(&mut tiff);
+            // iPhone เขียนว่า "ไม่ใช่ sRGB" เพราะภาพเป็น Display P3 แต่ภาพที่ถอดแล้วเป็น sRGB
+            set_exif_short(&mut tiff, Some(0x8769), 0xA001, 1);
             // segment ยาวได้ไม่เกิน 65,535 ไบต์ (รวมช่องความยาว)
             if let Ok(len) = u16::try_from(2 + 6 + tiff.len()) {
                 out.push([&[0xFF, 0xE1], len.to_be_bytes().as_slice(), b"Exif\0\0", &tiff].concat());
@@ -706,6 +708,11 @@ fn metadata_segments(src: &[u8]) -> Vec<Vec<u8>> {
 
 /// แก้ค่า Orientation (tag 0x0112) ใน IFD0 ของข้อมูล TIFF/EXIF เป็น 1 ถ้ามี
 fn set_orientation_upright(tiff: &mut [u8]) {
+    set_exif_short(tiff, None, 0x0112, 1);
+}
+
+/// แก้ค่า SHORT ตัวเดียวของ `tag` ในที่เดิม (ไฟล์ที่ไม่มี tag นี้ไม่ถูกแตะ) · `inside` = tag ที่ชี้ไปยัง IFD ย่อย ไม่ใส่ = IFD แรก
+fn set_exif_short(tiff: &mut [u8], inside: Option<u16>, tag: u16, value: u16) {
     let le = match tiff.get(0..2) {
         Some(b"II") => true,
         Some(b"MM") => false,
@@ -715,24 +722,26 @@ fn set_orientation_upright(tiff: &mut [u8]) {
         let v = [*b.get(o)?, *b.get(o + 1)?];
         Some(if le { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) })
     };
-    let Some(ifd) = tiff.get(4..8).map(|v| {
-        let v = [v[0], v[1], v[2], v[3]];
-        (if le { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }) as usize
-    }) else {
-        return;
+    let offset_at = |b: &[u8], o: usize| -> Option<usize> {
+        let v = [*b.get(o)?, *b.get(o + 1)?, *b.get(o + 2)?, *b.get(o + 3)?];
+        Some((if le { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }) as usize)
     };
-    let Some(count) = u16_at(tiff, ifd) else { return };
-    for k in 0..count as usize {
-        let entry = ifd + 2 + 12 * k;
-        if entry + 12 > tiff.len() {
-            return;
-        }
-        // tag 0x0112 ชนิด SHORT (3) จำนวน 1: ค่าอยู่ใน 2 ไบต์แรกของช่องค่า
-        if u16_at(tiff, entry) == Some(0x0112) && u16_at(tiff, entry + 2) == Some(3) {
-            let one = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
-            tiff[entry + 8..entry + 10].copy_from_slice(&one);
-            return;
-        }
+    // ต้นช่อง 12 ไบต์ของ tag ใน IFD
+    let entry = |b: &[u8], ifd: usize, tag: u16| -> Option<usize> {
+        (0..u16_at(b, ifd)? as usize)
+            .map(|k| ifd + 2 + 12 * k)
+            .find(|&e| e + 12 <= b.len() && u16_at(b, e) == Some(tag))
+    };
+    let found = offset_at(tiff, 4)
+        .and_then(|ifd| match inside {
+            Some(pointer) => offset_at(tiff, entry(tiff, ifd, pointer)? + 8),
+            None => Some(ifd),
+        })
+        .and_then(|ifd| entry(tiff, ifd, tag))
+        // ชนิด SHORT (3) จำนวน 1: ค่าอยู่ใน 2 ไบต์แรกของช่องค่า
+        .filter(|&e| u16_at(tiff, e + 2) == Some(3));
+    if let Some(e) = found {
+        tiff[e + 8..e + 10].copy_from_slice(&if le { value.to_le_bytes() } else { value.to_be_bytes() });
     }
 }
 
