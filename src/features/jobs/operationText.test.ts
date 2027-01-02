@@ -24,7 +24,7 @@ describe('operationTitle', () => {
   it('บอกสิ่งที่เปลี่ยนของแต่ละชนิด', () => {
     expect(operationTitle(entry('assign_faces'))).toBe('ยืนยัน 2 ใบหน้าเป็น คุณกานต์');
     expect(operationTitle(entry('unassign_faces', { person: null }))).toBe('เอาชื่อออกจาก 2 ใบหน้า');
-    expect(operationTitle(entry('ignore_faces', { person: null, count: 1 }))).toBe('แจ้งว่า 1 กรอบไม่ใช่ใบหน้า');
+    expect(operationTitle(entry('ignore_faces', { person: null, count: 1 }))).toBe('เอากรอบใบหน้าออก 1 กรอบ');
     expect(operationTitle(entry('reject_suggestions'))).toBe('แจ้งว่า 2 ใบหน้าไม่ใช่ คุณกานต์');
     expect(operationTitle(entry('restore_suggestions'))).toBe('ยกเลิกคำแจ้งว่า 2 ใบหน้าไม่ใช่ คุณกานต์');
     expect(operationTitle(entry('create_manual_face', { count: 1, createdPerson: true }))).toBe('วาดกรอบใบหน้าเองและใส่ชื่อ คุณกานต์ (บุคคลใหม่)');
@@ -77,7 +77,7 @@ describe('undoPrompt', () => {
     expect(partial?.title).toBe('ยกเลิกการยืนยัน 1 ใบหน้าเป็น คุณกานต์?');
     expect(partial?.effects).toContain('อีก 1 ใบหน้าในรายการนี้เป็นของ คุณกานต์ อยู่ก่อนแล้ว จึงไม่เปลี่ยน');
     expect(undoPrompt(entry('unassign_faces', { person: null }))?.title).toBe('ใส่ชื่อเดิมคืนให้ 2 ใบหน้า?');
-    expect(undoPrompt(entry('ignore_faces', { person: null, count: 1, changed: 1 }))?.title).toBe('นำ 1 กรอบกลับมาเป็นใบหน้า?');
+    expect(undoPrompt(entry('ignore_faces', { person: null, count: 1, changed: 1 }))?.title).toBe('นำ 1 กรอบกลับมา?');
   });
 
   it('ชนิดที่ย้อนจากรายการไม่ได้', () => {

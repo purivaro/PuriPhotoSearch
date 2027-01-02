@@ -29,7 +29,7 @@ export function operationTitle(entry: OperationEntry): string {
     case 'unassign_faces':
       return `เอาชื่อออกจาก ${faces}`;
     case 'ignore_faces':
-      return `แจ้งว่า ${formatCount(entry.count)} กรอบไม่ใช่ใบหน้า`;
+      return `เอากรอบใบหน้าออก ${formatCount(entry.count)} กรอบ`;
     case 'reject_suggestions':
       return `แจ้งว่า ${faces}ไม่ใช่ ${person}`;
     case 'restore_suggestions':
@@ -101,7 +101,7 @@ export function undoPrompt(entry: OperationEntry): UndoPrompt | null {
     return { title: `ใส่ชื่อเดิมคืนให้ ${formatCount(entry.changed)} ใบหน้า?`, effects: ['ใบหน้ากลับไปเป็นของคนที่ยืนยันไว้ก่อนเอาชื่อออก', whole], confirmLabel: 'ใส่ชื่อคืน' };
   }
   if (entry.kind === 'ignore_faces') {
-    return { title: `นำ ${formatCount(entry.changed)} กรอบกลับมาเป็นใบหน้า?`, effects: ['กรอบกลับมาอยู่บนรูป พร้อมชื่อที่ยืนยันไว้ก่อน (ถ้ามี)', whole], confirmLabel: 'นำกรอบกลับมา' };
+    return { title: `นำ ${formatCount(entry.changed)} กรอบกลับมา?`, effects: ['กรอบกลับมาอยู่บนรูป พร้อมชื่อที่ยืนยันไว้ก่อน (ถ้ามี)', whole], confirmLabel: 'นำกรอบกลับมา' };
   }
   return null;
 }

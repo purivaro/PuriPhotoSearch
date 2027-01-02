@@ -482,7 +482,7 @@ pub fn unassign(app: &App, face_ids: &[String]) -> Result<FaceMutationResult> {
     revoke(app, face_ids, UNASSIGN_KIND, false)
 }
 
-/// "ไม่ใช่ใบหน้า": เก็บการตัดสินไว้ (status = ignored) แทนการลบแถว
+/// เอากรอบออก (ไม่ใช่ใบหน้า หรือคนที่ผู้ใช้ไม่ได้สนใจ): เก็บการตัดสินไว้ (status = ignored) แทนการลบแถว
 pub fn ignore(app: &App, face_ids: &[String]) -> Result<FaceMutationResult> {
     revoke(app, face_ids, IGNORE_KIND, true)
 }

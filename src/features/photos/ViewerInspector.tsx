@@ -18,7 +18,7 @@ import type { FaceBox, Id, PhotoDetails } from '@/lib/ipc/types';
 import { useViewer } from '@/app/navigation';
 import { faceSearchPath } from '@/features/search/FaceSearchPage';
 import { useCapabilities } from '@/lib/queries';
-import { isUnclear, shownFaces } from './unclearFaces';
+import { isUnclear, isUnnamed, shownFaces } from './unclearFaces';
 import { useFaceMutations } from './useFaceMutations';
 import { FILE_MANAGER } from '@/lib/platform';
 
@@ -80,6 +80,9 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, showUnc
   const taken = formatTakenAt(details.takenAt);
   const faces = shownFaces(details.faces, showUnclear, selectedFaceId);
   const unclear = details.faces.filter(isUnclear).length;
+  // เฉพาะใบที่เห็นอยู่ในรายการ: ใบที่ซ่อนไว้ไม่ถูกเอาออกโดยผู้ใช้ไม่เห็น
+  const unnamed = faces.filter(isUnnamed);
+  const { ignore } = useFaceMutations(details.id);
   const eventDate = formatThaiDate(details.eventDate);
   // ขนาดหลังแต่งบอกเฉพาะเมื่อถูกตัดจริง (หมุน 90° ไม่นับ)
   const { edit } = details;
@@ -203,7 +206,7 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, showUnc
         ) : (
           <ul className="mb-3 space-y-1.5">
             {faces.map((face) => (
-              <FaceRow key={face.id} face={face} photoId={details.id} selected={face.id === selectedFaceId} onSelect={() => onSelectFace(face.id === selectedFaceId ? null : face.id)} />
+              <FaceRow key={face.id} face={face} photoId={details.id} selected={face.id === selectedFaceId} onSelect={() => onSelectFace(face.id === selectedFaceId ? null : face.id)} onRemoved={() => face.id === selectedFaceId && onSelectFace(null)} />
             ))}
           </ul>
         )}
@@ -230,12 +233,24 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, showUnc
         >
           {drawMode ? 'ยกเลิกการเพิ่มกรอบ' : 'เพิ่มกรอบใบหน้า'}
         </Button>
+        {unnamed.length > 0 && (
+          <Button
+            className="mt-2 w-full"
+            icon={<X className="size-4" aria-hidden />}
+            title="ใบหน้าที่มีชื่อ และใบที่ AI เสนอชื่อไว้ ยังอยู่"
+            busy={ignore.isPending}
+            onClick={() => ignore.mutate(unnamed, { onSuccess: () => unnamed.some((face) => face.id === selectedFaceId) && onSelectFace(null) })}
+            data-testid="viewer-remove-unnamed"
+          >
+            เอากรอบที่ไม่มีชื่อออก ({formatCount(unnamed.length)})
+          </Button>
+        )}
       </section>
     </div>
   );
 }
 
-function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId: Id; selected: boolean; onSelect: () => void }) {
+function FaceRow({ face, photoId, selected, onSelect, onRemoved }: { face: FaceBox; photoId: Id; selected: boolean; onSelect: () => void; onRemoved: () => void }) {
   const { assign, confirmSuggestion, rejectSuggestion, unassign, ignore, setPersonCover } = useFaceMutations(photoId);
   const [picking, setPicking] = useState(false);
   const [confirmIgnore, setConfirmIgnore] = useState(false);
@@ -247,6 +262,8 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
   const person = face.person;
   // ข้อเสนอของ AI แสดงเฉพาะเมื่อยังไม่มีคนที่ผู้ใช้ยืนยัน
   const suggestion = person ? null : face.suggestion;
+  // ใบที่ไม่มีชื่อเอาออกได้ทันที (เลิกทำได้) · ใบที่มีชื่อถามก่อน เพราะคนนั้นจะหายจากรูปนี้ด้วย
+  const remove = () => ignore.mutate([face], { onSuccess: onRemoved, onSettled: () => setConfirmIgnore(false) });
   const busy = assign.isPending || unassign.isPending || ignore.isPending || confirmSuggestion.isPending || rejectSuggestion.isPending;
 
   useEffect(() => {
@@ -261,25 +278,32 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
       data-face-state={face.person ? 'confirmed' : face.suggestion ? 'suggested' : 'unknown'}
       className={cn('rounded-xl border transition-colors', selected ? 'border-brand-line bg-brand-soft' : 'border-transparent hover:bg-sunken')}
     >
-      <button type="button" onClick={onSelect} aria-expanded={selected} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left">
-        {/* ครอปของใบหน้านี้เอง ไม่ใช่ภาพตัวแทนของบุคคล */}
-        <FaceAvatar asset={`face/${face.id}`} name={person?.displayName ?? ''} decorative className="size-11" />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5 text-[15px] font-bold text-ink">
-            <span className="truncate">{person ? person.displayName : suggestion ? suggestedName(suggestion.level, suggestion.person.displayName) : 'ยังไม่ทราบชื่อ'}</span>
-            {person && <CircleCheck className="size-4 shrink-0 text-ok" aria-label="ยืนยันแล้ว" />}
-          </span>
-          {suggestion ? (
-            <span className="flex flex-wrap items-center gap-1">
-              <StatusBadge tone="neutral" icon={<ScanFace aria-hidden />}>
-                ยังไม่ยืนยัน
-              </StatusBadge>
-              <LevelBadge level={suggestion.level} />
+      <div className="flex items-center">
+        <button type="button" onClick={onSelect} aria-expanded={selected} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left">
+          {/* ครอปของใบหน้านี้เอง ไม่ใช่ภาพตัวแทนของบุคคล */}
+          <FaceAvatar asset={`face/${face.id}`} name={person?.displayName ?? ''} decorative className="size-11" />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5 text-[15px] font-bold text-ink">
+              <span className="truncate">{person ? person.displayName : suggestion ? suggestedName(suggestion.level, suggestion.person.displayName) : 'ยังไม่ทราบชื่อ'}</span>
+              {person && <CircleCheck className="size-4 shrink-0 text-ok" aria-label="ยืนยันแล้ว" />}
             </span>
-          ) : null}
-          {face.outsideCrop && <span className="mt-0.5 block text-[12.5px] text-muted">อยู่นอกกรอบที่ตัดไว้ (ไม่แสดงบนภาพ)</span>}
-        </span>
-      </button>
+            {suggestion ? (
+              <span className="flex flex-wrap items-center gap-1">
+                <StatusBadge tone="neutral" icon={<ScanFace aria-hidden />}>
+                  ยังไม่ยืนยัน
+                </StatusBadge>
+                <LevelBadge level={suggestion.level} />
+              </span>
+            ) : null}
+            {face.outsideCrop && <span className="mt-0.5 block text-[12.5px] text-muted">อยู่นอกกรอบที่ตัดไว้ (ไม่แสดงบนภาพ)</span>}
+          </span>
+        </button>
+        {isUnnamed(face) && !selected && (
+          <IconButton label="เอากรอบออก" size="sm" className="mr-2 shrink-0" disabled={busy} onClick={remove} data-testid="face-remove-quick">
+            <X className="size-4" aria-hidden />
+          </IconButton>
+        )}
+      </div>
 
       {selected && (
         <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5">
@@ -320,51 +344,58 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
               ไม่ใช่บุคคลนี้
             </Button>
           )}
-          <Menu>
-            <MenuTrigger asChild>
-              <IconButton label="คำสั่งเพิ่มเติมของใบหน้านี้" size="sm" disabled={busy}>
-                <EllipsisVertical className="size-4" aria-hidden />
-              </IconButton>
-            </MenuTrigger>
-            <MenuContent>
-              {person && (
-                <MenuItem icon={<Pencil />} onSelect={() => setRenaming(true)} data-testid="face-rename-person">
-                  แก้ไขชื่อ
-                </MenuItem>
-              )}
-              {person && (
-                <MenuItem icon={<ImageIcon />} onSelect={() => setPersonCover.mutate({ personId: person.id, faceId: face.id })}>
-                  ใช้เป็นรูปหลักของ {person.displayName}
-                </MenuItem>
-              )}
-              {canSearchByFace && (
-                <MenuItem icon={<ScanSearch />} onSelect={() => navigate(faceSearchPath(face.id))} data-testid="face-search-similar">
-                  ค้นรูปที่มีหน้านี้
-                </MenuItem>
-              )}
-              <MenuItem tone="danger" icon={<X />} onSelect={() => setConfirmIgnore(true)}>
-                ไม่ใช่ใบหน้า
-              </MenuItem>
-            </MenuContent>
-          </Menu>
+          {!person && (
+            <Button size="sm" icon={<X className="size-3.5" aria-hidden />} busy={ignore.isPending} disabled={busy} onClick={remove} data-testid="face-remove">
+              เอากรอบออก
+            </Button>
+          )}
+          {(person || canSearchByFace) && (
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton label="คำสั่งเพิ่มเติมของใบหน้านี้" size="sm" disabled={busy}>
+                  <EllipsisVertical className="size-4" aria-hidden />
+                </IconButton>
+              </MenuTrigger>
+              <MenuContent>
+                {person && (
+                  <MenuItem icon={<Pencil />} onSelect={() => setRenaming(true)} data-testid="face-rename-person">
+                    แก้ไขชื่อ
+                  </MenuItem>
+                )}
+                {person && (
+                  <MenuItem icon={<ImageIcon />} onSelect={() => setPersonCover.mutate({ personId: person.id, faceId: face.id })}>
+                    ใช้เป็นรูปหลักของ {person.displayName}
+                  </MenuItem>
+                )}
+                {canSearchByFace && (
+                  <MenuItem icon={<ScanSearch />} onSelect={() => navigate(faceSearchPath(face.id))} data-testid="face-search-similar">
+                    ค้นรูปที่มีหน้านี้
+                  </MenuItem>
+                )}
+                {person && (
+                  <MenuItem tone="danger" icon={<X />} onSelect={() => setConfirmIgnore(true)}>
+                    เอากรอบออก
+                  </MenuItem>
+                )}
+              </MenuContent>
+            </Menu>
+          )}
         </div>
       )}
 
       {person && <PersonEditorDialog open={renaming} onOpenChange={setRenaming} personId={person.id} />}
-      <ConfirmDialog
-        open={confirmIgnore}
-        onOpenChange={setConfirmIgnore}
-        title="เอากรอบนี้ออกเพราะไม่ใช่ใบหน้า?"
-        description={
-          person
-            ? `กรอบนี้จะไม่แสดงอีก และ ${person.displayName} จะไม่ถูกนับว่าอยู่ในรูปนี้จากกรอบนี้ รูปต้นฉบับและบุคคลไม่ถูกลบ · เอาออกผิดกด “เลิกทำ” ในแถบแจ้งผล หรือย้อนทีหลังที่ งานและประวัติ › การแก้ข้อมูล`
-            : 'กรอบนี้จะไม่แสดงอีก รูปต้นฉบับไม่ถูกแก้ไข · เอาออกผิดกด “เลิกทำ” ในแถบแจ้งผล หรือย้อนทีหลังที่ งานและประวัติ › การแก้ข้อมูล'
-        }
-        confirmLabel="เอากรอบออก"
-        tone="danger"
-        busy={ignore.isPending}
-        onConfirm={() => ignore.mutate(face, { onSettled: () => setConfirmIgnore(false) })}
-      />
+      {person && (
+        <ConfirmDialog
+          open={confirmIgnore}
+          onOpenChange={setConfirmIgnore}
+          title={`เอากรอบของ ${person.displayName} ออก?`}
+          description={`กรอบนี้จะไม่แสดงอีก และ ${person.displayName} จะไม่ถูกนับว่าอยู่ในรูปนี้จากกรอบนี้ รูปต้นฉบับและบุคคลไม่ถูกลบ · เอาออกผิดกด “เลิกทำ” ในแถบแจ้งผล หรือย้อนทีหลังที่ งานและประวัติ › การแก้ข้อมูล`}
+          confirmLabel="เอากรอบออก"
+          tone="danger"
+          busy={ignore.isPending}
+          onConfirm={remove}
+        />
+      )}
     </li>
   );
 }

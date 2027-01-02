@@ -469,7 +469,7 @@ function GroupPanel({
     mutationFn: (faceIds: Id[]) => call('ignore_faces', { faceIds }),
     onSuccess: (result, faceIds) => {
       toast.success(
-        `เอา ${formatCount(faceIds.length)} กรอบออกแล้ว (ไม่ใช่ใบหน้า) รูปต้นฉบับไม่ถูกแก้ไข`,
+        `เอา ${formatCount(faceIds.length)} กรอบออกแล้ว รูปต้นฉบับไม่ถูกแก้ไข`,
         undoFaceEdit(result, `เลิกทำแล้ว ${formatCount(faceIds.length)} กรอบกลับมารอตรวจสอบ`, () => invalidatePeopleData(qc)),
       );
       done();
@@ -625,7 +625,7 @@ function GroupPanel({
               </MenuTrigger>
               <MenuContent>
                 <MenuItem tone="danger" icon={<X />} onSelect={() => setConfirmIgnore(true)}>
-                  ไม่ใช่ใบหน้า ({formatCount(count)})
+                  เอากรอบออก ({formatCount(count)})
                 </MenuItem>
               </MenuContent>
             </Menu>
@@ -636,7 +636,7 @@ function GroupPanel({
       <ConfirmDialog
         open={confirmIgnore}
         onOpenChange={setConfirmIgnore}
-        title={`เอา ${formatCount(count)} กรอบออกเพราะไม่ใช่ใบหน้า?`}
+        title={`เอา ${formatCount(count)} กรอบออก?`}
         description="กรอบที่เลือกจะไม่แสดงและไม่ถูกเสนอชื่ออีก รูปต้นฉบับและบุคคลไม่ถูกลบ · เอาออกผิดกด “เลิกทำ” ในแถบแจ้งผล หรือย้อนทีหลังที่ งานและประวัติ › การแก้ข้อมูล"
         confirmLabel="เอากรอบออก"
         tone="danger"

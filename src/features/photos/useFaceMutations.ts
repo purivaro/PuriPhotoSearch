@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { PersonChoice } from '@/features/people/PersonPicker';
-import { errorMessage, newRequestId } from '@/lib/format';
+import { errorMessage, formatCount, newRequestId } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { FaceBox, Id } from '@/lib/ipc/types';
 import { invalidatePeopleData, qk } from '@/lib/queries';
@@ -87,11 +87,16 @@ export function useFaceMutations(photoId: Id) {
     onError,
   });
 
+  /** เอากรอบออก: ใบเดียวหรือหลายใบเป็นรายการเดียว "เลิกทำ" ครั้งเดียวได้คืนทั้งหมด (DECISIONS ข้อ 95) */
   const ignore = useMutation({
-    mutationFn: (face: FaceBox) => call('ignore_faces', { faceIds: [face.id] }),
-    onSuccess: (result) => {
+    mutationFn: (faces: FaceBox[]) => call('ignore_faces', { faceIds: faces.map((face) => face.id) }),
+    onSuccess: (result, faces) => {
       refresh();
-      toast.success('เอากรอบนี้ออกแล้ว', undoFaceEdit(result, 'นำกรอบกลับมาแล้ว', refresh));
+      const count = formatCount(faces.length);
+      toast.success(
+        faces.length === 1 ? 'เอากรอบนี้ออกแล้ว' : `เอา ${count} กรอบออกแล้ว`,
+        undoFaceEdit(result, faces.length === 1 ? 'นำกรอบกลับมาแล้ว' : `นำ ${count} กรอบกลับมาแล้ว`, refresh),
+      );
     },
     onError,
   });
