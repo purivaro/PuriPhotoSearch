@@ -45,6 +45,9 @@ pub struct EditSettings {
     /// ลบคน/สิ่งของ (DECISIONS ข้อ 42) — ทำก่อนทุกอย่างบนภาพเดิม
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removals: Vec<crate::remove::Removal>,
+    /// ฟิลเตอร์ (DECISIONS ข้อ 97) — ทำหลังทุกอย่าง
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<crate::filters::Filter>,
     /// แต่งจากไฟล์ RAW คู่ของรูป (DECISIONS ข้อ 26) — แอปตั้งเองตอนบันทึก ไม่ใช่ค่าที่ผู้ใช้ปรับ
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub from_raw: bool,
@@ -62,6 +65,9 @@ impl EditSettings {
         crate::remove::validate(&self.removals)?;
         if let Some(r) = &self.retouch {
             r.validate()?;
+        }
+        if let Some(f) = &self.filter {
+            f.validate()?;
         }
         if ![0, 90, 180, 270].contains(&self.rotate) {
             return Err(AppError::invalid("หมุนได้ทีละ 90 องศาเท่านั้น"));
@@ -91,6 +97,12 @@ impl EditSettings {
             && !self.has_masks()
             && !self.has_retouch()
             && self.removals.is_empty()
+            && !self.has_filter()
+    }
+
+    /// มีฟิลเตอร์ที่มีผล
+    pub fn has_filter(&self) -> bool {
+        self.filter.as_ref().is_some_and(crate::filters::Filter::is_active)
     }
 
     /// มีรีทัชใบหน้าที่มีผล
@@ -138,6 +150,7 @@ impl EditSettings {
             && self.masks == other.masks
             && self.retouch.as_ref().filter(|r| r.is_active()) == other.retouch.as_ref().filter(|r| r.is_active())
             && self.removals == other.removals
+            && self.filter.as_ref().filter(|f| f.is_active()) == other.filter.as_ref().filter(|f| f.is_active())
             && self.from_raw == other.from_raw
     }
 }
@@ -325,15 +338,18 @@ pub fn render_with(img: DynamicImage, s: &EditSettings, profile: crate::adjust::
     with_local_edits(crate::adjust::apply_profile_in_frame(framed, &s.adjust, profile, long), &g, s)
 }
 
-/// ผิวเนียน/ลดริ้วรอย (DECISIONS ข้อ 31) แล้วปรับเฉพาะส่วน (ข้อ 28) บนภาพที่แต่งแล้วทั้งกรอบ — `g` ของภาพเดิมที่ภาพนี้มาจาก
+/// ผิวเนียน/ลดริ้วรอย (DECISIONS ข้อ 31) แล้วปรับเฉพาะส่วน (ข้อ 28) แล้วฟิลเตอร์ (ข้อ 97) บนภาพที่แต่งแล้วทั้งกรอบ
+/// — `g` ของภาพเดิมที่ภาพนี้มาจาก
 pub(crate) fn with_local_edits(img: DynamicImage, g: &Geometry, s: &EditSettings) -> DynamicImage {
-    if !s.has_masks() && !s.has_retouch() {
+    if !s.has_masks() && !s.has_retouch() && !s.has_filter() {
         return img;
     }
     let (w, h) = (img.width() as usize, img.height() as usize);
     let edit = |px: &mut [u8], stride: usize| {
         crate::retouch::smooth_faces(px, w, h, stride, g, s.retouch.as_ref());
         crate::masks::apply(px, w, h, stride, g, &s.masks, s.retouch.as_ref());
+        let at = crate::adjust::Placement { long: w.max(h) as f64, x: 0, y: 0, width: w, height: h };
+        crate::filters::apply(px, w, h, stride, s.filter.as_ref(), Some(at));
     };
     match img {
         // ภาพที่มีส่วนโปร่งใส (PNG): คงช่อง alpha ไว้ ให้ขั้นส่งออกปูพื้นขาวตามเดิม
@@ -559,7 +575,7 @@ pub(crate) fn render_base(
 }
 
 /// ส่วนของการแต่งที่จะวางให้รูปอื่น (แบบ "Paste Settings" ของ Lightroom)
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditParts {
     /// ตัด หมุน ปรับเอียง (แต่ละรูปมักตัดต่างกัน — UI ไม่ติ๊กไว้ก่อน)
@@ -574,6 +590,9 @@ pub struct EditParts {
     /// รีทัชใบหน้า (DECISIONS ข้อ 31) — ใช้ใบหน้าของแต่ละรูปเอง
     #[serde(default)]
     pub retouch: bool,
+    /// ฟิลเตอร์และความแรง (DECISIONS ข้อ 97)
+    #[serde(default)]
+    pub filter: bool,
     /// เพิ่ม Mask ของ `from` ให้รูป (แทนอันที่รหัสเดียวกัน) โดยไม่ลบ Mask อื่นของรูป — ใช้ preset ที่มี Mask ตัวคน
     #[serde(default)]
     pub add_masks: bool,
@@ -590,6 +609,9 @@ impl EditParts {
         }
         if self.retouch {
             base.retouch = from.retouch.as_ref().map(|r| r.on_faces(faces));
+        }
+        if self.filter {
+            base.filter = from.filter.clone();
         }
         if self.geometry {
             (base.rotate, base.straighten, base.crop) = (from.rotate, from.straighten, from.crop);
@@ -636,7 +658,14 @@ pub fn apply_many(
     parts: EditParts,
 ) -> Result<ApplyResult> {
     settings.validate()?;
-    if !(parts.geometry || parts.light || parts.color || parts.masks || parts.retouch || parts.add_masks) {
+    if !(parts.geometry
+        || parts.light
+        || parts.color
+        || parts.masks
+        || parts.retouch
+        || parts.filter
+        || parts.add_masks)
+    {
         return Err(AppError::invalid("เลือกอย่างน้อยหนึ่งส่วนที่จะวาง"));
     }
     let mut result = ApplyResult { updated: 0, unchanged: 0, not_ready: 0 };
@@ -827,6 +856,31 @@ mod tests {
         assert_eq!(pair.to_store(identity.clone()), Some(from_raw(&identity)));
         // ไม่รู้จุดตั้งต้น (ไฟล์ RAW คู่ไม่พร้อม): ไม่ลบการแต่งให้
         assert!(Origin { from_raw: true, start: None }.to_store(identity).is_some());
+    }
+
+    /// ฟิลเตอร์อย่างเดียวก็เป็นการแต่ง (DECISIONS ข้อ 97) · ความแรง 0 = ไม่ได้แต่ง · วางส่วนอื่นแล้วฟิลเตอร์ของรูปอยู่ครบ
+    #[test]
+    fn a_filter_alone_is_an_edit_and_only_its_own_part_replaces_it() {
+        let with = |id: &str, amount: f64| EditSettings {
+            filter: Some(crate::filters::Filter { id: id.into(), amount }),
+            ..Default::default()
+        };
+        let jpeg = Origin { from_raw: false, start: Some(EditSettings::default()) };
+        assert_eq!(jpeg.to_store(with("saffron", 80.0)), Some(with("saffron", 80.0)));
+        assert!(jpeg.to_store(with("saffron", 0.0)).is_none());
+        assert!(with("saffron", 80.0).is_geometry_identity(), "ฟิลเตอร์ไม่เปลี่ยนกรอบใบหน้า");
+
+        let brighter = EditSettings {
+            adjust: crate::adjust::Adjust { exposure: 0.5, ..Default::default() },
+            ..with("mono-bold", 100.0)
+        };
+        let light = EditParts { light: true, color: true, ..Default::default() };
+        let merged = light.merge(with("saffron", 80.0), &brighter, &[]);
+        assert_eq!((merged.filter, merged.adjust.exposure), (with("saffron", 80.0).filter, 0.5));
+        let filter = EditParts { filter: true, ..Default::default() };
+        let merged = filter.merge(with("saffron", 80.0), &brighter, &[]);
+        assert_eq!((merged.filter, merged.adjust.exposure), (brighter.filter.clone(), 0.0));
+        assert_eq!(filter.merge(with("saffron", 80.0), &EditSettings::default(), &[]).filter, None);
     }
 
     fn close(a: (f64, f64), b: (f64, f64)) -> bool {

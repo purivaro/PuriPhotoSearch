@@ -35,7 +35,7 @@ export function ApplyPresetDialog({ open, onOpenChange, selection, count }: Appl
         selection,
         settings: { ...IDENTITY, adjust: preset!.adjust, masks: preset!.masks },
         // Mask ตัวคนของ preset เพิ่มเข้าไป Mask อื่นของแต่ละรูปอยู่ครบ (DECISIONS ข้อ 40)
-        parts: { geometry: false, light: true, color: true, masks: false, retouch: false, addMasks: preset!.masks.length > 0 },
+        parts: { geometry: false, light: true, color: true, masks: false, retouch: false, filter: false, addMasks: preset!.masks.length > 0 },
       }),
     onSuccess: (result) => {
       void qc.invalidateQueries({ queryKey: ['photos'] });

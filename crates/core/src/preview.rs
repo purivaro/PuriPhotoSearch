@@ -22,6 +22,9 @@ use std::sync::{Arc, Mutex};
 pub const SOURCE_EDGE: u32 = 2400;
 /// ขนาด canvas และช่องขยายสูงสุดต่อด้านที่วาดให้
 const MAX_CANVAS: u32 = 8192;
+/// ภาพย่อของแผงฟิลเตอร์ในคำขอเดียว: จำนวนแบบ และด้านยาวของแต่ละภาพ
+const MAX_LOOKS: usize = 64;
+const MAX_LOOK_EDGE: u32 = 640;
 const FULL: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
 
 /// ภาพต้นทางของหน้าแต่งภาพ: ไฟล์ของรูป หรือภาพจาก RAW คู่ในกรอบของ JPEG (DECISIONS ข้อ 26)
@@ -62,6 +65,10 @@ pub struct Request {
     /// แสดงบริเวณของ Mask นี้เป็นสีแดงทับ
     #[serde(default)]
     pub show: Option<String>,
+    /// ภาพย่อของแผงฟิลเตอร์ (DECISIONS ข้อ 97): แทนฟิลเตอร์ของรูป วาดภาพเดียวกันใส่แต่ละแบบในรายการนี้ ต่อกันตามลำดับ
+    /// (แต่งภาพครั้งเดียว แล้วใส่ฟิลเตอร์ทีละแบบ) · ว่าง = ภาพเดียวตามปกติ
+    #[serde(default)]
+    pub looks: Vec<crate::filters::Filter>,
 }
 
 fn yes() -> bool {
@@ -295,6 +302,10 @@ pub fn render(app: &App, req: &Request) -> Result<Vec<u8>> {
     }
     check_view(&req.view)?;
     req.settings.validate()?;
+    if req.looks.len() > MAX_LOOKS || (!req.looks.is_empty() && req.width.max(req.height) > MAX_LOOK_EDGE) {
+        return Err(AppError::invalid("ขอภาพย่อของฟิลเตอร์มากเกินไป"));
+    }
+    req.looks.iter().try_for_each(crate::filters::Filter::validate)?;
     let src = source(app, &req.photo_id, req.source)?;
     if req.settings.has_subject()
         || req.settings.has_body()
@@ -515,6 +526,7 @@ fn loupe_from(src: &Source, req: &LoupeRequest, keep: bool) -> Loupe {
             crate::adjust::apply_pixels_placed(&mut px, w, h, 4, a, src.profile, at);
             crate::retouch::smooth_faces(&mut px, w, h, 4, &g, retouch);
             crate::masks::apply(&mut px, w, h, 4, &g, &s.masks, retouch);
+            crate::filters::apply(&mut px, w, h, 4, s.filter.as_ref(), Some(at));
         }
         px
     };
@@ -562,7 +574,21 @@ fn render_from(src: &Source, req: &Request) -> Vec<u8> {
         }
         crate::adjust::apply_pixels(&mut px, w, h, 4, &a, src.profile, long);
         crate::retouch::smooth_faces(&mut px, w, h, 4, &g, retouch);
+        // กำลังแสดงบริเวณเป็นสีแดงทับ: ยังไม่ใส่ฟิลเตอร์ สีแดงจึงเป็นสีแดงเสมอ (ขาวดำจะกลืนหาย)
         crate::masks::apply_showing(&mut px, w, h, 4, &g, &req.settings.masks, retouch, req.show.as_deref());
+        let at = req.whole.then_some(crate::adjust::Placement { long, x: 0, y: 0, width: w, height: h });
+        if !req.looks.is_empty() {
+            let mut out = Vec::with_capacity(px.len() * req.looks.len());
+            for look in &req.looks {
+                let from = out.len();
+                out.extend_from_slice(&px);
+                crate::filters::apply(&mut out[from..], w, h, 4, Some(look), at);
+            }
+            return out;
+        }
+        if req.show.is_none() {
+            crate::filters::apply(&mut px, w, h, 4, req.settings.filter.as_ref(), at);
+        }
     }
     px
 }
@@ -862,6 +888,7 @@ mod tests {
             whole: true,
             adjust: true,
             show: None,
+            looks: vec![],
         }
     }
 
@@ -998,11 +1025,16 @@ mod tests {
         let cases = [
             EditSettings { adjust: Adjust { dehaze: 40.0, ..detail_settings() }, ..Default::default() },
             EditSettings { adjust: detail_settings(), masks: vec![mask], ..Default::default() },
+            // ฟิลเตอร์ที่มีขอบภาพมืด: ขอบคิดจากทั้งกรอบ ไม่ใช่จากช่องที่ขยาย
+            EditSettings { filter: Some(filter("hongkong", 80.0)), ..Default::default() },
         ];
         for s in cases {
             let saved = crate::edit::render_with(img.clone(), &s, Profile::Display).into_rgba8();
             let first = loupe_from(&src, &loupe_request(s.clone(), 0.4, 0.45), true);
             assert!(first.pixels == cut(&saved, &first));
+            if s.adjust.is_neutral() {
+                continue;
+            }
             let kept = src.whole.lock().unwrap().as_ref().map(|(_, px)| px.clone()).expect("เก็บภาพทั้งภาพไว้");
             let second = loupe_from(&src, &loupe_request(s.clone(), 0.9, 0.1), true);
             assert!(second.pixels == cut(&saved, &second));
@@ -1037,6 +1069,25 @@ mod tests {
         let want = cut(&saved, &tilted);
         let worst = tilted.pixels.iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         assert!(worst <= 2, "ปรับเอียง: ต่างมากสุด {worst} ระดับ");
+    }
+
+    fn filter(id: &str, amount: f64) -> crate::filters::Filter {
+        crate::filters::Filter { id: id.into(), amount }
+    }
+
+    #[test]
+    fn filter_thumbnails_are_the_same_picture_as_choosing_each_filter() {
+        let src = test_source(48, 32, Profile::Display);
+        // ฟิลเตอร์ที่รูปใช้อยู่ไม่ปนเข้าไปในภาพย่อของแบบอื่น
+        let adjust = Adjust { exposure: 0.4, saturation: 20.0, ..Default::default() };
+        let s = EditSettings { adjust, filter: Some(filter("old-photo", 100.0)), ..Default::default() };
+        let looks = vec![filter("film-warm", 0.0), filter("hongkong", 80.0), filter("mono-bold", 100.0)];
+        let all = render_from(&src, &Request { looks: looks.clone(), ..request(s.clone(), 48, 32, FULL) });
+        assert_eq!(all.len(), 3 * 48 * 32 * 4);
+        for (one, look) in all.chunks(48 * 32 * 4).zip(looks) {
+            let chosen = EditSettings { filter: Some(look.clone()), ..s.clone() };
+            assert!(one == render_from(&src, &request(chosen, 48, 32, FULL)), "{}", look.id);
+        }
     }
 
     #[test]

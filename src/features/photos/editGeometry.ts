@@ -1,5 +1,6 @@
-import type { EditSettings, UnitRect } from '@/lib/ipc/types';
+import type { CoverFocus, EditSettings, UnitRect } from '@/lib/ipc/types';
 import { NEUTRAL, isNeutral } from './adjust';
+import { filterIsActive } from './filters';
 import { maskIsActive } from './masks';
 import { retouchIsActive } from './retouch';
 
@@ -20,7 +21,8 @@ export function isIdentity(s: EditSettings): boolean {
     isNeutral(s.adjust) &&
     !(s.masks ?? []).some(maskIsActive) &&
     !retouchIsActive(s.retouch) &&
-    !(s.removals ?? []).length
+    !(s.removals ?? []).length &&
+    !filterIsActive(s.filter)
   );
 }
 
@@ -106,6 +108,24 @@ export function cutOut(face: UnitRect, crop: UnitRect | null): boolean {
   const y1 = Math.min(face.y + face.h, c.y + c.h);
   const visible = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
   return visible < face.w * face.h * 0.5;
+}
+
+/**
+ * ส่วนของภาพที่ตัดแล้วซึ่งมีใบหน้า (เผื่อศีรษะ ไม่นับหน้าเล็กของคนที่อยู่ไกล) — กติกาเดียวกับภาพปกใน Rust (`catalog::focus_region`)
+ * แต่คิดจากกรอบที่กำลังแต่งอยู่ ยังไม่ต้องบันทึก · faces = กรอบใบหน้าบนกรอบหลังปรับเอียง ([`boxToFrame`])
+ */
+export function facesFocus(faces: UnitRect[], crop: UnitRect | null, aspect: number): CoverFocus | null {
+  const c = crop ?? FULL;
+  const inside = faces.filter((f) => !cutOut(f, crop));
+  const largest = Math.max(...inside.map((f) => f.w * f.h));
+  const main = inside.filter((f) => f.w * f.h >= largest * 0.2);
+  if (main.length === 0) return null;
+  const clamp = (v: number) => Math.min(Math.max(v, 0), 1);
+  const x = clamp((Math.min(...main.map((f) => f.x - f.w * 0.3)) - c.x) / c.w);
+  const y = clamp((Math.min(...main.map((f) => f.y - f.h * 0.6)) - c.y) / c.h);
+  const right = clamp((Math.max(...main.map((f) => f.x + f.w * 1.3)) - c.x) / c.w);
+  const bottom = clamp((Math.max(...main.map((f) => f.y + f.h * 1.3)) - c.y) / c.h);
+  return { x, y, w: right - x, h: bottom - y, aspect };
 }
 
 /** หมุนกรอบตัดไปพร้อมภาพเมื่อกดหมุน 90° (ตามเข็ม = 1, ทวนเข็ม = −1) */

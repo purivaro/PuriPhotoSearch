@@ -2,6 +2,7 @@ import { formatCount } from '@/lib/format';
 import type { PersonPart, EditMask, EditSettings } from '@/lib/ipc/types';
 import { gradingIsActive, hasCurves, hasDenoise, hasHsl, hasLevels, hasSharpen, hasVignette, type SliderKey } from './adjust';
 import { isGeometryIdentity } from './editGeometry';
+import { describeFilter } from './filters';
 import { maskIsActive } from './masks';
 import { describeRetouch } from './retouch';
 
@@ -47,8 +48,12 @@ function list(s: EditSettings, items: [SliderKey, string][], extra: (string | fa
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-/** สรุปการแต่งแต่ละส่วนเป็นภาษาผู้ใช้ (null = ส่วนนั้นไม่ได้แต่ง) */
-export function describeEdit(s: EditSettings) {
+/**
+ * สรุปการแต่งแต่ละส่วนเป็นภาษาผู้ใช้ (null = ส่วนนั้นไม่ได้แต่ง)
+ * `start` = ค่าตั้งต้นของไฟล์ RAW: ความคมและลดนอยส์ที่ติดมากับ RAW ทุกรูปไม่นับว่าแต่ง (วางฟิลเตอร์แล้วค่าแสงของรูปอื่นจึงไม่ถูกล้าง)
+ */
+export function describeEdit(s: EditSettings, start: EditSettings | null = null) {
+  const changed = (key: 'sharpen' | 'denoise') => JSON.stringify(s.adjust[key]) !== JSON.stringify(start?.adjust[key]);
   const geometry: string[] = [];
   if (s.rotate !== 0) geometry.push(`หมุน ${s.rotate}°`);
   if (s.straighten !== 0) geometry.push(`เอียง ${s.straighten.toFixed(1)}°`);
@@ -79,7 +84,8 @@ export function describeEdit(s: EditSettings) {
             .join(', ')})`
         : null,
     retouch: describeRetouch(s.retouch),
-    light: list(s, LIGHT, [hasLevels(s.adjust) && 'Levels', hasCurves(s.adjust) && 'เส้นโค้งโทน', hasVignette(s.adjust) && 'Vignette', hasSharpen(s.adjust) && 'ความคม', hasDenoise(s.adjust) && 'ลดนอยส์']),
+    filter: describeFilter(s.filter),
+    light: list(s, LIGHT, [hasLevels(s.adjust) && 'Levels', hasCurves(s.adjust) && 'เส้นโค้งโทน', hasVignette(s.adjust) && 'Vignette', hasSharpen(s.adjust) && changed('sharpen') && 'ความคม', hasDenoise(s.adjust) && changed('denoise') && 'ลดนอยส์']),
     color: list(s, COLOR, [hasHsl(s.adjust) && 'สีแยกช่วง (HSL)', gradingIsActive(s.adjust.grading) && 'Color Grading']),
   };
 }

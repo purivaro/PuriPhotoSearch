@@ -21,6 +21,8 @@ import { BRUSH_DEFAULTS, BRUSH_SIZE, canAddStroke, resizeBrush, type BrushSettin
 import { CompareSlider } from './CompareSlider';
 import { hiddenRight, seenPart } from './compareLine';
 import { EditPresets } from './EditPresets';
+import { FilterPanel } from './FilterPanel';
+import { filterIsActive } from './filters';
 import { GradientOverlay, type GradientTool } from './GradientOverlay';
 import { isGradient, mapper, type GradientArea } from './gradients';
 import { EXPOSURE_ID, KeySliderContext, nudged, plusMinus, useKeySliders, type KeySlider } from './keySliders';
@@ -34,7 +36,7 @@ import { flagForKey } from './PhotoFlags';
 import { RetouchPanel } from './RetouchPanel';
 import { bodyAmount, retouchIsActive } from './retouch';
 import { COLOR, LIGHT, PRESENCE, SliderGroup, WHITE_BALANCE } from './SliderGroup';
-import { useBeforeImage } from './useBeforeImage';
+import { usePreviewImages } from './usePreviewImages';
 import { useEditHistory, type EditHistoryState } from './useEditHistory';
 import { useEditorZoom } from './useEditorZoom';
 import { useFullView } from './useFullView';
@@ -51,6 +53,7 @@ import {
   boxToFrame,
   cutOut,
   dragCrop,
+  facesFocus,
   fitAspect,
   isIdentity,
   levelDelta,
@@ -62,7 +65,7 @@ import {
 } from './editGeometry';
 
 type Aspect = 'free' | 'original' | '1:1' | '4:5' | '4:3' | '3:2' | '16:9';
-type Tab = 'light' | 'masks' | 'presets';
+type Tab = 'light' | 'filters' | 'masks' | 'presets';
 /** แท็บที่เปิด และส่วน "ตัดและหมุน" ในแท็บแสงและสี (พับอยู่เป็นค่าเริ่มต้น) กางอยู่ไหม — ไปรูปอื่นแล้วยังเหมือนเดิม */
 export interface EditorPanel {
   tab: Tab;
@@ -110,6 +113,7 @@ const comparable = (s: EditSettings) =>
     masks: s.masks?.length ? s.masks : undefined,
     retouch: retouchIsActive(s.retouch) ? s.retouch : undefined,
     removals: s.removals?.length ? s.removals : undefined,
+    filter: filterIsActive(s.filter) ? s.filter : undefined,
   });
 const sameSettings = (a: EditSettings, b: EditSettings) => comparable(a) === comparable(b);
 const geometryOf = (s: EditSettings) => JSON.stringify([s.crop, s.rotate, s.straighten]);
@@ -274,8 +278,8 @@ export function PhotoEditor({
   // ช่องขยาย 100% (DECISIONS ข้อ 49): จุดที่ดู (สัดส่วนของภาพที่ตัดแล้ว) และโหมดคลิกเลือกจุดบนภาพ
   const [loupePoint, setLoupePoint] = useState({ x: 0.5, y: 0.5 });
   const [loupePicking, setLoupePicking] = useState(false);
-  // ชี้ที่ preset: ดูตัวอย่างบนภาพก่อนใช้
-  const [previewAdjust, setPreviewAdjust] = useState<Adjust | null>(null);
+  // ชี้ที่ preset หรือฟิลเตอร์: ดูตัวอย่างบนภาพก่อนใช้
+  const [trying, setTrying] = useState<Partial<Pick<EditSettings, 'adjust' | 'filter'>> | null>(null);
   // ปรับเฉพาะส่วน: บริเวณที่เลือก และบริเวณที่แสดงเป็นสีแดงทับ (กดค้าง / เพิ่งเพิ่ม)
   const [activeMask, setActiveMask] = useState<string | null>(null);
   const [showArea, setShowArea] = useState<string | null>(null);
@@ -301,8 +305,8 @@ export function PhotoEditor({
     parts: settled && (settings.masks ?? []).some(isPeopleMask),
     sky: settled && (settings.masks ?? []).some(isSkyMask),
   });
-  // ค่าที่วาดบนภาพ: ระหว่างชี้ที่ preset ใช้ค่าของ preset (memo ไว้ ไม่ให้วาดซ้ำทุกครั้งที่ฮิสโตแกรมอัปเดต)
-  const shown = useMemo(() => (previewAdjust ? { ...settings, adjust: previewAdjust } : settings), [settings, previewAdjust]);
+  // ค่าที่วาดบนภาพ: ระหว่างชี้ที่ preset หรือฟิลเตอร์ใช้ค่าของสิ่งที่ชี้ (memo ไว้ ไม่ให้วาดซ้ำทุกครั้งที่ฮิสโตแกรมอัปเดต)
+  const shown = useMemo(() => (trying ? { ...settings, ...trying } : settings), [settings, trying]);
   // ภาพต้นทางของตัวอย่างสด (Rust ถอดเองแล้ววาดทุกเฟรม — DECISIONS ข้อ 30) · RAW: Rust คิดแสงสีด้วยสูตรของ RAW เอง
   const sourceKind: PreviewSource = fromRaw ? 'rawframe' : 'original';
   // ภาพแรกขึ้นแล้ว (ปุ่มที่ต้องใช้ภาพต้นทางกดได้)
@@ -409,7 +413,7 @@ export function PhotoEditor({
     return () => window.clearTimeout(t);
   }, [pressed]);
   const nudge = (direction: 1 | -1, at: number) => {
-    setPreviewAdjust(null);
+    setTrying(null);
     const slider = keySlider();
     history.typed(keys.current() ? keys.target : EXPOSURE_ID, at, () => slider.onChange(nudged(slider, direction)));
     setPressed((n) => n + 1);
@@ -811,7 +815,7 @@ export function PhotoEditor({
             ทำซ้ำ
           </Button>
         </div>
-        <Button size="sm" variant="ghost" disabled={atStart} onClick={() => reset(unedited)} title="คืนทุกอย่างของรูปนี้: แสง สี ตัด หมุน และเฉพาะส่วน (เลิกทำได้)" data-testid="editor-reset">
+        <Button size="sm" variant="ghost" disabled={atStart} onClick={() => reset(unedited)} title="คืนทุกอย่างของรูปนี้: แสง สี ตัด หมุน ฟิลเตอร์ และเฉพาะส่วน (เลิกทำได้)" data-testid="editor-reset">
           รีเซ็ตทั้งหมด
         </Button>
         <Button
@@ -844,7 +848,7 @@ export function PhotoEditor({
           leveling={leveling}
           onLevel={level}
           before={before}
-          onBefore={lightAtStart && !retouchIsActive(settings.retouch) && !settings.masks?.length && !removals.length ? null : setBefore}
+          onBefore={lightAtStart && !retouchIsActive(settings.retouch) && !settings.masks?.length && !removals.length && !filterIsActive(settings.filter) ? null : setBefore}
           comparing={comparing}
           onComparing={setComparing}
           fullSize={out}
@@ -895,7 +899,7 @@ export function PhotoEditor({
             <Tabs<Tab>
               value={tab}
               onChange={(next) => {
-                setPreviewAdjust(null);
+                setTrying(null);
                 setPicking(false);
                 setLoupePicking(false);
                 setLeveling(false);
@@ -904,6 +908,7 @@ export function PhotoEditor({
               }}
               items={[
                 { value: 'light', label: 'แสงและสี' },
+                { value: 'filters', label: 'ฟิลเตอร์' },
                 { value: 'masks', label: 'เฉพาะส่วน' },
                 { value: 'presets', label: 'Preset' },
               ]}
@@ -1161,6 +1166,18 @@ export function PhotoEditor({
                   <SharpenPanel adjust={settings.adjust} onChange={setAdjust} />
                   <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
                 </>
+              ) : tab === 'filters' ? (
+                <FilterPanel
+                  photoId={details.id}
+                  source={sourceKind}
+                  settings={settings}
+                  settled={settled}
+                  size={out}
+                  token={subject.token + removing.token}
+                  focus={facesFocus(faces.map((f) => f.box), settings.crop, out.w / out.h)}
+                  onChange={(filter, step) => setSettings((s) => ({ ...s, filter }), { step })}
+                  onPreview={(filter) => setTrying(filter === undefined ? null : { filter })}
+                />
               ) : tab === 'masks' ? (
                 <div className="space-y-2.5">
                   <RetouchPanel
@@ -1215,7 +1232,7 @@ export function PhotoEditor({
                       const { adjust, masks } = removePreset({ adjust: settings.adjust, masks: settings.masks ?? [] }, preset, history.frame.preset, unedited.adjust);
                       setSettings((s) => ({ ...s, adjust, masks }));
                     }}
-                    onPreview={setPreviewAdjust}
+                    onPreview={(adjust) => setTrying(adjust && { adjust })}
                   />
                 </>
               )}
@@ -1491,9 +1508,9 @@ function EditCanvas({
     () => (split ? { photoId, source: sourceKind, settings: plain, width: beforeW, height: beforeH, view: plain.crop ?? FULL, whole: true, adjust: false, show: null } : null),
     [split, photoId, sourceKind, plain, beforeW, beforeH],
   );
-  const plainDrawn = useBeforeImage(plainRequest);
+  const plainDrawn = usePreviewImages(plainRequest);
   // ภาพของการตัด/หมุนเดิมไม่ใช้ · แค่ขยาย/ย่อใช้ไปก่อนได้ (กล่องยืดให้พอดี)
-  const plainImage = split && plainDrawn && plainDrawn.req.settings === plain && plainDrawn.req.source === sourceKind ? plainDrawn.image : null;
+  const plainImage = split && plainDrawn && plainDrawn.req.settings === plain && plainDrawn.req.source === sourceKind ? plainDrawn.images[0]! : null;
   const plainSharp = useFullView({
     photoId,
     sourceKind,

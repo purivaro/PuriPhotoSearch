@@ -294,7 +294,7 @@ export function PhotoViewer() {
   // การแต่งล่าสุดที่บันทึกแล้วของรูปนี้ (หน้าแต่งภาพบันทึกก่อนเรียก) → รูปอื่นที่เลือก
   const matchEdit = () => {
     const now = qc.getQueryData<PhotoDetails>(qk.photo(photoId));
-    if (now?.edit) picked?.matchEdit(photoId, { settings: now.edit.settings, filename: now.filename });
+    if (now?.edit) picked?.matchEdit(photoId, { settings: now.edit.settings, filename: now.filename, start: now.rawStart });
     else toast.info('รูปนี้ยังไม่ได้แต่ง แต่งรูปนี้ก่อน แล้วกดอีกครั้ง', { id: 'match-edit' });
   };
   // `go` = ทำหลังเก็บงานของหน้าที่แสดงแถวนี้แล้ว (หน้าแต่งภาพบันทึกรูปนี้ก่อน)
@@ -484,7 +484,7 @@ export function PhotoViewer() {
                 disabled={!data?.edit}
                 onSelect={() => {
                   if (!data?.edit) return;
-                  clipboard.copy(data.edit.settings, data.filename);
+                  clipboard.copy({ settings: data.edit.settings, filename: data.filename, start: data.rawStart });
                   toast.success('คัดลอกการแต่งแล้ว เลือกรูปอื่นแล้วกด “วางการแต่ง”');
                 }}
               >

@@ -2,7 +2,7 @@
 //!
 //! ตัวอย่างสดใช้ฟังก์ชันชุดเดียวกับไฟล์ที่บันทึกแล้ว แต่ทางเดินต่างกัน: canvas เป็น RGBA ส่วนไฟล์เป็น RGB · ตัวอย่างสุ่มส่วนที่เห็นจาก
 //! ภาพต้นทางตามขนาด canvas · รัศมีของ Texture/Clarity/Dehaze และเรขาคณิตของ Mask ส่งต่อคนละทาง — เทสต์นี้สุ่มค่าการแต่ง
-//! (ทุกแถบ HSL เส้นโค้ง Levels Color Grading Vignette Texture/Clarity/Dehaze หมุนทีละ 90° และ Mask ใบหน้า) กับภาพเล็ก ๆ
+//! (ทุกแถบ HSL เส้นโค้ง Levels Color Grading Vignette Texture/Clarity/Dehaze หมุนทีละ 90° Mask ใบหน้า และฟิลเตอร์) กับภาพเล็ก ๆ
 //! (รวมดำล้วน ขาวล้วน ไล่โทน) [`CASES`] ชุดด้วย seed ตายตัว แล้วเทียบ [`puri_core::preview::render_image`] ที่ขนาดภาพเต็ม
 //! กับ [`puri_core::edit::render_with`] ต้องเท่ากันทุกบิต (หมุนทีละ 90° พิกเซลตรงกันพอดี ไม่มีการสุ่มภาพใหม่)
 //!
@@ -581,6 +581,9 @@ fn features(s: &EditSettings, profile: Profile) -> Vec<&'static str> {
     if s.retouch.as_ref().is_some_and(Retouch::is_active) {
         f.push("retouch");
     }
+    if s.has_filter() {
+        f.push("filter");
+    }
     f
 }
 
@@ -613,6 +616,13 @@ fn live_preview_matches_the_saved_image_pixel_for_pixel() {
         let mut rd = Rng(SEED ^ 0xDE01_5E00_u64.wrapping_add(id.wrapping_mul(160_481_183)));
         if rd.chance(0.2) {
             s.adjust.denoise = denoise(&mut rd);
+        }
+        let mut rf = Rng(SEED ^ 0xF117_E400_u64.wrapping_add(id.wrapping_mul(179_424_673)));
+        if rf.chance(0.35) {
+            let ids: Vec<&str> = puri_core::filters::ids().collect();
+            let id = ids[rf.int(0, ids.len() as u32 - 1) as usize].to_string();
+            let amount = if rf.chance(0.5) { 80.0 } else { rf.int(1, 100) as f64 };
+            s.filter = Some(puri_core::filters::Filter { id, amount });
         }
         let profile = if rng.chance(0.2) { Profile::Raw } else { Profile::Display };
         let (w, h) = (rng.int(16, 64), rng.int(16, 48));
@@ -653,6 +663,7 @@ fn live_preview_matches_the_saved_image_pixel_for_pixel() {
             whole: true,
             adjust: true,
             show: None,
+            looks: vec![],
         };
         let shown = render_image(&input, profile, &req);
         let mut over = 0;
@@ -722,6 +733,7 @@ fn noise_reduction_in_the_live_preview_matches_the_saved_image() {
             whole: true,
             adjust: true,
             show: None,
+            looks: vec![],
         };
         let shown = render_image(&input, profile, &req);
         let over = shown.as_chunks::<4>().0.iter().zip(saved.pixels()).filter(|(p, q)| p[..3] != q.0).count();
