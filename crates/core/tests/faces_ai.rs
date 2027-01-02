@@ -666,6 +666,17 @@ fn legacy_people_import_is_read_only_idempotent_and_only_suggests() {
     let kan = lib.call("get_person", json!({ "personId": kan_id }));
     assert_eq!(kan["confirmedPhotoCount"], 3);
     assert!(kan["coverAsset"].as_str().unwrap().starts_with("face/"), "มีใบหน้ายืนยันแล้ว ใช้เป็นภาพตัวแทนแทนภาพที่นำเข้า");
+
+    // เลือกรูปหลักเอง (ข้อ 92): รายการให้เลือกมีเฉพาะใบที่ยืนยันแล้ว หน้าที่เห็นชัดมาก่อน
+    let blurred = faces_of(&lib, "a1.jpg")[0]["id"].as_str().unwrap().to_string();
+    let conn = rusqlite::Connection::open(&lib.app.db_path).unwrap();
+    conn.execute("UPDATE faces SET score = 0.61 WHERE id = ?1", [&blurred]).unwrap();
+    let choices = lib.call("list_person_faces", json!({ "personId": kan_id }));
+    assert_eq!(arr(&choices).len(), 3);
+    assert_eq!(choices[2]["faceId"], blurred.as_str(), "ใบที่เห็นไม่ชัดอยู่ท้าย");
+    let wanted = choices[0]["faceId"].as_str().unwrap();
+    lib.call("set_person_cover", json!({ "personId": kan_id, "faceId": wanted }));
+    assert_eq!(lib.call("get_person", json!({ "personId": kan_id }))["coverFaceId"], wanted);
 }
 
 #[test]

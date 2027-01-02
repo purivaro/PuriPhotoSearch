@@ -100,7 +100,7 @@ export function useFaceMutations(photoId: Id) {
     mutationFn: (args: { personId: Id; faceId: Id }) => call('set_person_cover', args),
     onSuccess: (person) => {
       refresh();
-      toast.success(`ใช้ใบหน้านี้เป็นภาพตัวแทนของ ${person.displayName} แล้ว`);
+      toast.success(`เปลี่ยนรูปหลักของ ${person.displayName} แล้ว`);
     },
     onError,
   });

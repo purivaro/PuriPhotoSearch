@@ -461,6 +461,14 @@ export interface PersonRef {
 /** ปลายทางของใบหน้าที่แยกออกจากบุคคล (S17) */
 export type SplitDestination = { kind: 'person'; personId: Id } | { kind: 'newPerson'; name: string } | { kind: 'unnamed' };
 
+/** ใบหน้าที่ยืนยันแล้วของบุคคล ให้เลือกเป็นรูปหลัก (หน้าที่ชัดและใหญ่มาก่อน) */
+export interface PersonFace {
+  faceId: Id;
+  photoId: Id;
+  filename: string;
+  eventTitle: string;
+}
+
 export interface SplitFace {
   faceId: Id;
   photoId: Id;
@@ -1610,6 +1618,7 @@ export interface Commands {
   get_person: [{ personId: Id }, PersonDetail];
   save_person: [SavePersonArgs, PersonDetail];
   set_person_archived: [{ personId: Id; archived: boolean }, PersonSummary];
+  list_person_faces: [{ personId: Id }, PersonFace[]];
   set_person_cover: [{ personId: Id; faceId: Id }, PersonSummary];
   list_home_people: [{ limit?: number }, HomePeople];
   set_person_pinned: [{ personId: Id; pinned: boolean }, PersonSummary];

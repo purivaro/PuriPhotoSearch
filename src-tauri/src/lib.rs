@@ -96,6 +96,7 @@ domain_commands!(
     get_person,
     save_person,
     set_person_archived,
+    list_person_faces,
     set_person_cover,
     list_home_people,
     set_person_pinned,

@@ -697,6 +697,24 @@
       await stage('edit-history-face-undone', { rows: tids('edit-row').slice(0, 4).map((r) => text(tid('edit-row-title', r))) });
     }
 
+    // ── S09: กดรูปใหญ่ในหน้าบุคคล → เลือกรูปหลักจากใบหน้าที่ยืนยันแล้ว (DECISIONS ข้อ 92)
+    {
+      location.hash = `#/people/${kan.id}`;
+      await click(await waitFor(() => tid('person-cover'), 'รูปหลักในหน้าบุคคล'), 'เปลี่ยนรูปหลัก');
+      const dialog = await see('person-cover-dialog', 'หน้าต่างเลือกรูปหลัก');
+      await waitFor(() => tids('person-cover-face', dialog).length === 2, 'ใบหน้าที่ยืนยันแล้วของคุณกานต์สองใบ');
+      const before = (await rpc('get_person', { personId: kan.id })).coverFaceId;
+      const other = tids('person-cover-face', dialog).find((b) => b.dataset.faceId !== before);
+      expect(tid('person-cover-save').disabled, 'ยังไม่เลือก = กดใช้ไม่ได้');
+      await click(other, 'เลือกอีกใบหน้าหนึ่ง');
+      await stage('person-cover-picker');
+      await click(tid('person-cover-save'), 'ใช้รูปนี้');
+      await waitFor(() => !tid('person-cover-dialog'), 'หน้าต่างปิดเอง');
+      await waitFor(() => tid('person-cover').querySelector('img')?.src.includes(other.dataset.faceId), 'รูปในหน้าบุคคลเปลี่ยนตาม');
+      expect((await rpc('get_person', { personId: kan.id })).coverFaceId === other.dataset.faceId, 'จำรูปหลักที่เลือก');
+      await rpc('set_person_cover', { personId: kan.id, faceId: before });
+    }
+
     // ── S08: บุคคล — ปักหมุด + ดูเร็ว + ปรากฏร่วมในภาพ
     await click(tid('nav-people'), 'เมนูบุคคล');
     await waitFor(() => tids('person-card').length === 2, 'การ์ดบุคคลสองใบ');

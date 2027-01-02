@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Link, useParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowRightLeft, Calendar, CircleCheck, EllipsisVertical, Merge, Pencil, Pin, SlidersHorizontal, Sparkles, Undo2, UserRoundSearch, Users, UserX } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRightLeft, Calendar, Camera, CircleCheck, EllipsisVertical, Merge, Pencil, Pin, SlidersHorizontal, Sparkles, Undo2, UserRoundSearch, Users, UserX } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { useViewParams } from '@/app/useViewParams';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -22,6 +22,7 @@ import type { EditFilter, FlagFilter, Id, PersonDetail, PhotoResult, SearchParam
 import { invalidatePeopleData, PHOTO_PAGE_SIZE, qk, useEvents, usePeople, type PhotoQuery } from '@/lib/queries';
 import { CoappearanceList } from './CoappearanceList';
 import { FaceAvatar } from './FaceAvatar';
+import { PersonCoverDialog } from './PersonCoverDialog';
 import { PersonEditorDialog } from './PersonEditorDialog';
 import { MergePeopleDialog } from './MergePeopleDialog';
 import { SPLIT_MAX_PHOTOS, SplitFacesDialog } from './SplitFacesDialog';
@@ -40,6 +41,7 @@ export function PersonDetailPage() {
   const togglePin = useTogglePin();
   const setArchived = useSetArchived();
   const [editing, setEditing] = useState(false);
+  const [pickingCover, setPickingCover] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [merging, setMerging] = useState<'pick' | 'same' | null>(null);
   // "แต่งรูปของคนนี้": เปิดรูปแรกที่ยังไม่แต่งในหน้าแต่งภาพเมื่อรายการพร้อม (DECISIONS ข้อ 32)
@@ -105,7 +107,19 @@ export function PersonDetailPage() {
       <PageHeader breadcrumb={[{ label: 'บุคคล', to: '/people' }, { label: data.displayName }]} />
 
       <div className="mb-5 flex flex-wrap items-start gap-5">
-        <FaceAvatar asset={data.coverAsset} name={data.displayName} shape="rounded" className="size-[128px] rounded-2xl text-5xl" />
+        <button
+          type="button"
+          onClick={() => setPickingCover(true)}
+          aria-label={`เปลี่ยนรูปหลักของ ${data.displayName}`}
+          title="เปลี่ยนรูปหลัก"
+          className="group relative shrink-0 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--action)]"
+          data-testid="person-cover"
+        >
+          <FaceAvatar asset={data.coverAsset} name={data.displayName} decorative shape="rounded" className="size-[128px] rounded-2xl text-5xl" />
+          <span className="absolute right-1.5 bottom-1.5 flex size-8 items-center justify-center rounded-full bg-black/60 text-white transition-colors group-hover:bg-black/80" aria-hidden>
+            <Camera className="size-4" />
+          </span>
+        </button>
         <div className="min-w-[240px] flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-[30px] leading-tight font-extrabold tracking-tight text-ink" data-testid="person-name">
@@ -244,6 +258,7 @@ export function PersonDetailPage() {
       )}
       {tab === 'info' && <PersonInfo person={data} onEdit={() => setEditing(true)} />}
 
+      {pickingCover && <PersonCoverDialog person={data} onClose={() => setPickingCover(false)} />}
       <PersonEditorDialog open={editing} onOpenChange={setEditing} personId={data.id} />
       <MergePeopleDialog open={merging !== null} onOpenChange={(open) => !open && setMerging(null)} target={data} initial={merging === 'same' ? namesakes : []} />
       <ConfirmDialog
@@ -573,7 +588,7 @@ function PersonInfo({ person, onEdit }: { person: PersonDetail; onEdit: () => vo
       </dl>
       {!person.hasConfirmedFaces && (
         <InlineNotice tone="info" className="my-3">
-          บุคคลนี้ยังไม่มีใบหน้าที่ยืนยันในรูปใด จึงยังไม่มีภาพตัวแทน
+          บุคคลนี้ยังไม่มีใบหน้าที่ยืนยันในรูปใด จึงยังไม่มีรูปหลัก
         </InlineNotice>
       )}
       <div className="flex justify-end py-3">
