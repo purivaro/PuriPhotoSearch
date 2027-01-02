@@ -76,7 +76,7 @@ fn t03_parent_with_events_and_loose_photos_shows_every_group() {
     let lib = Lib::new();
     let root = year_folder(&lib);
     std::fs::create_dir_all(root.join("โฟลเดอร์ว่าง")).unwrap();
-    std::fs::write(root.join("691116 ต้อนรับคณะญาติโยม/clip.heic"), b"not decodable here").unwrap();
+    std::fs::write(root.join("691116 ต้อนรับคณะญาติโยม/clip.webp"), b"not decodable here").unwrap();
     std::fs::write(root.join("691116 ต้อนรับคณะญาติโยม/notes.txt"), b"x").unwrap();
     std::fs::write(root.join("691116 ต้อนรับคณะญาติโยม/._IMG_0101.jpg"), b"appledouble").unwrap();
 
@@ -90,7 +90,7 @@ fn t03_parent_with_events_and_loose_photos_shows_every_group() {
     let welcome = by_name("691116 ต้อนรับคณะญาติโยม");
     assert_eq!(welcome["photoCount"], 2, "ไฟล์ซ่อน/ไฟล์ที่ไม่ใช่รูปไม่ถูกนับเป็นรูป");
     assert_eq!(welcome["unsupportedCount"], 1);
-    assert_eq!(preview["unsupportedByExt"]["heic"], 1);
+    assert_eq!(preview["unsupportedByExt"]["webp"], 1);
     let empty = by_name("โฟลเดอร์ว่าง");
     assert_eq!(empty["photoCount"], 0);
     assert_eq!(empty["defaultSelected"], false);
@@ -3704,7 +3704,7 @@ fn ipc_contract_matches_typescript_command_table() {
     let unknown = lib.try_call("run_sql", json!({ "sql": "DROP TABLE photos" })).unwrap_err();
     assert_eq!(unknown.code, "INVALID_INPUT", "ไม่มีคำสั่ง SQL/shell อิสระ");
     let caps = lib.call("get_capabilities", json!({}));
-    assert_eq!(caps["imageFormats"], json!(["jpg", "jpeg", "png"]));
+    assert_eq!(caps["imageFormats"], json!(["jpg", "jpeg", "png", "heic", "heif", "hif"]));
     assert_eq!(caps["faceAnalysis"]["available"], false, "build ที่ไม่มีตัววิเคราะห์ต้องบอกตามจริง");
     assert_eq!(caps["faceAnalysis"]["state"], "unsupported");
     // asset รับเฉพาะ ID ทึบ: path traversal ไม่ถูกตีความเป็นตำแหน่งไฟล์

@@ -88,7 +88,7 @@ pub(crate) fn reference_image(app: &App, reference: &Reference, edge: u32) -> Re
             let p = Path::new(path);
             let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             if !crate::media::SUPPORTED_EXTS.contains(&ext.as_str()) {
-                return Err(AppError::new("UNSUPPORTED_FORMAT", "ภาพตัวอย่างต้องเป็นไฟล์ JPEG หรือ PNG"));
+                return Err(AppError::new("UNSUPPORTED_FORMAT", "ภาพตัวอย่างต้องเป็นไฟล์ JPEG HEIC หรือ PNG"));
             }
             let meta = std::fs::metadata(p).map_err(|_| AppError::new("SOURCE_UNAVAILABLE", "ไม่พบไฟล์ภาพตัวอย่าง"))?;
             if !meta.is_file() || meta.len() > MAX_REFERENCE_BYTES {

@@ -11,6 +11,8 @@ rayon = "1.12.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 jpeg-decoder = { version = "0.3.2", default-features = false }
 kamadak-exif = "0.6.2"
+# ไฟล์ HEIC ของ iPhone และ HEIF ของกล้อง (DECISIONS ข้อ 106) — pure Rust, MIT/Apache-2.0
+heifer = { version = "1.12.1", default-features = false, features = ["heic"] }
 # ไฟล์ RAW จากกล้อง (DECISIONS ข้อ 25) — pure Rust, LGPL-2.1 (repo นี้เปิด source จึงสร้างใหม่กับ rawler ที่แก้เองได้)
 rawler = "0.8.0"
 libc = "0.2.191"

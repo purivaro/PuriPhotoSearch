@@ -8,9 +8,9 @@ use std::io::Cursor;
 use std::path::Path;
 
 /// ชนิดไฟล์ที่ build นี้ถอดรหัสได้จริง (ไม่รวม RAW — ดู [`crate::raw::EXTS`])
-pub const SUPPORTED_EXTS: &[&str] = &["jpg", "jpeg", "png"];
+pub const SUPPORTED_EXTS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "hif"];
 /// ชนิดไฟล์ภาพที่รู้จักแต่ยังไม่รองรับ — รายงานให้ผู้ใช้เห็น ไม่ทำให้หายเงียบ ๆ
-const KNOWN_IMAGE_EXTS: &[&str] = &["heic", "heif", "tif", "tiff", "webp", "bmp", "gif", "avif", "raw"];
+const KNOWN_IMAGE_EXTS: &[&str] = &["tif", "tiff", "webp", "bmp", "gif", "avif", "raw"];
 
 pub const THUMB_EDGE: u32 = 512;
 /// เพดานขนาดไฟล์และจำนวนพิกเซล กันไฟล์ผิดปกติทำ RAM เต็ม (Blueprint 9.3)
@@ -38,6 +38,11 @@ pub fn classify(path: &Path) -> (FileKind, String) {
         FileKind::Other
     };
     (kind, ext)
+}
+
+/// ไฟล์ที่เครื่องหรือแอปของผู้รับมักเปิดไม่ได้ (RAW, HEIC): ส่งออกเป็น JPEG เสมอ แม้ไม่ได้แต่งหรือย่อ
+pub(crate) fn exports_as_jpeg(path: &Path) -> bool {
+    crate::raw::is_raw_path(path) || crate::heic::is_heic_path(path)
 }
 
 pub fn mime_for(path: &Path) -> &'static str {
@@ -73,10 +78,17 @@ pub struct ExifInfo {
 }
 
 pub fn read_exif(bytes: &[u8]) -> ExifInfo {
+    if crate::heic::is_heic_bytes(bytes) {
+        return crate::heic::exif(bytes);
+    }
+    match exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) {
+        Ok(exif) => exif_info(&exif),
+        Err(_) => ExifInfo { orientation: 1, ..Default::default() },
+    }
+}
+
+pub(crate) fn exif_info(exif: &exif::Exif) -> ExifInfo {
     let mut info = ExifInfo { orientation: 1, ..Default::default() };
-    let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) else {
-        return info;
-    };
     if let Some(f) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
         if let Some(v) = f.value.get_uint(0) {
             if (1..=8).contains(&v) {
@@ -122,7 +134,11 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     Ok(std::fs::read(path)?)
 }
 
+/// ภาพเต็มขนาดตามที่เก็บในไฟล์ (ยังไม่หมุนตาม [`read_exif`]) · HEIC ตั้งตรงแล้ว และ `read_exif` ของ HEIC บอก 1 เสมอ
 pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    if crate::heic::is_heic_bytes(bytes) {
+        return crate::heic::decode(bytes);
+    }
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(decode_error)?;
     if reader.format().is_none() {
         return Err(AppError::new("UNSUPPORTED_FORMAT", "ชนิดไฟล์ภาพนี้ยังไม่รองรับในรุ่นนี้"));
@@ -195,6 +211,15 @@ pub(crate) fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
     decoder.read_info().ok()?;
     decoder.info().map(|i| (i.width as u32, i.height as u32))
+}
+
+/// ขนาดเต็มตามที่เก็บในไฟล์ (ก่อนหมุน) จากหัวไฟล์ — ไม่ถอดรหัสภาพ
+fn stored_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if crate::heic::is_heic_bytes(bytes) {
+        return crate::heic::dimensions(bytes);
+    }
+    jpeg_dimensions(bytes)
+        .or_else(|| ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok())
 }
 
 /// ขั้น "เตรียมข้อมูลรูป": hash เนื้อหา, EXIF, ขนาด และภาพย่อที่หมุนถูกทิศ
@@ -494,14 +519,9 @@ pub fn export_jpeg_at(
                 meta_len = 0;
             }
             let budget = (max - meta_len) as usize;
-            let (full_w, full_h) = match (edited, jpeg_dimensions(bytes)) {
-                (Some((_, dims, _)), _) => dims,
-                (None, Some(dims)) => dims,
-                (None, None) => ImageReader::new(Cursor::new(bytes))
-                    .with_guessed_format()
-                    .map_err(decode_error)?
-                    .into_dimensions()
-                    .map_err(decode_error)?,
+            let (full_w, full_h) = match edited {
+                Some((_, dims, _)) => dims,
+                None => stored_dimensions(bytes).ok_or_else(|| decode_error("อ่านขนาดภาพไม่ได้"))?,
             };
             let wanted = full_w.max(full_h).min(edge);
             // ด้านยาวที่น่าจะพอดีงบที่คุณภาพต่ำสุด เดาจากอัตราไบต์ต่อพิกเซลของรูปถ่ายทั่วไป แล้วถอดเผื่อไว้สองเท่า
@@ -563,12 +583,11 @@ pub fn export_jpeg_at(
 }
 
 /// ขนาดภาพหลังหมุนตาม EXIF จากหัวไฟล์ (ไม่ถอดรหัสภาพ)
-pub(crate) fn upright_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub fn upright_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if crate::raw::is_raw_bytes(bytes) {
         return crate::raw::info(bytes).ok().map(|i| (i.width, i.height));
     }
-    let (w, h) = jpeg_dimensions(bytes)
-        .or_else(|| ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok())?;
+    let (w, h) = stored_dimensions(bytes)?;
     Some(if read_exif(bytes).orientation >= 5 { (h, w) } else { (w, h) })
 }
 
@@ -639,8 +658,19 @@ pub(crate) fn metadata_count(bytes: &[u8]) -> usize {
 
 /// segment EXIF (APP1 "Exif") และโปรไฟล์สี (APP2 "ICC_PROFILE") จากหัวไฟล์ JPEG ต้นฉบับ
 /// EXIF ถูกแก้ Orientation เป็น 1 เพราะภาพที่เขียนใหม่หมุนตั้งตรงแล้ว (ไม่งั้นแอปอื่นจะหมุนซ้ำ)
+/// · HEIC: EXIF ในไฟล์เป็นข้อมูล TIFF ชุดเดียวกับที่ JPEG เก็บ จึงห่อเป็น segment ได้เลย · ไม่มีโปรไฟล์สีเพราะภาพเป็น sRGB แล้ว
 fn metadata_segments(src: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
+    if crate::heic::is_heic_bytes(src) {
+        if let Some(mut tiff) = crate::heic::exif_tiff(src) {
+            set_orientation_upright(&mut tiff);
+            // segment ยาวได้ไม่เกิน 65,535 ไบต์ (รวมช่องความยาว)
+            if let Ok(len) = u16::try_from(2 + 6 + tiff.len()) {
+                out.push([&[0xFF, 0xE1], len.to_be_bytes().as_slice(), b"Exif\0\0", &tiff].concat());
+            }
+        }
+        return out;
+    }
     if !src.starts_with(&[0xFF, 0xD8]) {
         return out;
     }
@@ -878,7 +908,8 @@ mod tests {
     #[test]
     fn classify_extensions() {
         assert_eq!(classify(Path::new("a/IMG_1.JPG")).0, FileKind::Supported);
-        assert_eq!(classify(Path::new("a/x.heic")).0, FileKind::UnsupportedImage);
+        assert_eq!(classify(Path::new("a/x.HEIC")).0, FileKind::Supported);
+        assert_eq!(classify(Path::new("a/x.webp")).0, FileKind::UnsupportedImage);
         assert_eq!(classify(Path::new("a/x.mp4")).0, FileKind::Other);
         assert_eq!(classify(Path::new("a/noext")).0, FileKind::Other);
     }

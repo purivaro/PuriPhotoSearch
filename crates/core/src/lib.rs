@@ -34,6 +34,7 @@ pub mod face_shape;
 mod face_warp;
 pub mod faces;
 pub mod filters;
+pub mod heic;
 pub mod history;
 pub mod import;
 pub mod jobs;

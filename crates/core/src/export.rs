@@ -724,9 +724,9 @@ pub(crate) fn plan(
                 photo_id, revision_id, filename, source_path, size, width, height, edited, taken_at, ..
             } = row;
             let planned_name = if Path::new(&source_path).is_file() {
-                // RAW ส่งออกเป็น JPEG เสมอ (ผู้รับเปิดไฟล์ RAW ไม่ได้) — เหมือนรูปที่แต่ง
-                let raw = crate::raw::is_raw_path(Path::new(&filename));
-                let fit = sizing.fit_with(watermark.is_some() || edited || raw, size, width, height);
+                // RAW และ HEIC ส่งออกเป็น JPEG เสมอ (ผู้รับอาจเปิดไฟล์เดิมไม่ได้) — เหมือนรูปที่แต่ง
+                let convert = media::exports_as_jpeg(Path::new(&filename));
+                let fit = sizing.fit_with(watermark.is_some() || edited || convert, size, width, height);
                 let same_stem = if fit.is_some() { jpeg_name(&filename) } else { filename.clone() };
                 let wanted = match &mut namer {
                     Some(namer) => {
@@ -741,7 +741,9 @@ pub(crate) fn plan(
                 if edited {
                     edited_photos.insert(photo_id.clone());
                 }
-                bytes += estimate_bytes(fit, sizing.jpeg_quality(), size, width, height);
+                // HEIC บีบได้เล็กกว่า JPEG มาก สำเนาจึงใหญ่กว่าไฟล์ต้นฉบับได้ (ปกติประมาณไว้ไม่เกินต้นฉบับ)
+                let most = if crate::heic::is_heic_path(Path::new(&filename)) { size.saturating_mul(4) } else { size };
+                bytes += estimate_bytes(fit, sizing.jpeg_quality(), most, width, height);
                 source_bytes += size;
                 copied += fit.is_none() as usize;
                 resized += sizing.fit_for(size, width, height).is_some() as usize;
@@ -1129,7 +1131,7 @@ fn copy_one(
     // เขียนไฟล์ชั่วคราวในปลายทางก่อน แล้วค่อยเปลี่ยนเป็นชื่อจริงเมื่อครบ: ไฟล์ชื่อจริงจึงสมบูรณ์เสมอ
     // วิธีย่อตัดสินจากข้อมูลของ revision เดียวกับตอนวางแผน จึงตรงกับนามสกุลที่วางแผนไว้
     let tmp = dest.join(format!(".puri-export-{}.part", util::new_id()));
-    let reencode = watermark.is_some() || edit.is_some() || crate::raw::is_raw_path(src);
+    let reencode = watermark.is_some() || edit.is_some() || media::exports_as_jpeg(src);
     let written = match sizing.fit_with(reencode, size as u64, width, height) {
         Some(fit) => write_resized(src, stamp, sha.as_deref(), (fit, sizing.jpeg_quality()), watermark, edit, &tmp),
         None => write_copy(src, stamp, sha.as_deref(), &tmp),

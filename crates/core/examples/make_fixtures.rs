@@ -84,7 +84,7 @@ fn main() {
         &with_exif(jpeg(&picture(1200, 800, 90, &[(0.5, 0.5)])), 6, "2026:11:18 10:06:00"),
     );
     write(&ai.join("กล้อง B/เสีย.jpg"), b"\xFF\xD8\xFF not a real jpeg");
-    write(&ai.join("กล้อง B/DSC_0103.heic"), b"heic placeholder");
+    write(&ai.join("กล้อง B/DSC_0103.webp"), b"webp placeholder");
     // RAW (เปิดสวิตช์ "รวมไฟล์ RAW" จึงนำเข้า — e2e ไม่เปิด ไฟล์นี้จึงแค่ถูกนับ)
     write(&ai.join("กล้อง B/DSC_0104.arw"), b"raw placeholder");
 
@@ -100,6 +100,12 @@ fn main() {
             &shot(60 + i * 25, &[(0.25 + 0.1 * i as f32, 0.45)], &format!("2026:11:14 19:{:02}:00", i * 5)),
         );
     }
+
+    // รูป HEIC แนวตั้งแบบ iPhone (นอกโฟลเดอร์แม่ — e2e เพิ่มเข้าคลังในขั้นสุดท้าย)
+    write(
+        &Path::new(&dest).join("iphone/700103 จากไอโฟน/IMG_0001.HEIC"),
+        include_bytes!("../tests/fixtures/phone.heic"),
+    );
 
     let png = picture(600, 400, 30, &[]);
     std::fs::create_dir_all(&root).expect("mkdir");

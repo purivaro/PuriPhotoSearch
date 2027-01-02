@@ -72,7 +72,7 @@ export interface Capabilities {
   appVersion: string;
   schemaVersion: number;
   platform: string;
-  /** นามสกุลไฟล์ที่ build นี้ถอดรหัสได้จริง เช่น ["jpg","jpeg","png"] */
+  /** นามสกุลไฟล์ที่ build นี้ถอดรหัสได้จริง เช่น ["jpg","jpeg","png","heic"] */
   imageFormats: string[];
   /** นามสกุลไฟล์ RAW ที่อ่านได้ (นำเข้าเมื่อเลือก “รวมไฟล์ RAW” ตอนเพิ่มโฟลเดอร์) */
   rawFormats: string[];
@@ -163,7 +163,7 @@ export interface ImportPreview {
   children: EventDraft[];
   /** โหมดหลายงาน: รูปที่วางตรงโฟลเดอร์แม่ (null เมื่อไม่มี) */
   rootLoose: EventDraft | null;
-  /** สรุปชนิดไฟล์ภาพที่ข้าม เช่น {"heic": 12} */
+  /** สรุปชนิดไฟล์ภาพที่ข้าม เช่น {"webp": 12} */
   unsupportedByExt: Record<string, number>;
   /** ISO-8601 UTC */
   expiresAt: string;
@@ -238,7 +238,7 @@ export interface EventRootFolder {
   key: string;
   photos: number;
   raws: number;
-  /** ไฟล์ภาพที่แอปยังเปิดไม่ได้ เช่น HEIC */
+  /** ไฟล์ภาพที่แอปยังเปิดไม่ได้ เช่น WebP */
   unsupported: number;
   state: 'in_library' | 'removed' | 'new' | 'no_photos';
   skipped: boolean;
@@ -776,7 +776,7 @@ export interface AiStartArgs {
   reference?: AiReference | null;
 }
 
-/** ภาพตัวอย่าง: รูปในคลัง (ตามที่แต่งไว้) หรือไฟล์ภาพ JPEG/PNG จากที่อื่นในเครื่อง */
+/** ภาพตัวอย่าง: รูปในคลัง (ตามที่แต่งไว้) หรือไฟล์ภาพ (JPEG HEIC PNG) จากที่อื่นในเครื่อง */
 export type AiReference = { kind: 'photo'; photoId: Id } | { kind: 'file'; path: string };
 
 export type AiEvent =

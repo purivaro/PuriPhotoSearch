@@ -120,7 +120,33 @@ fn file_or_raw(app: &App, photo_id: &str, view: RawView) -> Result<Asset> {
     if crate::raw::is_raw_path(&path) {
         return raw_view(app, photo_id, &path, view);
     }
-    Ok(Asset { bytes: std::fs::read(&path)?, mime: media::mime_for(&path) })
+    // ไฟล์ที่เคยเห็นแล้วว่าเป็น HEIC: ใช้ภาพที่แปลงไว้ (เปิดดูได้แม้ไดรฟ์ไม่ได้ต่อ)
+    let converted = converted_path(app, photo_id)?;
+    if let Ok(bytes) = std::fs::read(&converted) {
+        return Ok(jpeg(bytes));
+    }
+    let bytes = std::fs::read(&path)?;
+    if !crate::heic::is_heic_bytes(&bytes) {
+        return Ok(Asset { bytes, mime: media::mime_for(&path) });
+    }
+    let img = media::decode_upright(&bytes, crate::edit::VIEW_EDGE)?;
+    let edge = crate::edit::VIEW_EDGE;
+    let img = if img.width().max(img.height()) > edge {
+        img.resize(edge, edge, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let bytes = media::encode_jpeg(&img, 92)?;
+    let _ = media::write_cache_file(&converted, &bytes);
+    Ok(jpeg(bytes))
+}
+
+/// JPEG ด้านยาว [`crate::edit::VIEW_EDGE`] ของรูป HEIC สำหรับ UI (WebView ของ Windows เปิดไฟล์ HEIC ไม่ได้ — DECISIONS ข้อ 106)
+/// · ตามเนื้อหาของไฟล์ ไม่ใช่นามสกุล: โทรศัพท์และโปรแกรมส่งรูปบางตัวตั้งชื่อไฟล์ HEIC เป็น .jpg
+fn converted_path(app: &App, photo_id: &str) -> Result<PathBuf> {
+    let revision_id: String =
+        app.db().query_row("SELECT current_revision_id FROM photos WHERE id = ?1", [photo_id], |r| r.get(0))?;
+    Ok(app.cache_dir.join("heic").join(format!("{revision_id}.jpg")))
 }
 
 /// ภาพของรูป RAW สำหรับ UI
@@ -338,7 +364,7 @@ fn remember(key: &str, bytes: &[u8]) {
 /// ภาพเต็มขนาดสำหรับดูที่ 100% ในตัวดูภาพ: ภาพ `photo` ของรูปที่แต่งแล้วและรูป RAW ย่อเหลือด้านยาว
 /// [`crate::edit::VIEW_EDGE`] ขยายดูความคมและนอยส์จริงไม่ได้ · ใช้สูตรเดียวกับภาพ `photo` โดยไม่ย่อ = พิกเซลของไฟล์ที่ส่งออกเต็มขนาด
 /// · ไม่เขียนลงดิสก์ (ภาพละหลาย MB และดูทีละรูปตอนคัดรูป) จำ [`FULL_KEEP`] ภาพล่าสุดไว้ในหน่วยความจำ ย้อนไปมาระหว่างรูปที่ถ่ายรัวได้ทันที
-/// · รูปอื่น (JPEG ฯลฯ ที่ยังไม่แต่ง) = ไฟล์ต้นฉบับ ซึ่งเต็มขนาดอยู่แล้ว
+/// · HEIC = ไฟล์ทั้งไฟล์แปลงเป็น JPEG · รูปอื่น (JPEG ฯลฯ ที่ยังไม่แต่ง) = ไฟล์ต้นฉบับ ซึ่งเต็มขนาดอยู่แล้ว
 fn full(app: &App, photo_id: &str) -> Result<Asset> {
     // อ่านค่าที่แต่งให้เสร็จก่อน (ปล่อยฐานข้อมูล) เพราะ edited() ต้องใช้ฐานข้อมูลอีก
     let stored = crate::edit::load(&app.db(), photo_id)?;
@@ -346,7 +372,9 @@ fn full(app: &App, photo_id: &str) -> Result<Asset> {
         return edited(app, photo_id, &stored, "full");
     }
     let path = PathBuf::from(crate::catalog::photo_path(&app.db(), photo_id)?);
-    if !crate::raw::is_raw_path(&path) {
+    // ไฟล์ HEIC มีภาพที่แปลงไว้แล้วเสมอ: ตัวดูภาพขอภาพ `photo` ก่อนขอเต็มขนาด
+    let raw = crate::raw::is_raw_path(&path);
+    if !raw && !crate::heic::is_heic_path(&path) && !converted_path(app, photo_id)?.is_file() {
         return unedited(app, photo_id);
     }
     let revision_id: String =
@@ -360,9 +388,13 @@ fn full(app: &App, photo_id: &str) -> Result<Asset> {
         return Ok(jpeg(bytes));
     }
     let original = media::read_file(&path).map_err(|_| AppError::source_unavailable())?;
-    // รูป RAW ที่ยังไม่แต่ง = ภาพที่ค่าตั้งต้นของ RAW (DECISIONS ข้อ 50) แบบเดียวกับไฟล์ที่ส่งออก
-    let img = crate::raw::render(&original, &crate::raw::start_settings(), u32::MAX)?;
-    let bytes = media::encode_jpeg(&image::DynamicImage::ImageRgb8(img), FULL_QUALITY)?;
+    let img = if raw {
+        // รูป RAW ที่ยังไม่แต่ง = ภาพที่ค่าตั้งต้นของ RAW (DECISIONS ข้อ 50) แบบเดียวกับไฟล์ที่ส่งออก
+        image::DynamicImage::ImageRgb8(crate::raw::render(&original, &crate::raw::start_settings(), u32::MAX)?)
+    } else {
+        media::decode_upright(&original, u32::MAX)?
+    };
+    let bytes = media::encode_jpeg(&img, FULL_QUALITY)?;
     remember(&key, &bytes);
     Ok(jpeg(bytes))
 }

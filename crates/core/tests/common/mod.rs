@@ -199,8 +199,8 @@ impl puri_core::subject::Inpainter for FakeInpainter {
 pub struct FakeAnalyzer;
 
 fn fake_face(image_bytes: &[u8]) -> Option<(Vec<f32>, f32)> {
-    // RAW: ใช้ตัวล้างภาพของแอป (ภาพตั้งตรงแล้ว) · ไฟล์อื่นอ่านตรง ๆ เหมือนเดิม
-    let img = if puri_core::raw::is_raw_bytes(image_bytes) {
+    // RAW และ HEIC: ใช้ตัวถอดของแอป (ภาพตั้งตรงแล้ว) · ไฟล์อื่นอ่านตรง ๆ เหมือนเดิม
+    let img = if puri_core::raw::is_raw_bytes(image_bytes) || puri_core::heic::is_heic_bytes(image_bytes) {
         puri_core::media::decode_upright(image_bytes, 512).ok()?.to_rgb8()
     } else {
         image::load_from_memory(image_bytes).ok()?.to_rgb8()

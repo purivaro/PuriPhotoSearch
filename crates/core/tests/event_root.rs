@@ -31,7 +31,7 @@ fn fixture() -> Root {
     ] {
         write_jpeg(&root.join(at), seed);
     }
-    for at in ["2570/700101 ตักบาตร/raw/c1.ARW", "2570/700102 ไฟล์ดิบ/r1.ARW", "2570/700103 จากไอโฟน/IMG_1.HEIC"]
+    for at in ["2570/700101 ตักบาตร/raw/c1.ARW", "2570/700102 ไฟล์ดิบ/r1.ARW", "2570/700103 จากไลน์/a.webp"]
     {
         let path = root.join(at);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -113,7 +113,7 @@ fn binding_once_brings_every_year_in_and_keeps_out_what_was_unticked() {
             row("2569/691224 ปฏิบัติธรรม", "new", [1, 0, 0]),
             row("2570/700101 ตักบาตร", "new", [2, 1, 0]),
             row("2570/700102 ไฟล์ดิบ", "no_photos", [0, 1, 0]),
-            row("2570/700103 จากไอโฟน", "no_photos", [0, 0, 1]),
+            row("2570/700103 จากไลน์", "no_photos", [0, 0, 1]),
         ]
     );
     assert!(r.events().is_empty(), "ดูก่อนผูกไม่เพิ่มอะไร");
