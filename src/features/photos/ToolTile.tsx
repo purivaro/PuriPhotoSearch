@@ -3,9 +3,9 @@ import { cn } from '@/lib/cn';
 import { TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
 
 /** ตารางเครื่องมือ: ช่องละไอคอนกับชื่อ เห็นทุกอย่างในที่เดียวโดยไม่ต้องเลื่อน (DECISIONS ข้อ 96) */
-export function ToolGrid({ label, children }: { label: string; children: ReactNode }) {
+export function ToolGrid({ label, columns = 4, children }: { label: string; columns?: 3 | 4; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-4 gap-1" role="group" aria-label={label}>
+    <div className={cn('grid gap-1', columns === 3 ? 'grid-cols-3' : 'grid-cols-4')} role="group" aria-label={label}>
       {children}
     </div>
   );

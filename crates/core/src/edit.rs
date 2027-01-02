@@ -120,6 +120,21 @@ impl EditSettings {
         self.retouch.as_ref().is_some_and(|r| r.body > 0.0)
     }
 
+    /// มีเครื่องมือแต่งหน้าที่ใช้จุดบนใบหน้า (DECISIONS ข้อ 98) — ต้องหาจุดของทุกหน้าก่อนสร้างภาพ
+    pub fn has_face_tools(&self) -> bool {
+        self.retouch.as_ref().is_some_and(crate::retouch::Retouch::needs_shapes)
+    }
+
+    /// ต้องแนบสิ่งที่ AI หาจากรูปก่อนสร้างภาพ ([`crate::subject::prepare`])
+    pub(crate) fn needs_prepare(&self) -> bool {
+        self.has_subject()
+            || self.has_body()
+            || self.has_people()
+            || self.has_sky()
+            || self.has_face_tools()
+            || !self.removals.is_empty()
+    }
+
     /// มี Mask ส่วนของคน (ผม ผิว เสื้อผ้า — AI) — ต้องแนบภาพน้ำหนักของส่วนของคนก่อนสร้างภาพ
     pub fn has_people(&self) -> bool {
         self.masks.iter().any(|m| matches!(m.area, crate::masks::Area::People { .. }))
@@ -338,7 +353,7 @@ pub fn render_with(img: DynamicImage, s: &EditSettings, profile: crate::adjust::
     with_local_edits(crate::adjust::apply_profile_in_frame(framed, &s.adjust, profile, long), &g, s)
 }
 
-/// ผิวเนียน/ลดริ้วรอย (DECISIONS ข้อ 31) แล้วปรับเฉพาะส่วน (ข้อ 28) แล้วฟิลเตอร์ (ข้อ 97) บนภาพที่แต่งแล้วทั้งกรอบ
+/// ผิวเนียน/ลดริ้วรอย (DECISIONS ข้อ 31) แล้วแต่งหน้า (ข้อ 98) แล้วปรับเฉพาะส่วน (ข้อ 28) แล้วฟิลเตอร์ (ข้อ 97) บนภาพที่แต่งแล้วทั้งกรอบ
 /// — `g` ของภาพเดิมที่ภาพนี้มาจาก
 pub(crate) fn with_local_edits(img: DynamicImage, g: &Geometry, s: &EditSettings) -> DynamicImage {
     if !s.has_masks() && !s.has_retouch() && !s.has_filter() {
@@ -347,6 +362,7 @@ pub(crate) fn with_local_edits(img: DynamicImage, g: &Geometry, s: &EditSettings
     let (w, h) = (img.width() as usize, img.height() as usize);
     let edit = |px: &mut [u8], stride: usize| {
         crate::retouch::smooth_faces(px, w, h, stride, g, s.retouch.as_ref());
+        crate::beauty::apply(px, w, h, stride, g, s.retouch.as_ref());
         crate::masks::apply(px, w, h, stride, g, &s.masks, s.retouch.as_ref());
         let at = crate::adjust::Placement { long: w.max(h) as f64, x: 0, y: 0, width: w, height: h };
         crate::filters::apply(px, w, h, stride, s.filter.as_ref(), Some(at));

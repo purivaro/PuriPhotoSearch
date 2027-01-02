@@ -243,9 +243,13 @@ pub struct ExportPlan {
 #[serde(rename_all = "camelCase")]
 pub struct NeedsModels {
     pub photo_count: usize,
+    /// ตัวแยกตัวคน
+    pub subject: bool,
     pub fill: bool,
     pub parts: bool,
     pub sky: bool,
+    /// ตัวหาจุดบนใบหน้า (แต่งหน้า)
+    pub eyes: bool,
 }
 
 /// รูปใดในแผนที่การแต่งต้องใช้โมเดลที่ยังไม่พร้อม: บอกก่อนเริ่ม แทนที่จะให้ทุกไฟล์ล้มเหลวทีละรูป
@@ -256,8 +260,9 @@ fn needs_models(app: &App, edited: &HashSet<String>) -> Result<Option<NeedsModel
         for id in edited {
             let Some(s) = crate::edit::load(&conn, id)?.map(|e| e.settings) else { continue };
             let fill = s.has_body() || !s.removals.is_empty();
-            if fill || s.has_subject() || s.has_people() || s.has_sky() {
-                wanted.push((fill, s.has_people(), s.has_sky()));
+            let subject = fill || s.has_subject() || s.has_people() || s.has_sky();
+            if subject || s.has_face_tools() {
+                wanted.push([subject, fill, s.has_people(), s.has_sky(), s.has_face_tools()]);
             }
         }
     }
@@ -266,15 +271,16 @@ fn needs_models(app: &App, edited: &HashSet<String>) -> Result<Option<NeedsModel
     }
     let status = crate::subject::status(app)?;
     let missing = |m: &crate::subject::ModelStatus| m.state != "ready";
-    let segment = missing(&status.segment);
-    let (no_fill, no_parts, no_sky) = (missing(&status.fill), missing(&status.parts), missing(&status.sky));
+    let gone = [&status.segment, &status.fill, &status.parts, &status.sky, &status.eyes].map(missing);
     let mut needs = NeedsModels::default();
-    for (fill, parts, sky) in wanted {
-        let (fill, parts, sky) = (fill && no_fill, parts && no_parts, sky && no_sky);
-        needs.photo_count += (segment || fill || parts || sky) as usize;
-        needs.fill |= fill;
-        needs.parts |= parts;
-        needs.sky |= sky;
+    for uses in wanted {
+        let lacks: [bool; 5] = std::array::from_fn(|k| uses[k] && gone[k]);
+        needs.photo_count += lacks.contains(&true) as usize;
+        needs.subject |= lacks[0];
+        needs.fill |= lacks[1];
+        needs.parts |= lacks[2];
+        needs.sky |= lacks[3];
+        needs.eyes |= lacks[4];
     }
     Ok((needs.photo_count > 0).then_some(needs))
 }

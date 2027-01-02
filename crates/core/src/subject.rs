@@ -12,6 +12,7 @@
 use crate::body::Fill;
 use crate::edit::EditSettings;
 use crate::error::{AppError, Result};
+use crate::face_shape::{FaceShape, Found};
 use crate::jobs::{self, JobCtx, JobSnapshot, Outcome, ACTIVE_STATES};
 use crate::masks::Area;
 use crate::{db, media, util, App};
@@ -229,6 +230,8 @@ pub struct SubjectState {
     part_maps: Mutex<Vec<(String, crate::parts::PartsMap)>>,
     /// ภาพน้ำหนักท้องฟ้า ตาม revision
     sky_maps: Mutex<Vec<(String, crate::sky::SkyMap)>>,
+    /// จุดบนใบหน้า ตาม revision
+    shapes: Mutex<Vec<(String, Vec<Found>)>>,
 }
 
 impl SubjectState {
@@ -256,6 +259,7 @@ impl SubjectState {
             patches: Mutex::new(Vec::new()),
             part_maps: Mutex::new(Vec::new()),
             sky_maps: Mutex::new(Vec::new()),
+            shapes: Mutex::new(Vec::new()),
         }
     }
 
@@ -331,6 +335,8 @@ pub struct SubjectStatus {
     pub parts: ModelStatus,
     /// ตัวแยกท้องฟ้า (Mask ท้องฟ้าใช้ร่วมกับตัวแยกตัวคน — ไม่นับตัวคนเป็นฟ้า)
     pub sky: ModelStatus,
+    /// ตัวหาจุดบนใบหน้า (แต่งหน้า — ใช้ตัวเดียว) ตัวเดียวกับตัวดูตาของ AI ช่วยคัดภาพ
+    pub eyes: ModelStatus,
 }
 
 /// งานติดตั้งของตัวแยกตัวคน/ตัวเติมฉากหลัง (คนละงานกับตัววิเคราะห์ใบหน้า — ชนิดงาน `model` เหมือนกัน แยกด้วย dedup_key)
@@ -426,11 +432,19 @@ pub fn status(app: &App) -> Result<SubjectStatus> {
             "ใช้กับ Mask ส่วนของคน: ผม ผิวหน้า ผิวตัว เสื้อผ้า",
         )?,
         sky: slot_status(app, &state.sky, SKY_UNSUPPORTED.to_string(), "พร้อมหาท้องฟ้าบนเครื่องนี้", "ใช้กับ Mask ท้องฟ้า")?,
+        eyes: slot_status(
+            app,
+            &state.eyes,
+            SHAPES_UNSUPPORTED.to_string(),
+            "พร้อมแต่งหน้าบนเครื่องนี้",
+            "ใช้หาตา คิ้ว จมูก ปากของแต่ละคน",
+        )?,
     })
 }
 
 const PARTS_UNSUPPORTED: &str = "build นี้ยังไม่มีตัวแยกส่วนของคน Mask ส่วนของคนจึงยังใช้ไม่ได้";
 const SKY_UNSUPPORTED: &str = "build นี้ยังไม่มีตัวแยกท้องฟ้า Mask ท้องฟ้าจึงยังใช้ไม่ได้";
+const SHAPES_UNSUPPORTED: &str = "build นี้ยังไม่มีตัวหาจุดบนใบหน้า เครื่องมือนี้จึงยังใช้ไม่ได้";
 const EYES_UNSUPPORTED: &str = "build นี้ยังไม่มีตัวดูตา AI จึงยังหารูปที่ตาหลับไม่ได้";
 
 /// สถานะของตัวดูตา (หน้าต่าง "AI ช่วยคัดภาพ")
@@ -866,6 +880,60 @@ pub fn attach_sky(settings: &mut EditSettings, sky: &crate::sky::SkyMap) {
     }
 }
 
+// ───────────────────────── จุดบนใบหน้า (DECISIONS ข้อ 98) ─────────────────────────
+
+/// ที่เก็บจุดบนใบหน้าของ revision
+pub fn shapes_path(cache_dir: &Path, revision_id: &str) -> PathBuf {
+    map_path(cache_dir, revision_id).with_file_name(format!("{revision_id}-face{}.json", crate::face_shape::VERSION))
+}
+
+/// จุดของใบหน้าในแต่ละกรอบ (สัดส่วนบนภาพเดิม): ที่หาไว้แล้ว หรือหาตอนนี้ (อ่านรูปครั้งเดียว แล้วหน้าละไม่กี่มิลลิวินาที)
+/// — หาจากไฟล์ของรูปเสมอ ไม่ว่าจะแต่งจากไฟล์ไหน ตัวอย่างสดกับไฟล์ที่ส่งออกจึงได้จุดชุดเดียวกัน
+pub(crate) fn compute_shapes(
+    state: &SubjectState,
+    cache_dir: &Path,
+    revision_id: &str,
+    source: &Path,
+    faces: &[[f64; 4]],
+) -> Result<Vec<Option<FaceShape>>> {
+    let path = shapes_path(cache_dir, revision_id);
+    let remembered = lock(&state.shapes).iter().find(|(r, _)| r == revision_id).map(|(_, f)| f.clone());
+    let mut known = remembered.or_else(|| serde_json::from_slice(&std::fs::read(&path).ok()?).ok()).unwrap_or_default();
+    let has = |known: &[Found], face: &[f64; 4]| known.iter().any(|f| f.face == *face);
+    let new: Vec<[f64; 4]> = faces.iter().filter(|f| !has(&known, f)).copied().collect();
+    if !new.is_empty() {
+        let reader = state.eye_reader().ok_or_else(|| {
+            let message = if state.eyes.model.is_none() {
+                SHAPES_UNSUPPORTED.to_string()
+            } else {
+                "รูปนี้แต่งหน้าไว้ ต้องติดตั้งตัวหาจุดบนใบหน้าก่อน".to_string()
+            };
+            AppError::new("MODEL_NOT_READY", message).next("install_subject_model")
+        })?;
+        let img = base_image(cache_dir, source, None, crate::face_shape::EDGE)?;
+        for face in new {
+            known.push(Found { face, shape: crate::face_shape::find(&img, face, reader.as_ref())? });
+        }
+        let _ = media::write_cache_file(&path, &serde_json::to_vec(&known)?);
+    }
+    let of = |face: &[f64; 4]| known.iter().find(|f| f.face == *face).and_then(|f| f.shape.clone());
+    let out = faces.iter().map(of).collect();
+    let mut shapes = lock(&state.shapes);
+    shapes.retain(|(r, _)| r != revision_id);
+    shapes.insert(0, (revision_id.to_string(), known));
+    shapes.truncate(RECENT);
+    Ok(out)
+}
+
+/// หาจุดบนใบหน้าในแต่ละกรอบไว้ก่อน (หน้าแต่งภาพเรียกตอนเปิดแท็บแต่งหน้า) · `found` ต่อกรอบ: หาได้ = แต่งตากับปากของคนนั้นได้
+pub fn prepare_faces(app: &App, photo_id: &str, faces: Vec<[f64; 4]>) -> Result<serde_json::Value> {
+    let faces = crate::retouch::Retouch { faces, ..Default::default() };
+    faces.validate()?;
+    let (revision_id, source) = revision_of(app, photo_id)?;
+    let shapes = compute_shapes(&app.ai.subject, &app.cache_dir, &revision_id, &source, &faces.faces)?;
+    Ok(serde_json::json!({ "found": shapes.iter().map(Option::is_some).collect::<Vec<_>>() }))
+}
+
 // ───────────────────────── ลบคน/สิ่งของ (DECISIONS ข้อ 42) ─────────────────────────
 
 fn removal_name(revision_id: &str, from_raw: bool, r: &crate::remove::Removal) -> String {
@@ -1071,6 +1139,14 @@ pub(crate) fn attach_all(
             r.patch = crate::remove::Attached(p);
         }
     }
+    if let Some(r) = settings.retouch.as_mut().filter(|r| r.needs_shapes()) {
+        // เร็วพอจะหาเลย ไม่ต้องรอให้สั่งเตรียมก่อน · ยังไม่ได้ติดตั้งตัวหาจุด = ตัวอย่างสดยังไม่มีผล ส่งออกไม่ได้
+        match compute_shapes(state, cache_dir, revision_id, source, &r.faces) {
+            Ok(shapes) => r.shapes = crate::face_shape::Attached(Arc::new(shapes)),
+            Err(e) if compute => return Err(e),
+            Err(_) => complete = false,
+        }
+    }
     let body = settings.has_body();
     let people = settings.has_people();
     let sky = settings.has_sky();
@@ -1131,12 +1207,7 @@ pub(crate) fn attach_all(
 /// เตรียมค่าที่แต่งของรูปให้พร้อมสร้างภาพ ([`attach_all`]) · `compute` = คิดใหม่ได้ถ้ายังไม่เคยคิด ·
 /// คืน false เมื่อยังขาดบางส่วน (ภาพที่ได้ยังไม่มีผลของส่วนนั้น — อย่าเก็บลง cache)
 pub(crate) fn prepare(app: &App, photo_id: &str, settings: &mut EditSettings, compute: bool) -> bool {
-    if !settings.has_subject()
-        && !settings.has_body()
-        && !settings.has_people()
-        && !settings.has_sky()
-        && settings.removals.is_empty()
-    {
+    if !settings.needs_prepare() {
         return true;
     }
     let Ok((revision_id, source)) = revision_of(app, photo_id) else { return false };

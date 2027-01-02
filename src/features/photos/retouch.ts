@@ -1,10 +1,11 @@
-import type { FaceBox, Retouch } from '@/lib/ipc/types';
+import type { FaceBox, FaceLook, Retouch } from '@/lib/ipc/types';
 
 /**
- * รีทัชใบหน้า (DECISIONS ข้อ 31) ฝั่ง UI — ภาพคิดใน Rust (`crates/core/src/retouch.rs`) ทั้งตัวอย่างสดและไฟล์ที่บันทึก
+ * แต่งหน้าและรูปร่าง (DECISIONS ข้อ 31, 41, 98) ฝั่ง UI — ภาพคิดใน Rust (`crates/core/src/retouch.rs` `beauty.rs`) ทั้งตัวอย่างสดและไฟล์ที่บันทึก
  */
 
-export type RetouchKey = 'smooth' | 'wrinkles' | 'slim' | 'thin';
+export type RetouchKey = keyof FaceLook;
+type Box = Retouch['faces'][number];
 
 /** ระดับสำเร็จรูป ไม่/เบา/กลาง/มาก (เบา กลาง มาก เท่ากับ retouch::LEVELS ใน Rust) */
 export const RETOUCH_LEVELS: { label: string; value: number }[] = [
@@ -14,29 +15,143 @@ export const RETOUCH_LEVELS: { label: string; value: number }[] = [
   { label: 'มาก', value: 80 },
 ];
 
-export const RETOUCH_ITEMS: { key: RetouchKey; label: string; description: string }[] = [
+interface RetouchItem {
+  key: RetouchKey;
+  label: string;
+  description: string;
+  /** ใช้จุดบนใบหน้า (ต้องมีตัวหาจุด): skin = หน้าที่หาจุดไม่ได้ยังแต่งจากสีผิวได้ · points = ต้องหาจุดเจอ */
+  needs?: 'skin' | 'points';
+}
+export const SKIN_ITEMS: RetouchItem[] = [
   { key: 'smooth', label: 'ผิวเนียน', description: 'ลดรูขุมขนและผิวไม่เรียบ ตา คิ้ว ปากยังคม' },
+  { key: 'spots', label: 'ลบสิวฝ้า', description: 'สิว จุดแดง และจุดด่างดำหายไป ร่องแก้มและไรผมอยู่ครบ', needs: 'skin' },
+  { key: 'even', label: 'ผิวเสมอ', description: 'สีผิวเสมอกันทั้งหน้า ลดรอยแดงและรอยคล้ำ', needs: 'skin' },
+  { key: 'bright', label: 'ผิวกระจ่าง', description: 'หน้าสว่างใสขึ้น ฉากหลังเท่าเดิม', needs: 'skin' },
+  { key: 'shine', label: 'ลดมัน', description: 'แสงสะท้อนบนหน้าผาก จมูก แก้มจางลง', needs: 'skin' },
   { key: 'wrinkles', label: 'ลดริ้วรอย', description: 'ริ้วรอยและร่องเงาบนหน้าจางลง' },
+];
+export const EYE_ITEMS: RetouchItem[] = [
+  { key: 'underEye', label: 'ใต้ตาสว่าง', description: 'ถุงใต้ตาและรอยคล้ำใต้ตาจางลง', needs: 'points' },
+  { key: 'eyes', label: 'ตาใส', description: 'ตาขาวสะอาด ตาดำคมชัด', needs: 'points' },
+  { key: 'teeth', label: 'ฟันขาว', description: 'ฟันขาวขึ้นและไม่เหลือง', needs: 'points' },
+];
+export const SHAPE_ITEMS: RetouchItem[] = [
   { key: 'slim', label: 'หน้าเรียว', description: 'กรามถึงคางเรียวลง' },
   { key: 'thin', label: 'หน้าผอม', description: 'แก้มเล็กลง' },
 ];
+export const RETOUCH_ITEMS: RetouchItem[] = [...SKIN_ITEMS, ...EYE_ITEMS, ...SHAPE_ITEMS];
 
-export const NO_RETOUCH: Retouch = { faces: [], smooth: 0, wrinkles: 0, slim: 0, thin: 0, body: 0 };
+/** เรียงตามที่ Rust เก็บ (`Look`) — ค่าที่เก็บไว้กับค่าบนจอจึงเทียบกันได้ตรง ๆ */
+const ALWAYS = ['smooth', 'wrinkles', 'slim', 'thin'] as const;
+const OPTIONAL = ['spots', 'even', 'shine', 'bright', 'underEye', 'eyes', 'teeth'] as const;
+
+export const NO_LOOK: FaceLook = { smooth: 0, wrinkles: 0, slim: 0, thin: 0 };
+export const NO_RETOUCH: Retouch = { faces: [], ...NO_LOOK };
+
+/** แต่งให้ในคลิกเดียว: แทนทุกแถบของใบหน้า (ตัวผอมไม่เปลี่ยน) */
+export const AUTO_LOOKS: { key: string; label: string; look: FaceLook }[] = [
+  { key: 'natural', label: 'ธรรมชาติ', look: { ...NO_LOOK, smooth: 25, spots: 50, even: 25, shine: 20, underEye: 30, eyes: 15, teeth: 20 } },
+  { key: 'glow', label: 'สวยใส', look: { ...NO_LOOK, smooth: 45, wrinkles: 25, spots: 70, even: 45, shine: 35, bright: 30, underEye: 50, eyes: 35, teeth: 40 } },
+  { key: 'full', label: 'จัดเต็ม', look: { ...NO_LOOK, smooth: 65, wrinkles: 50, slim: 25, spots: 90, even: 60, shine: 50, bright: 50, underEye: 70, eyes: 50, teeth: 60 } },
+];
+
+export const valueOf = (look: FaceLook, key: RetouchKey): number => look[key] ?? 0;
+
+/** เฉพาะแถบแต่งหน้า เรียงแบบเดียวกันเสมอ และไม่มีแถบที่เป็น 0 (ยกเว้นสี่แถบแรกที่ Rust เก็บเสมอ) */
+function plain(look: FaceLook): FaceLook {
+  const out: FaceLook = { smooth: look.smooth, wrinkles: look.wrinkles, slim: look.slim, thin: look.thin };
+  for (const key of OPTIONAL) if (valueOf(look, key) > 0) out[key] = look[key];
+  return out;
+}
+export const sameLook = (a: FaceLook, b: FaceLook) => [...ALWAYS, ...OPTIONAL].every((key) => valueOf(a, key) === valueOf(b, key));
+const lookIsActive = (look: FaceLook) => !sameLook(look, NO_LOOK);
 
 /** ตัวผอม (DECISIONS ข้อ 41) — ระดับเดียวกับรีทัชใบหน้า */
 export const bodyAmount = (r: Retouch | null | undefined): number => r?.body ?? 0;
 
+/** ค่าของคนที่ `i` ในกรอบ (ตั้งแยกไว้ หรือค่าของทุกคน) */
+export const lookOf = (r: Retouch, i: number): FaceLook => r.own?.[i] ?? r;
+
+const looksOf = (r: Retouch | null | undefined): FaceLook[] => (r ? r.faces.map((_, i) => lookOf(r, i)) : []);
+
 /** มีผลกับภาพ (ตัวผอมไม่ต้องมีกรอบใบหน้า) */
-export const retouchIsActive = (r: Retouch | null | undefined): r is Retouch =>
-  !!r && ((r.faces.length > 0 && RETOUCH_ITEMS.some(({ key }) => r[key] > 0)) || bodyAmount(r) > 0);
+export const retouchIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && (looksOf(r).some(lookIsActive) || bodyAmount(r) > 0);
+
+/** วางให้รูปอื่นได้: ค่าของทุกคนหรือตัวผอม (ที่ตั้งแยกทีละคนเป็นของคนในรูปนี้เท่านั้น) */
+export const sharedIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && ((r.faces.length > 0 && lookIsActive(r)) || bodyAmount(r) > 0);
+
+/** ขยับเนื้อภาพ (หน้าเรียว หน้าผอม ตัวผอม) */
+export const retouchMoves = (r: Retouch | null | undefined) => looksOf(r).some((l) => l.slim > 0 || l.thin > 0) || bodyAmount(r) > 0;
+
+/** ใช้เครื่องมือที่ต้องมีตัวหาจุดบนใบหน้า */
+export const lookNeedsPoints = (look: Partial<FaceLook>) => OPTIONAL.some((key) => (look[key] ?? 0) > 0);
+export const needsPoints = (r: Retouch | null | undefined) => looksOf(r).some(lookNeedsPoints);
 
 /** กรอบของใบหน้าทุกหน้าของรูป (บนภาพเดิม) */
-export const faceBoxes = (faces: FaceBox[]): Retouch['faces'] => faces.map((f) => [f.sourceBbox.x, f.sourceBbox.y, f.sourceBbox.w, f.sourceBbox.h]);
+export const faceBoxes = (faces: FaceBox[]): Box[] => faces.map((f) => [f.sourceBbox.x, f.sourceBbox.y, f.sourceBbox.w, f.sourceBbox.h]);
 
-/** สรุปเป็นภาษาผู้ใช้ เช่น "ผิวเนียน 50 · หน้าเรียว 25" */
-export function describeRetouch(r: Retouch | null | undefined): string | null {
-  if (!retouchIsActive(r)) return null;
-  const parts = r.faces.length > 0 ? RETOUCH_ITEMS.filter(({ key }) => r[key] > 0).map(({ key, label }) => `${label} ${r[key]}`) : [];
+/** รูปแบบเดียวเสมอสำหรับค่าเดียวกัน (ลำดับช่องเหมือนที่ Rust เก็บ) */
+export function tidy(r: Retouch): Retouch {
+  const own = r.faces.map((_, i) => {
+    const look = r.own?.[i];
+    return look && !sameLook(look, r) ? plain(look) : null;
+  });
+  return { faces: r.faces, ...plain(r), ...(own.some(Boolean) && { own }), ...(bodyAmount(r) > 0 && { body: r.body }) };
+}
+
+function overlap(a: Box, b: Box): number {
+  const side = (p: number, n: number, q: number, m: number) => Math.max(0, Math.min(p + n, q + m) - Math.max(p, q));
+  const both = side(a[0], a[2], b[0], b[2]) * side(a[1], a[3], b[1], b[3]);
+  return both / (a[2] * a[3] + b[2] * b[3] - both || 1);
+}
+
+/** ใช้กรอบใบหน้าของรูปตอนนี้ (เพิ่ม ลบ หรือขยับในตัวดูภาพ) — ค่าที่ตั้งแยกไว้ตามคนเดิมไป (แบบเดียวกับ `Retouch::with_faces`) */
+export function onBoxes(r: Retouch, boxes: Box[]): Retouch {
+  const own = boxes.map((b) => {
+    const i = r.faces.findIndex((f) => overlap(f, b) >= 0.5);
+    return (i >= 0 && r.own?.[i]) || null;
+  });
+  return { ...r, faces: boxes, own };
+}
+
+/**
+ * ปรับแถบของใบหน้า: `person` = null ปรับทุกคน (คนที่ตั้งแยกไว้ได้แถบนี้ด้วย แถบอื่นของคนนั้นเท่าเดิม) · เลข = เฉพาะคนนั้น
+ * คืน null เมื่อไม่เหลืออะไรที่มีผล
+ */
+export function patchLook(r: Retouch | null, boxes: Box[], person: number | null, patch: Partial<FaceLook>): Retouch | null {
+  const now = onBoxes(r ?? NO_RETOUCH, boxes);
+  const next: Retouch =
+    person === null
+      ? { ...now, ...patch, own: now.own?.map((look) => look && { ...look, ...patch }) }
+      : { ...now, own: now.own?.map((look, i) => (i === person ? { ...plain(look ?? now), ...patch } : look)) };
+  return retouchIsActive(next) ? tidy(next) : null;
+}
+
+/** คนนี้กลับไปใช้ค่าเดียวกับทุกคน */
+export function shareLook(r: Retouch, boxes: Box[], person: number): Retouch | null {
+  const now = onBoxes(r, boxes);
+  const next = { ...now, own: now.own?.map((look, i) => (i === person ? null : look)) };
+  return retouchIsActive(next) ? tidy(next) : null;
+}
+
+export function setBody(r: Retouch | null, boxes: Box[], body: number): Retouch | null {
+  const next = { ...onBoxes(r ?? NO_RETOUCH, boxes), body };
+  return retouchIsActive(next) ? tidy(next) : null;
+}
+
+const listed = (look: FaceLook, items = RETOUCH_ITEMS) => items.filter(({ key }) => valueOf(look, key) > 0).map(({ key, label }) => `${label} ${valueOf(look, key)}`);
+
+const MAX_LISTED = 3;
+const brief = (parts: string[]) => (parts.length > MAX_LISTED + 1 ? [...parts.slice(0, MAX_LISTED), `และอีก ${parts.length - MAX_LISTED} อย่าง`] : parts).join(' · ');
+
+/** ค่าของกลุ่มเครื่องมือ เช่น "ผิวเนียน 50 · ผิวเสมอ 25" */
+export const describeLook = (look: FaceLook, items: RetouchItem[]): string | null => listed(look, items).join(' · ') || null;
+
+/** สรุปเป็นภาษาผู้ใช้ เช่น "ผิวเนียน 50 · หน้าเรียว 25" · `shared` = เฉพาะส่วนที่วางให้รูปอื่นได้ */
+export function describeRetouch(r: Retouch | null | undefined, shared = false): string | null {
+  if (!(shared ? sharedIsActive(r) : retouchIsActive(r))) return null;
+  const parts = r!.faces.length > 0 ? listed(r!) : [];
   if (bodyAmount(r) > 0) parts.push(`ตัวผอม ${bodyAmount(r)}`);
-  return parts.join(' · ');
+  const own = shared ? 0 : (r!.own?.filter(Boolean).length ?? 0);
+  return [brief(parts), own > 0 && `ปรับแยก ${own} คน`].filter(Boolean).join(' · ');
 }

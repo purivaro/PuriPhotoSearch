@@ -1341,7 +1341,7 @@
     // ทุกแท็บต้องอยู่ในแถบแท็บ — แท็บ Preset เคยล้นออกนอกแผงจนมองไม่เห็น ขณะที่ el.click() ข้างล่างยังกดได้ตามปกติ
     {
       const bar = tid('editor-tab-presets').parentElement.getBoundingClientRect();
-      const outside = ['light', 'filters', 'masks', 'presets'].filter((t) => {
+      const outside = ['light', 'beauty', 'filters', 'masks', 'presets'].filter((t) => {
         const b = tid(`editor-tab-${t}`).getBoundingClientRect();
         return b.left < bar.left - 0.5 || b.right > bar.right + 0.5;
       });
@@ -1454,10 +1454,6 @@
     const addSubject = await see('mask-add-subject');
     expect(addSubject.disabled, 'ปุ่ม “ตัวคน (AI)” กดไม่ได้เมื่อไม่มีตัวแยกตัวคน');
     expect(text(tid('mask-panel')).includes('ยังไม่มีตัวแยกตัวคน'), 'บอกเหตุที่ใช้ Mask ตัวคนไม่ได้');
-    // ตัวผอม (ข้อ 41): ไม่มีตัวแยกตัวคน → เลือกแล้วบอกเหตุแทนแถบปรับ
-    await click(await see('retouch-tool-body', 'ช่องตัวผอม'), 'เลือกตัวผอม');
-    await see('body-unsupported', 'เหตุที่ใช้ตัวผอมไม่ได้');
-    expect(!tid('retouch-body-level') && !tid('retouch-body-slider'), 'ไม่มีแถบปรับตัวผอมเมื่อใช้ไม่ได้');
     // ลบคน/สิ่งของ (ข้อ 42): ไม่มีตัวแยกตัวคน → บอกเหตุ ไม่มีปุ่มลากกรอบ
     await see('remove-unsupported', 'เหตุที่ลบคน/สิ่งของไม่ได้');
     expect(!tid('remove-draw'), 'ไม่มีปุ่มลากกรอบเมื่อลบไม่ได้');
@@ -1468,13 +1464,13 @@
     expect((await see('mask-add-sky', 'ปุ่ม Mask ท้องฟ้า')).disabled, 'ปุ่มท้องฟ้ากดไม่ได้เมื่อไม่มีตัวแยกตัวคน');
     await see('mask-add-faces');
     // เครื่องมือเห็นครบโดยไม่ต้องเลื่อน (ข้อ 96) · จอเตี้ย: ทุกหัวข้อพับแล้วเห็นพร้อมกัน
-    for (const id of ['retouch', 'remove', 'mask']) await click(tid(`${id}-toggle`), `พับ ${id}`);
+    for (const id of ['remove', 'mask']) await click(tid(`${id}-toggle`), `พับ ${id}`);
     const toolsBox = tid('editor-tools').getBoundingClientRect();
     expect(
-      ['retouch', 'remove', 'mask'].every((id) => !tid(`${id}-panel`) && tid(`${id}-toggle`).getBoundingClientRect().bottom <= toolsBox.bottom),
-      'พับแล้วเหลือแต่หัวข้อ เห็นครบทั้งสามส่วน',
+      ['remove', 'mask'].every((id) => !tid(`${id}-panel`) && tid(`${id}-toggle`).getBoundingClientRect().bottom <= toolsBox.bottom),
+      'พับแล้วเหลือแต่หัวข้อ เห็นครบทุกส่วน',
     );
-    for (const id of ['retouch', 'remove', 'mask']) await click(tid(`${id}-toggle`), `กาง ${id}`);
+    for (const id of ['remove', 'mask']) await click(tid(`${id}-toggle`), `กาง ${id}`);
     // แก้มของใบหน้าซ้าย (ใต้ตา) และฉากหลังมุมซ้ายบน
     const [skin0, back0] = [canvasAt(0.3, 0.46), canvasAt(0.06, 0.08)];
     await click(await see('mask-add-faces'), 'เพิ่มบริเวณใบหน้าและผิว');
@@ -1636,7 +1632,17 @@
     };
     const flat0 = snap();
     const centre0 = canvasAt(0.3, 0.42);
+    await click(tid('editor-tab-beauty'), 'แท็บแต่งหน้า');
+    // ตัวผอม (ข้อ 41): ไม่มีตัวแยกตัวคน → เลือกแล้วบอกเหตุแทนแถบปรับ
+    await click(await see('retouch-tool-body', 'ช่องตัวผอม'), 'เลือกตัวผอม');
+    await see('body-unsupported', 'เหตุที่ใช้ตัวผอมไม่ได้');
+    expect(!tid('retouch-body-level') && !tid('retouch-body-slider'), 'ไม่มีแถบปรับตัวผอมเมื่อใช้ไม่ได้');
+    // แต่งหน้า (ข้อ 98): เทสต์นี้ไม่มีตัวหาจุดบนใบหน้า → เครื่องมือที่ต้องใช้บอกเหตุ แบบอัตโนมัติกดไม่ได้ · เครื่องมือเห็นครบโดยไม่ต้องเลื่อน
+    await click(tid('retouch-tool-teeth'), 'เลือกฟันขาว');
+    await see('beauty-unsupported', 'เหตุที่ใช้ฟันขาวไม่ได้');
+    expect(['natural', 'glow', 'full'].every((k) => tid(`beauty-auto-${k}`).disabled), 'แบบอัตโนมัติกดไม่ได้เมื่อไม่มีตัวหาจุด');
     await click(tid('retouch-tool-thin'), 'เลือกหน้าผอม');
+    expect(tids('beauty-person').length === 2 && text(tid('beauty-person-name')).includes('ทุกคน'), 'เลือกแต่งทีละคนได้ เริ่มที่ทุกคน');
     await click(tids('retouch-thin-level').find((b) => text(b) === 'มาก'), 'หน้าผอม มาก');
     await waitFor(() => tid('retouch-tool-thin-value') && text(tid('retouch-tool-thin-value')) === '80', 'ช่องหน้าผอมบอกค่าที่ใช้อยู่');
     await waitFor(() => {
@@ -1647,6 +1653,15 @@
     const centre1 = canvasAt(0.3, 0.42);
     expect(centre1.every((v, k) => Math.abs(v - centre0[k]) <= 3), `กลางหน้าไม่ขยับ ${centre0.map(Math.round)} → ${centre1.map(Math.round)}`);
     await stage('editor-retouch');
+    // เฉพาะคนที่สอง: หน้าผอมคนเดียวเป็น "เบา" แล้วกลับไปใช้ค่าของทุกคน
+    await click(tids('beauty-person')[1], 'เลือกคนที่สอง');
+    await click(tids('retouch-thin-level').find((b) => text(b) === 'เบา'), 'หน้าผอม เบา เฉพาะคนนี้');
+    await waitFor(() => tids('beauty-person-own').length === 1 && text(tid('retouch-tool-thin-value')) === '25', 'คนนี้มีค่าของตัวเอง');
+    await click(tid('beauty-person-all'), 'กลับไปทุกคน');
+    await waitFor(() => text(tid('retouch-tool-thin-value')) === '80', 'ค่าของทุกคนเท่าเดิม');
+    await click(tids('beauty-person')[1], 'เลือกคนที่สองอีกครั้ง');
+    await click(await see('beauty-person-share', 'ปุ่มใช้ค่าของทุกคน'), 'ใช้ค่าของทุกคน');
+    await waitFor(() => tids('beauty-person-own').length === 0 && text(tid('retouch-tool-thin-value')) === '80', 'ไม่มีค่าแยกแล้ว');
 
     // ฟิลเตอร์ที่เลือกบันทึกไปกับรูป และใช้ preset แล้วยังอยู่ (ตรวจข้างล่าง)
     await click(tid('editor-tab-filters'), 'แท็บฟิลเตอร์');

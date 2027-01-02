@@ -527,6 +527,12 @@ enum Command {
         #[serde(default)]
         sky: bool,
     },
+    /// หาจุดบนใบหน้าในแต่ละกรอบไว้ก่อน (แต่งหน้า — DECISIONS ข้อ 98)
+    #[serde(rename_all = "camelCase")]
+    PrepareFaces {
+        photo_id: String,
+        faces: Vec<[f64; 4]>,
+    },
     /// คิดภาพที่เติมของกรอบที่จะลบ (ลบคน/สิ่งของ — DECISIONS ข้อ 42)
     #[serde(rename_all = "camelCase")]
     PrepareRemovals {
@@ -666,6 +672,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "get_subject_status",
     "install_subject_model",
     "prepare_subject",
+    "prepare_faces",
     "prepare_removals",
     "brush_points",
 ];
@@ -937,6 +944,7 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         PrepareSubject { photo_id, fill, from_raw, parts, sky } => {
             ok(crate::subject::prepare_photo(app, &photo_id, fill, from_raw, parts, sky)?)
         }
+        PrepareFaces { photo_id, faces } => ok(crate::subject::prepare_faces(app, &photo_id, faces)?),
         PrepareRemovals { photo_id, from_raw, removals } => {
             ok(crate::subject::prepare_removals(app, &photo_id, from_raw, &removals)?)
         }

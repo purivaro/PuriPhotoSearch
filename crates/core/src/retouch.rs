@@ -30,7 +30,7 @@ const WRINKLE_EPS: f64 = 0.0064;
 const SMOOTH_MAX: f64 = 0.75;
 const WRINKLE_MAX: f64 = 0.85;
 /// หน้าเล็กกว่านี้ (พิกเซลของภาพที่แต่ง) ไม่ทำผิวเนียน — ไม่มีรายละเอียดให้ลด
-const MIN_FACE_PX: f64 = 16.0;
+pub(crate) const MIN_FACE_PX: f64 = 16.0;
 
 /// หน้าเรียว/หน้าผอม: ดันตามแนวนอนเข้าหาเส้นกลางหน้า เฉพาะแถบรอบขอบหน้า — ระยะจากเส้นกลางเทียบกับครึ่งความกว้างของหน้า
 /// ที่ระดับนั้น: ไม่ขยับเลยในส่วนใน (ตา จมูก ปาก) แรงสุดที่ขอบหน้า แล้วหมดนอกหน้า (ฉากหลังขยับแค่ใกล้ขอบหน้า)
@@ -48,39 +48,116 @@ const JAW_PUSH: f64 = 0.14;
 const CHEEK_BAND: (f64, f64, f64) = (0.35, 0.6, 0.88);
 const CHEEK_PUSH: f64 = 0.1;
 
+/// แถบของใบหน้าหนึ่งใบ (ทุกแถบ 0–100)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Look {
+    /// ผิวเนียน
+    pub smooth: f64,
+    /// ลดริ้วรอย
+    pub wrinkles: f64,
+    /// หน้าเรียว (กรามไปทางคาง)
+    pub slim: f64,
+    /// หน้าผอม (แก้ม)
+    pub thin: f64,
+    /// ลบสิวฝ้า — ตั้งแต่แถบนี้ลงไปใช้จุดบนใบหน้า ([`crate::beauty`] DECISIONS ข้อ 98)
+    #[serde(skip_serializing_if = "zero")]
+    pub spots: f64,
+    /// สีผิวเสมอ
+    #[serde(skip_serializing_if = "zero")]
+    pub even: f64,
+    /// ลดความมัน
+    #[serde(skip_serializing_if = "zero")]
+    pub shine: f64,
+    /// ผิวกระจ่าง
+    #[serde(skip_serializing_if = "zero")]
+    pub bright: f64,
+    /// ใต้ตาสว่าง
+    #[serde(skip_serializing_if = "zero")]
+    pub under_eye: f64,
+    /// ตาใส
+    #[serde(skip_serializing_if = "zero")]
+    pub eyes: f64,
+    /// ฟันขาว
+    #[serde(skip_serializing_if = "zero")]
+    pub teeth: f64,
+}
+
+fn zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl Look {
+    fn warps(&self) -> bool {
+        self.slim > 0.0 || self.thin > 0.0
+    }
+
+    fn smooths(&self) -> bool {
+        self.smooth > 0.0 || self.wrinkles > 0.0
+    }
+
+    /// เครื่องมือที่ใช้จุดบนใบหน้า
+    pub(crate) fn paints(&self) -> bool {
+        [self.spots, self.even, self.shine, self.bright, self.under_eye, self.eyes, self.teeth].iter().any(|v| *v > 0.0)
+    }
+
+    fn is_active(&self) -> bool {
+        self.warps() || self.smooths() || self.paints()
+    }
+
+    fn valid(&self) -> bool {
+        let Look { smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth } = *self;
+        [smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth].into_iter().all(amount)
+    }
+}
+
+fn amount(v: f64) -> bool {
+    v.is_finite() && (0.0..=100.0).contains(&v)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Retouch {
     /// กรอบ [x, y, w, h] ของแต่ละหน้าบนภาพเดิม
     pub faces: Vec<[f64; 4]>,
-    /// ผิวเนียน 0–100
-    pub smooth: f64,
-    /// ลดริ้วรอย 0–100
-    pub wrinkles: f64,
-    /// หน้าเรียว (กรามไปทางคาง) 0–100
-    pub slim: f64,
-    /// หน้าผอม (แก้ม) 0–100
-    pub thin: f64,
+    /// แถบของทุกคนในรูป
+    #[serde(flatten)]
+    pub look: Look,
+    /// แถบของบางคนที่ตั้งต่างจากคนอื่น (ตรงกับ `faces` ทีละช่อง · null หรือไม่มีช่อง = ใช้ค่าของทุกคน)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<Option<Look>>,
     /// ตัวผอม 0–100 (DECISIONS ข้อ 41 — ใช้ตัวแยกตัวคนและตัวเติมฉากหลัง ไม่ต้องมีกรอบใบหน้า)
     pub body: f64,
     /// ภาพน้ำหนักและฉากหลังที่เติมของรูป แนบตอนสร้างภาพ ([`crate::subject::attach_body`]) — ไม่ใช่ส่วนของค่าที่แต่ง ไม่ถูกเก็บ
     #[serde(skip)]
     pub plan: crate::body::Attached,
+    /// จุดบนใบหน้าแต่ละใบ (ตรงกับ `faces`) แนบตอนสร้างภาพ ([`crate::subject::attach_all`]) — ไม่ถูกเก็บ
+    #[serde(skip)]
+    pub shapes: crate::face_shape::Attached,
 }
 
 impl Retouch {
+    /// แถบที่ใช้กับใบหน้าที่ `i`
+    pub fn look_of(&self, i: usize) -> &Look {
+        self.own.get(i).and_then(Option::as_ref).unwrap_or(&self.look)
+    }
+
+    fn any(&self, test: impl Fn(&Look) -> bool) -> bool {
+        (0..self.faces.len()).any(|i| test(self.look_of(i)))
+    }
+
     /// มีผลกับภาพ
     pub fn is_active(&self) -> bool {
-        (!self.faces.is_empty() && (self.smooth > 0.0 || self.wrinkles > 0.0 || self.slim > 0.0 || self.thin > 0.0))
-            || self.body > 0.0
+        self.any(Look::is_active) || self.body > 0.0
+    }
+
+    /// ต้องแนบจุดบนใบหน้าก่อนสร้างภาพ
+    pub fn needs_shapes(&self) -> bool {
+        self.any(Look::paints)
     }
 
     fn warps(&self) -> bool {
-        !self.faces.is_empty() && (self.slim > 0.0 || self.thin > 0.0)
-    }
-
-    fn smooths(&self) -> bool {
-        !self.faces.is_empty() && (self.smooth > 0.0 || self.wrinkles > 0.0)
+        self.any(Look::warps)
     }
 
     /// ตัวผอมที่ใช้ได้ตอนนี้: (ระดับ, แผนที่แนบแล้ว) — ยังไม่แนบแผน (กำลังเตรียมรูป) = ยังไม่มีผลกับภาพ
@@ -103,17 +180,15 @@ impl Retouch {
 
     /// ระยะมากสุดที่เนื้อภาพขยับตามแนวนอน (สัดส่วนของความกว้างภาพเดิม) — ขอบเผื่อของกรอบที่ Mask ต้องคิด
     pub fn reach(&self) -> f64 {
-        let widest = self.faces.iter().map(|b| b[2]).fold(0.0, f64::max);
-        let face = if self.warps() {
-            (self.slim / 100.0 * JAW_PUSH + self.thin / 100.0 * CHEEK_PUSH) * widest / 2.0
-        } else {
-            0.0
+        let push = |(i, b): (usize, &[f64; 4])| {
+            let look = self.look_of(i);
+            (look.slim / 100.0 * JAW_PUSH + look.thin / 100.0 * CHEEK_PUSH) * b[2] / 2.0
         };
-        face + self.body_plan().map_or(0.0, |(amount, plan)| plan.reach(amount))
+        self.faces.iter().enumerate().map(push).fold(0.0, f64::max)
+            + self.body_plan().map_or(0.0, |(amount, plan)| plan.reach(amount))
     }
 
     pub fn validate(&self) -> Result<()> {
-        let amount = |v: f64| v.is_finite() && (0.0..=100.0).contains(&v);
         let boxes = self.faces.len() <= MAX_FACES
             && self.faces.iter().all(|b| {
                 b.iter().all(|v| v.is_finite())
@@ -124,16 +199,29 @@ impl Retouch {
                     && (-1.0..=2.0).contains(&b[0])
                     && (-1.0..=2.0).contains(&b[1])
             });
-        if boxes && [self.smooth, self.wrinkles, self.slim, self.thin, self.body].into_iter().all(amount) {
+        let looks =
+            self.own.len() <= self.faces.len() && self.own.iter().flatten().all(Look::valid) && self.look.valid();
+        if boxes && looks && amount(self.body) {
             Ok(())
         } else {
             Err(AppError::invalid("ค่าของรีทัชใบหน้าไม่ถูกต้อง"))
         }
     }
 
-    /// รีทัชเดียวกันสำหรับรูปอื่น (วางการแต่ง): ใช้ใบหน้าของรูปนั้น
+    /// รีทัชเดียวกันเมื่อกรอบใบหน้าของรูปเดิมเปลี่ยน (พบหน้าเพิ่ม ลบกรอบ เรียงใหม่): แถบเฉพาะคนตามกรอบที่ทับกันไป
+    pub fn with_faces(&self, faces: Vec<[f64; 4]>) -> Retouch {
+        let same = |b: &[f64; 4]| self.faces.iter().position(|o| overlap(o, b) >= 0.5);
+        let mut own: Vec<Option<Look>> =
+            faces.iter().map(|b| same(b).and_then(|i| self.own.get(i).copied().flatten())).collect();
+        if own.iter().all(Option::is_none) {
+            own.clear();
+        }
+        Retouch { own, ..self.on_faces(&faces) }
+    }
+
+    /// รีทัชเดียวกันสำหรับรูปอื่น (วางการแต่ง): ใช้ใบหน้าของรูปนั้น ด้วยแถบของทุกคน (ไม่รู้ว่าใครเป็นใครในอีกรูป)
     pub fn on_faces(&self, faces: &[[f64; 4]]) -> Retouch {
-        Retouch { faces: faces.to_vec(), plan: Default::default(), ..self.clone() }
+        Retouch { faces: faces.to_vec(), look: self.look, body: self.body, ..Default::default() }
     }
 
     /// จุดบนภาพเดิม (สัดส่วน) ที่ภาพหลังหน้าเรียว/หน้าผอมนำสีมา — `aspect` = กว้าง/สูงของภาพเดิม
@@ -143,7 +231,11 @@ impl Retouch {
             return (u, v);
         }
         let mut x = u * aspect;
-        for b in &self.faces {
+        for (i, b) in self.faces.iter().enumerate() {
+            let look = self.look_of(i);
+            if !look.warps() {
+                continue;
+            }
             let (bx, bw) = (b[0] * aspect, b[2] * aspect);
             let ty = (v - b[1]) / b[3];
             // ครึ่งความกว้างของหน้าที่ระดับนี้
@@ -155,8 +247,8 @@ impl Retouch {
             if across <= 0.0 {
                 continue;
             }
-            let push = self.slim / 100.0 * band(ty, JAW_BAND) * JAW_PUSH
-                + self.thin / 100.0 * band(ty, CHEEK_BAND) * CHEEK_PUSH;
+            let push = look.slim / 100.0 * band(ty, JAW_BAND) * JAW_PUSH
+                + look.thin / 100.0 * band(ty, CHEEK_BAND) * CHEEK_PUSH;
             // ภาพผลนำสีมาจากด้านนอกกว่า = ขอบหน้าขยับเข้า
             x += (x - cx).signum() * push * across * half;
         }
@@ -164,7 +256,14 @@ impl Retouch {
     }
 }
 
-fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+/// ส่วนที่ทับกัน ÷ ส่วนรวมของสองกรอบ
+fn overlap(a: &[f64; 4], b: &[f64; 4]) -> f64 {
+    let side = |k: usize| ((a[k] + a[k + 2]).min(b[k] + b[k + 2]) - a[k].max(b[k])).max(0.0);
+    let both = side(0) * side(1);
+    both / (a[2] * a[3] + b[2] * b[3] - both).max(1e-12)
+}
+
+pub(crate) fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -235,58 +334,122 @@ where
     ImageBuffer::from_raw(w as u32, h as u32, out).expect("ขนาดเท่าเดิม")
 }
 
+/// ความกว้างของใบหน้าบนภาพที่แต่ง w×h (พิกเซล)
+pub(crate) fn face_width(b: &[f64; 4], g: &Geometry, w: usize, h: usize) -> f64 {
+    let cy = b[1] + b[3] / 2.0;
+    let (p0, p1) = (g.forward(b[0], cy), g.forward(b[0] + b[2], cy));
+    ((p1.0 - p0.0) * w as f64).hypot((p1.1 - p0.1) * h as f64)
+}
+
 /// ผิวเนียน/ลดริ้วรอยในที่ บนภาพที่แต่งแล้วทั้งกรอบ (w×h พิกเซลละ `stride` ไบต์ หลังแสงสี ก่อน Mask) · `g` แปลงพิกัดกลับไปภาพเดิม
 pub fn smooth_faces(px: &mut [u8], w: usize, h: usize, stride: usize, g: &Geometry, retouch: Option<&Retouch>) {
-    let Some(r) = retouch.filter(|r| r.smooths()) else { return };
+    let Some(r) = retouch.filter(|r| r.any(Look::smooths)) else { return };
     if w == 0 || h == 0 || px.len() < w * h * stride {
         return;
     }
     let long = g.frame_long(w as u32, h as u32);
-    for b in &r.faces {
-        // ความกว้างของหน้าบนภาพนี้ (พิกเซล) — รัศมีของฐานคิดจากค่านี้
-        let cy = b[1] + b[3] / 2.0;
-        let (p0, p1) = (g.forward(b[0], cy), g.forward(b[0] + b[2], cy));
-        let face_px = ((p1.0 - p0.0) * w as f64).hypot((p1.1 - p0.1) * h as f64);
-        if face_px < MIN_FACE_PX {
-            continue;
-        }
-        let area = Area::Faces { boxes: vec![*b], skin: true };
-        let Some((x0, y0, x1, y1)) = crate::masks::bounds(&area, g, w, h, long) else { continue };
-        let (rw, rh) = (x1 - x0, y1 - y0);
-        let tones = crate::masks::face_tones(px, w, h, stride, g, &area);
-        let tone = tones.first().copied().flatten();
-        let y: Vec<f32> = (0..rw * rh)
-            .into_par_iter()
-            .map(|k| {
-                let i = ((y0 + k / rw) * w + x0 + k % rw) * stride;
-                ((0.2126 * px[i] as f64 + 0.7152 * px[i + 1] as f64 + 0.0722 * px[i + 2] as f64) / 255.0) as f32
-            })
-            .collect();
-        let fine = crate::local::edge_preserving(&y, rw, rh, (SMOOTH_RADIUS * face_px).round() as usize, SMOOTH_EPS);
-        let mid = crate::local::edge_preserving(&y, rw, rh, (WRINKLE_RADIUS * face_px).round() as usize, WRINKLE_EPS);
-        let keep_fine = 1.0 - SMOOTH_MAX * r.smooth / 100.0;
-        let keep_mid = 1.0 - WRINKLE_MAX * r.wrinkles / 100.0;
-        px[y0 * w * stride..y1 * w * stride].par_chunks_mut(w * stride).enumerate().for_each(|(row, line)| {
-            for col in 0..rw {
-                let k = row * rw + col;
-                let i = (x0 + col) * stride;
-                let rgb = [line[i], line[i + 1], line[i + 2]];
-                let (u, v) = g.inverse(((x0 + col) as f64 + 0.5) / w as f64, ((y0 + row) as f64 + 0.5) / h as f64);
-                let weight = crate::masks::face_weight(b, u, v)
-                    * crate::masks::skin_weight(rgb)
-                    * crate::masks::tone_match(tone, rgb);
-                if weight <= 0.0 {
-                    continue;
-                }
-                let (l, f, m) = (y[k] as f64, fine[k] as f64, mid[k] as f64);
-                let new = m + (f - m) * keep_mid + (l - f) * keep_fine;
-                let delta = (new - l) * 255.0 * weight;
-                for c in 0..3 {
-                    line[i + c] = (rgb[c] as f64 + delta).round().clamp(0.0, 255.0) as u8;
-                }
+    let places: Vec<Option<Bounds>> = (r.faces.iter().enumerate())
+        .map(|(i, b)| {
+            // รัศมีของฐานคิดจากความกว้างของหน้า
+            (r.look_of(i).smooths() && face_width(b, g, w, h) >= MIN_FACE_PX)
+                .then(|| crate::masks::bounds(&Area::Faces { boxes: vec![*b], skin: true }, g, w, h, long))
+                .flatten()
+        })
+        .collect();
+    rayon::scope(|_| {
+        for turn in turns(&places) {
+            let image: &[u8] = px;
+            let done: Vec<(Bounds, Vec<f32>)> = turn
+                .into_par_iter()
+                .filter_map(|i| {
+                    let at = places[i]?;
+                    Some((at, smoothing(image, w, h, stride, g, &r.faces[i], r.look_of(i), at)))
+                })
+                .collect();
+            for ((x0, y0, x1, y1), delta) in done {
+                let rw = x1 - x0;
+                let lines = px[y0 * w * stride..y1 * w * stride].par_chunks_mut(w * stride);
+                lines.zip(delta.par_chunks(rw)).for_each(|(line, delta)| {
+                    for (p, d) in line[x0 * stride..x1 * stride].chunks_exact_mut(stride).zip(delta) {
+                        if *d != 0.0 {
+                            for c in &mut p[..3] {
+                                *c = (f32::from(*c) + d).round().clamp(0.0, 255.0) as u8;
+                            }
+                        }
+                    }
+                });
             }
-        });
+        }
+    });
+}
+
+/// x0 y0 x1 y1 บนภาพที่แต่ง
+type Bounds = (usize, usize, usize, usize);
+
+/// หน้าที่แต่งพร้อมกันได้ ทีละรอบ: กรอบไม่ทับกัน ผลจึงเท่ากับแต่งทีละหน้าตามลำดับ
+///
+/// หน้าหนึ่งในรูปหมู่เล็กเกินจะแบ่งงานข้างในให้หลายคอร์ (เวลาเกือบทั้งหมดกลายเป็นการรอกัน) จึงให้หน้าละคอร์ · หน้าใหญ่ใบเดียวยังแบ่งข้างในเอง
+pub(crate) fn turns(places: &[Option<Bounds>]) -> Vec<Vec<usize>> {
+    let mut turn = vec![0; places.len()];
+    let mut out: Vec<Vec<usize>> = vec![];
+    for (i, a) in places.iter().enumerate() {
+        let Some(a) = a else { continue };
+        let meets = |b: &Bounds| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
+        turn[i] = (0..i).filter(|&j| places[j].as_ref().is_some_and(meets)).map(|j| turn[j] + 1).max().unwrap_or(0);
+        if out.len() <= turn[i] {
+            out.push(vec![]);
+        }
+        out[turn[i]].push(i);
     }
+    out
+}
+
+/// ความสว่างที่ต้องเพิ่ม/ลดของแต่ละพิกเซลในกรอบของหน้าหนึ่ง
+#[allow(clippy::too_many_arguments)]
+fn smoothing(
+    px: &[u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    g: &Geometry,
+    b: &[f64; 4],
+    look: &Look,
+    (x0, y0, x1, y1): Bounds,
+) -> Vec<f32> {
+    let (rw, rh) = (x1 - x0, y1 - y0);
+    let face_px = face_width(b, g, w, h);
+    let tones = crate::masks::face_tones(px, w, h, stride, g, &Area::Faces { boxes: vec![*b], skin: true });
+    let tone = tones.first().copied().flatten();
+    let rgb = |k: usize| {
+        let i = ((y0 + k / rw) * w + x0 + k % rw) * stride;
+        [px[i], px[i + 1], px[i + 2]]
+    };
+    let y: Vec<f32> = (0..rw * rh)
+        .into_par_iter()
+        .map(|k| {
+            let [r, g, b] = rgb(k).map(f64::from);
+            ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0) as f32
+        })
+        .collect();
+    let fine = crate::local::edge_preserving(&y, rw, rh, (SMOOTH_RADIUS * face_px).round() as usize, SMOOTH_EPS);
+    let mid = crate::local::edge_preserving(&y, rw, rh, (WRINKLE_RADIUS * face_px).round() as usize, WRINKLE_EPS);
+    let keep_fine = 1.0 - SMOOTH_MAX * look.smooth / 100.0;
+    let keep_mid = 1.0 - WRINKLE_MAX * look.wrinkles / 100.0;
+    (0..rw * rh)
+        .into_par_iter()
+        .map(|k| {
+            let (u, v) = g.inverse(((x0 + k % rw) as f64 + 0.5) / w as f64, ((y0 + k / rw) as f64 + 0.5) / h as f64);
+            let weight = crate::masks::face_weight(b, u, v)
+                * crate::masks::skin_weight(rgb(k))
+                * crate::masks::tone_match(tone, rgb(k));
+            if weight <= 0.0 {
+                return 0.0;
+            }
+            let (l, f, m) = (y[k] as f64, fine[k] as f64, mid[k] as f64);
+            let new = m + (f - m) * keep_mid + (l - f) * keep_fine;
+            ((new - l) * 255.0 * weight) as f32
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -300,7 +463,8 @@ mod tests {
     }
 
     fn face(level: f64) -> Retouch {
-        Retouch { faces: vec![[0.3, 0.2, 0.4, 0.6]], smooth: level, wrinkles: level, ..Default::default() }
+        let look = Look { smooth: level, wrinkles: level, ..Default::default() };
+        Retouch { faces: vec![[0.3, 0.2, 0.4, 0.6]], look, ..Default::default() }
     }
 
     /// ภาพ 200×200: ฉากเทา + "หน้า" สีผิวมีลายละเอียด (รูขุมขน ±6) และร่องเข้ม (ริ้วรอย) กับตาสีเข้มขอบชัด
@@ -358,7 +522,8 @@ mod tests {
 
     #[test]
     fn slimming_pulls_the_jaw_and_cheeks_in_and_leaves_the_rest() {
-        let r = Retouch { faces: vec![[0.3, 0.2, 0.4, 0.6]], slim: 80.0, thin: 80.0, ..Default::default() };
+        let look = Look { slim: 80.0, thin: 80.0, ..Default::default() };
+        let r = Retouch { faces: vec![[0.3, 0.2, 0.4, 0.6]], look, ..Default::default() };
         // จุดที่ขอบกรามซ้ายนำสีมาจากด้านนอก (ขอบหน้าจึงขยับเข้า) · กลางหน้าและฉากไกล ๆ อยู่ที่เดิม
         let (u, v) = (0.3 + 0.4 * 0.12, 0.2 + 0.6 * 0.78);
         let (su, _) = r.source_point(u, v, 1.0);
@@ -377,15 +542,55 @@ mod tests {
         assert_eq!(out.get_pixel(78, 85), img.get_pixel(78, 85), "ตาอยู่ที่เดิม");
         assert_eq!(out.get_pixel(5, 5), img.get_pixel(5, 5));
         // ไม่ดัด = ภาพเดิมทุกพิกเซล
-        let none = Retouch { slim: 0.0, thin: 0.0, ..r };
+        let none = Retouch { look: Look::default(), ..r };
         assert_eq!(warp_image(DynamicImage::ImageRgb8(img.clone()), &settings(&none)).into_rgb8(), img);
+    }
+
+    #[test]
+    fn faces_that_touch_wait_for_each_other_and_the_rest_go_together() {
+        let at = |x: usize| Some((x, 0, x + 10, 10));
+        // 0–1 ทับกัน · 1–3 ทับกัน · 2 เล็กเกินไป · 4 อยู่ห่าง · 5 ชิดขอบ 4 แต่ไม่ทับ
+        let turns = turns(&[at(0), at(5), None, at(12), at(40), at(50)]);
+        assert_eq!(turns, vec![vec![0, 4, 5], vec![1], vec![3]]);
     }
 
     #[test]
     fn validation_rejects_bad_values() {
         assert!(face(50.0).validate().is_ok());
-        assert!(Retouch { smooth: 101.0, ..face(0.0) }.validate().is_err());
+        let too_much = Look { smooth: 101.0, ..Default::default() };
+        assert!(Retouch { look: too_much, ..face(0.0) }.validate().is_err());
+        assert!(Retouch { own: vec![Some(too_much)], ..face(0.0) }.validate().is_err());
+        assert!(Retouch { own: vec![None, None], ..face(0.0) }.validate().is_err(), "เกินจำนวนใบหน้า");
         assert!(Retouch { faces: vec![[0.1, 0.1, f64::NAN, 0.2]], ..face(10.0) }.validate().is_err());
         assert!(!Retouch { faces: vec![], ..face(50.0) }.is_active());
+    }
+
+    #[test]
+    fn one_person_can_have_their_own_values_and_old_edits_still_read() {
+        // การแต่งที่บันทึกไว้ก่อนมีแถบต่อคนและแถบใหม่
+        let old =
+            r#"{"faces":[[0.1,0.1,0.2,0.3],[0.6,0.1,0.2,0.3]],"smooth":25,"wrinkles":0,"slim":0,"thin":0,"body":0}"#;
+        let r: Retouch = serde_json::from_str(old).unwrap();
+        assert_eq!((r.look.smooth, r.look.teeth, r.own.len()), (25.0, 0.0, 0));
+        let back: Retouch = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+        assert!(!serde_json::to_string(&r).unwrap().contains("teeth"), "แถบที่ไม่ได้ใช้ไม่ถูกเก็บ");
+        // คนที่สองหน้าเรียวคนเดียว: คนแรกไม่ขยับ
+        let own = Look { slim: 80.0, ..Default::default() };
+        let r = Retouch { own: vec![None, Some(own)], ..r };
+        let (jaw, v) = (0.12 * 0.2, 0.1 + 0.3 * 0.8);
+        assert_eq!(r.source_point(0.1 + jaw, v, 1.0).0, 0.1 + jaw);
+        assert!(r.source_point(0.6 + jaw, v, 1.0).0 < 0.6 + jaw);
+        assert!(r.reach() > 0.0);
+        let json = serde_json::to_string(&r).unwrap();
+        assert_eq!(serde_json::from_str::<Retouch>(&json).unwrap(), r, "{json}");
+        // กรอบของรูปนี้เปลี่ยน (หน้าใหม่แทรกหน้าแรก คนแรกหายไป): แถบเฉพาะคนยังเป็นของคนเดิม
+        let moved = r.with_faces(vec![[0.35, 0.1, 0.1, 0.2], [0.61, 0.1, 0.2, 0.3]]);
+        assert_eq!(moved.own, [None, Some(own)]);
+        assert!(r.with_faces(vec![[0.1, 0.1, 0.2, 0.3]]).own.is_empty());
+        // วางให้รูปอื่น: ใช้แถบของทุกคนเท่านั้น
+        let other = r.on_faces(&[[0.2, 0.2, 0.2, 0.2]]);
+        assert_eq!((other.look.smooth, other.own.len()), (25.0, 0));
+        assert!(!other.warps());
     }
 }

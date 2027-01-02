@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
 
 const MAX_LIST: i64 = 100;
+/// แถบแต่งหน้าที่ผู้ช่วยตั้งได้ ([`crate::retouch::Look`])
+const FACE_SLIDERS: [&str; 11] =
+    ["smooth", "spots", "even", "shine", "bright", "wrinkles", "under_eye", "eyes", "teeth", "slim", "thin"];
 const MAX_EDIT_PHOTOS: usize = 300;
 const MAX_SHOW: usize = 60;
 
@@ -245,6 +248,27 @@ impl PhotoTools {
                 read_only: false,
             },
             ToolSpec {
+                name: "beautify_faces",
+                description: "Retouch the faces of everyone in the photos. Each value is 0..100 (25 light, 50 medium, 80 strong, 0 off); values \
+                    you leave out stay as they are. smooth = softer skin texture, spots = remove pimples and dark spots, even = even out redness \
+                    and blotches, shine = less oily shine, bright = brighter skin, wrinkles = softer wrinkles, under_eye = lighter dark circles and \
+                    bags, eyes = clearer, livelier eyes, teeth = whiter teeth, slim = slimmer jaw, thin = slimmer cheeks. A natural everyday look: \
+                    smooth 25, spots 50, even 25, shine 20, under_eye 30, eyes 15, teeth 20. Do not slim faces unless asked.",
+                input_schema: schema(
+                    json!({
+                        "photo_ids": { "type": "array", "items": { "type": "string" }, "maxItems": MAX_EDIT_PHOTOS },
+                        "values": {
+                            "type": "object",
+                            "properties": FACE_SLIDERS.iter().map(|k| (k.to_string(), json!({ "type": "number", "minimum": 0, "maximum": 100 })))
+                                .collect::<serde_json::Map<_, _>>(),
+                            "additionalProperties": false,
+                        },
+                    }),
+                    &["photo_ids", "values"],
+                ),
+                read_only: false,
+            },
+            ToolSpec {
                 name: "revert_photos",
                 description: "Remove all edits from photos so they show the original again.",
                 input_schema: schema(json!({ "photo_ids": { "type": "array", "items": { "type": "string" }, "maxItems": MAX_EDIT_PHOTOS } }), &["photo_ids"]),
@@ -298,6 +322,7 @@ impl PhotoTools {
             "add_mask" => self.add_mask(&args),
             "remove_people" => self.remove_people(&args),
             "slim_body" => self.slim_body(&args),
+            "beautify_faces" => self.beautify_faces(&args),
             "remove_masks" => self.remove_masks(&args),
             "revert_photos" => self.revert_photos(&args),
             "list_presets" => self.list_presets(),
@@ -373,6 +398,7 @@ fn summarize(name: &str, args: &Value) -> String {
         "slim_body" => {
             format!("ตัวผอม {} · {} รูป", args.get("amount").and_then(Value::as_f64).unwrap_or(0.0), ids("photo_ids"))
         }
+        "beautify_faces" => format!("แต่งหน้า · {} รูป", ids("photo_ids")),
         "add_mask" | "remove_masks" => {
             let area = match s("area").as_str() {
                 "skin" => "ผิวหน้า",
@@ -826,7 +852,7 @@ impl PhotoTools {
             return Ok(());
         }
         Err("The people model and the background-fill model are not installed on this computer. Ask the user to download them once: \
-            open a photo, press แต่งภาพ, tab เฉพาะส่วน, then รูปร่าง › ตัวผอม or ลบคนหรือสิ่งของ."
+            open a photo, press แต่งภาพ, then tab แต่งหน้า › ตัวผอม or tab เฉพาะส่วน › ลบคนหรือสิ่งของ."
             .into())
     }
 
@@ -893,8 +919,7 @@ impl PhotoTools {
         for photo in &ids {
             let current = edit::state(&self.app, photo).map_err(|e| e.message)?.current;
             // ใบหน้าของรูปตอนนี้ (หาคอของแต่ละคน) · รีทัชอื่นเท่าเดิม
-            let mut retouch = current.retouch.clone().unwrap_or_default();
-            retouch.faces = self.faces_of(photo)?;
+            let mut retouch = current.retouch.clone().unwrap_or_default().with_faces(self.faces_of(photo)?);
             retouch.body = amount;
             let patch = json!({ "retouch": serde_json::to_value(&retouch).map_err(|e| e.to_string())? });
             match self.apply_edit(photo, &patch, false) {
@@ -904,6 +929,62 @@ impl PhotoTools {
         }
         self.turn.push(Event::Changed { photo_ids: done.clone() });
         let mut text = format!("Set body slimming {amount} on {} photos.", done.len());
+        if !failed.is_empty() {
+            text.push_str(&format!(" Failed: {}", failed.join("; ")));
+        }
+        Ok(ToolOutput::text(text))
+    }
+
+    fn beautify_faces(&self, args: &Value) -> Result<ToolOutput, String> {
+        use crate::retouch::Look;
+        let ids = ids_arg(args, "photo_ids")?;
+        let values =
+            args.get("values").and_then(Value::as_object).filter(|v| !v.is_empty()).ok_or("values is required")?;
+        for (key, value) in values {
+            if !FACE_SLIDERS.contains(&key.as_str()) {
+                return Err(format!("Unknown value {key}. Use: {}", FACE_SLIDERS.join(", ")));
+            }
+            if !value.as_f64().is_some_and(|v| (0.0..=100.0).contains(&v)) {
+                return Err(format!("{key} must be 0..100"));
+            }
+        }
+        // ค่าที่ส่งมาทับเฉพาะแถบนั้น แถบอื่นเท่าเดิม (ชื่อแถบในค่าที่แต่งเป็น camelCase)
+        let merge = |look: &Look| -> Result<Look, String> {
+            let mut all = serde_json::to_value(look).map_err(|e| e.to_string())?;
+            for (key, value) in values {
+                all[if key == "under_eye" { "underEye" } else { key }] = value.clone();
+            }
+            serde_json::from_value(all).map_err(|e| e.to_string())
+        };
+        if merge(&Look::default())?.paints() && self.app.ai.subject.eye_reader().is_none() {
+            return Err("The face-points model is not installed on this computer. Ask the user to download it once: open a photo, press \
+                แต่งภาพ, tab แต่งหน้า, then pick any tool and download."
+                .into());
+        }
+        let (mut done, mut none, mut failed) = (vec![], 0, vec![]);
+        for photo in &ids {
+            let faces = self.faces_of(photo)?;
+            if faces.is_empty() {
+                none += 1;
+                continue;
+            }
+            let current = edit::state(&self.app, photo).map_err(|e| e.message)?.current;
+            let mut retouch = current.retouch.clone().unwrap_or_default().with_faces(faces);
+            retouch.look = merge(&retouch.look)?;
+            for own in retouch.own.iter_mut().flatten() {
+                *own = merge(own)?;
+            }
+            let patch = json!({ "retouch": serde_json::to_value(&retouch).map_err(|e| e.to_string())? });
+            match self.apply_edit(photo, &patch, false) {
+                Ok(_) => done.push(photo.clone()),
+                Err(e) => failed.push(format!("{photo}: {e}")),
+            }
+        }
+        self.turn.push(Event::Changed { photo_ids: done.clone() });
+        let mut text = format!("Retouched the faces on {} photos.", done.len());
+        if none > 0 {
+            text.push_str(&format!(" {none} photos have no faces."));
+        }
         if !failed.is_empty() {
             text.push_str(&format!(" Failed: {}", failed.join("; ")));
         }

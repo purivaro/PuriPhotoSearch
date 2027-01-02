@@ -62,10 +62,12 @@ describe('Mask ส่วนของคน (DECISIONS ข้อ 43)', () => {
       downloadSizeMb: 10,
       installJobId: null,
     });
-    const status: SubjectStatus = { ...model('ready', 'segment'), fill: model('not_installed', 'fill'), parts: model('not_installed', 'parts'), sky: model('not_installed', 'sky') };
+    const status: SubjectStatus = { ...model('ready', 'segment'), fill: model('not_installed', 'fill'), parts: model('not_installed', 'parts'), sky: model('not_installed', 'sky'), eyes: model('not_installed', 'eyes') };
     expect(missingFor(status, { body: false, parts: false })).toEqual([]);
     expect(missingFor(status, { body: false, parts: true }).map((m) => m.modelName)).toEqual(['parts']);
     expect(missingFor(status, { body: true, parts: true }).map((m) => m.modelName)).toEqual(['fill', 'parts']);
+    // แต่งหน้าอย่างเดียวไม่ต้องมีตัวแยกตัวคน
+    expect(missingFor({ ...status, state: 'not_installed' }, { subject: false, body: false, parts: false, eyes: true }).map((m) => m.modelName)).toEqual(['eyes']);
     expect(missingForSky(status).map((m) => m.modelName)).toEqual(['sky']);
     expect(missingForSky({ ...status, state: 'not_installed' }).map((m) => m.modelName)).toEqual(['segment', 'sky']);
   });

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { errorMessage } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { ModelStatus, SubjectStatus } from '@/lib/ipc/types';
+import type { ModelStatus, Retouch, SubjectStatus } from '@/lib/ipc/types';
 
 /**
  * Mask ตัวคน (DECISIONS ข้อ 40) และตัวผอม (ข้อ 41) ฝั่งหน้าแต่งภาพ: สถานะของตัวแยกตัวคน/ตัวเติมฉากหลัง + ภาพน้ำหนักของรูปที่เปิดอยู่
@@ -59,6 +59,8 @@ export interface SubjectMapState {
   installParts: () => void;
   /** ดาวน์โหลดตัวแยกตัวคน + ตัวแยกท้องฟ้า (ก่อนเพิ่ม Mask ท้องฟ้า) */
   installSky: () => void;
+  /** ดาวน์โหลดตัวหาจุดบนใบหน้า (ก่อนแต่งหน้า) */
+  installEyes: () => void;
   installing: boolean;
   retry: () => void;
 }
@@ -69,12 +71,19 @@ export function missingForBody(status: SubjectStatus | undefined): ModelStatus[]
   return [status, status.fill].filter((m) => m.state !== 'ready');
 }
 
-/** โมเดลที่รูปนี้ต้องใช้แต่ยังไม่มี (ตัวแยกตัวคนเสมอ + ตัวเติมฉากหลังถ้ามีตัวผอม + ตัวแยกส่วนของคนถ้ามี Mask ส่วนของคน) */
-export function missingFor(status: SubjectStatus | undefined, needs: { body: boolean; parts: boolean; sky?: boolean }): ModelStatus[] {
+/** โมเดลที่ต้องใช้แต่ยังไม่มี (ตัวแยกตัวคนเสมอ เว้นแต่แต่งหน้าอย่างเดียว + ตัวที่แต่ละอย่างใช้) */
+export function missingFor(
+  status: SubjectStatus | undefined,
+  needs: { subject?: boolean; body: boolean; parts: boolean; sky?: boolean; eyes?: boolean },
+): ModelStatus[] {
   if (!status) return [];
-  return [status, ...(needs.body ? [status.fill] : []), ...(needs.parts ? [status.parts] : []), ...(needs.sky ? [status.sky] : [])].filter(
-    (m) => m.state !== 'ready',
-  );
+  return [
+    ...(needs.subject === false ? [] : [status]),
+    ...(needs.body ? [status.fill] : []),
+    ...(needs.parts ? [status.parts] : []),
+    ...(needs.sky ? [status.sky] : []),
+    ...(needs.eyes ? [status.eyes] : []),
+  ].filter((m) => m.state !== 'ready');
 }
 
 /** โมเดลที่ Mask ท้องฟ้าต้องใช้แต่ยังไม่มี (ตัวแยกตัวคน ตัวแยกท้องฟ้า) */
@@ -115,20 +124,41 @@ export function useSubjectStatus() {
       q.state.data?.state === 'installing' ||
       q.state.data?.fill.state === 'installing' ||
       q.state.data?.parts.state === 'installing' ||
-      q.state.data?.sky.state === 'installing'
+      q.state.data?.sky.state === 'installing' ||
+      q.state.data?.eyes.state === 'installing'
         ? 1500
         : false,
   });
 }
 
-/** ดาวน์โหลดตัวแยกตัวคน + ตัวที่ระบุ (ตัวละงาน) */
+/** ดาวน์โหลดตัวแยกตัวคน + ตัวที่ระบุ (ตัวละงาน) · `eyes` = ตัวหาจุดบนใบหน้าอย่างเดียว */
 export function useInstallSubject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (what: { fill?: boolean; parts?: boolean; sky?: boolean }) => call('install_subject_model', what),
+    mutationFn: (what: { fill?: boolean; parts?: boolean; sky?: boolean; eyes?: boolean }) => call('install_subject_model', what),
     onSettled: () => void qc.invalidateQueries({ queryKey: SUBJECT_STATUS_KEY }),
     onError: (e) => toast.error(errorMessage(e)),
   });
+}
+
+export interface FacePoints {
+  /** หน้าที่หาจุดได้ (ลำดับเดียวกับกรอบที่ขอ) · null = ยังไม่รู้ */
+  found: boolean[] | null;
+  /** เปลี่ยนเมื่อหาจุดเสร็จ: ตัวอย่างสดต้องวาดใหม่ */
+  token: number;
+}
+
+/** หาจุดบนใบหน้าของรูปไว้ก่อน (แต่งหน้า — DECISIONS ข้อ 98): ครั้งแรกของรูปไม่ถึงวินาที แล้วเก็บไว้ */
+export function useFacePoints(photoId: string, faces: Retouch['faces'], wanted: boolean): FacePoints {
+  const status = useSubjectStatus();
+  const points = useQuery({
+    queryKey: ['face-points', photoId, faces],
+    queryFn: () => call('prepare_faces', { photoId, faces }),
+    enabled: wanted && faces.length > 0 && status.data?.eyes.state === 'ready',
+    staleTime: Infinity,
+    retry: false,
+  });
+  return { found: points.data?.found ?? null, token: points.dataUpdatedAt };
 }
 
 export function useSubjectMap(photoId: string, needs: SubjectNeeds): SubjectMapState {
@@ -176,6 +206,7 @@ export function useSubjectMap(photoId: string, needs: SubjectNeeds): SubjectMapS
     installBody: () => install.mutate({ fill: true }),
     installParts: () => install.mutate({ parts: true }),
     installSky: () => install.mutate({ sky: true }),
+    installEyes: () => install.mutate({ eyes: true }),
     installing:
       install.isPending ||
       status.data?.state === 'installing' ||

@@ -307,12 +307,7 @@ pub fn render(app: &App, req: &Request) -> Result<Vec<u8>> {
     }
     req.looks.iter().try_for_each(crate::filters::Filter::validate)?;
     let src = source(app, &req.photo_id, req.source)?;
-    if req.settings.has_subject()
-        || req.settings.has_body()
-        || req.settings.has_people()
-        || req.settings.has_sky()
-        || !req.settings.removals.is_empty()
-    {
+    if req.settings.needs_prepare() {
         // Mask ตัวคน / ตัวผอม / ลบคน: ใช้ภาพน้ำหนักและฉากที่เติมไว้แล้ว (หน้าแต่งภาพสั่งคิดก่อนด้วย prepare_subject / prepare_removals)
         // — ยังไม่มี = ยังไม่เห็นผลของส่วนนั้น · ฉากหลังที่เติมเป็นของภาพต้นทางที่ใช้อยู่ (ไฟล์ของรูป หรือภาพจาก RAW คู่)
         let mut req = req.clone();
@@ -525,6 +520,7 @@ fn loupe_from(src: &Source, req: &LoupeRequest, keep: bool) -> Loupe {
             };
             crate::adjust::apply_pixels_placed(&mut px, w, h, 4, a, src.profile, at);
             crate::retouch::smooth_faces(&mut px, w, h, 4, &g, retouch);
+            crate::beauty::apply(&mut px, w, h, 4, &g, retouch);
             crate::masks::apply(&mut px, w, h, 4, &g, &s.masks, retouch);
             crate::filters::apply(&mut px, w, h, 4, s.filter.as_ref(), Some(at));
         }
@@ -574,6 +570,7 @@ fn render_from(src: &Source, req: &Request) -> Vec<u8> {
         }
         crate::adjust::apply_pixels(&mut px, w, h, 4, &a, src.profile, long);
         crate::retouch::smooth_faces(&mut px, w, h, 4, &g, retouch);
+        crate::beauty::apply(&mut px, w, h, 4, &g, retouch);
         // กำลังแสดงบริเวณเป็นสีแดงทับ: ยังไม่ใส่ฟิลเตอร์ สีแดงจึงเป็นสีแดงเสมอ (ขาวดำจะกลืนหาย)
         crate::masks::apply_showing(&mut px, w, h, 4, &g, &req.settings.masks, retouch, req.show.as_deref());
         let at = req.whole.then_some(crate::adjust::Placement { long, x: 0, y: 0, width: w, height: h });

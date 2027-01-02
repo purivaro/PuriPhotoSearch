@@ -12,9 +12,10 @@ use image::{DynamicImage, Rgb, RgbImage};
 use puri_core::adjust::{Adjust, Denoise, Grading, Levels, Profile, Sharpen, Vignette, Wheel};
 use puri_core::brush::Stroke;
 use puri_core::edit::{EditSettings, Geometry, Rect};
+use puri_core::face_shape::{frontal, Attached, FaceShape};
 use puri_core::masks::{Area, Mask};
 use puri_core::preview::{render_image, Request, SourceKind};
-use puri_core::retouch::Retouch;
+use puri_core::retouch::{Look, Retouch};
 
 const CASES: u64 = 400;
 const SEED: u64 = 20_261_121;
@@ -265,14 +266,23 @@ fn retouch(rng: &mut Rng, masks: &[Mask]) -> Option<Retouch> {
         4 => 80.0,
         _ => rng.int(1, 100) as f64,
     };
-    Some(Retouch {
-        faces,
+    let look = |rng: &mut Rng| Look {
         smooth: amount(rng),
         wrinkles: amount(rng),
         slim: amount(rng),
         thin: amount(rng),
-        ..Default::default()
-    })
+        spots: amount(rng),
+        even: amount(rng),
+        shine: amount(rng),
+        bright: amount(rng),
+        under_eye: amount(rng),
+        eyes: amount(rng),
+        teeth: amount(rng),
+    };
+    // บางหน้าหาจุดไม่ได้ · บางคนตั้งค่าต่างจากคนอื่น
+    let shapes = faces.iter().map(|b| rng.chance(0.7).then(|| FaceShape(frontal(*b)))).collect();
+    let own = faces.iter().map(|_| rng.chance(0.3).then(|| look(rng))).collect();
+    Some(Retouch { faces, look: look(rng), own, shapes: Attached(std::sync::Arc::new(shapes)), ..Default::default() })
 }
 
 /// ส่วนของคน (DECISIONS ข้อ 43): ภาพน้ำหนักสี่ช่องสุ่ม (แต่ละช่องเป็นวงรีนุ่ม ๆ คนละที่) ขนาดไม่เท่าภาพ + ส่วนที่เลือกสุ่ม (แนบไว้แล้ว)
