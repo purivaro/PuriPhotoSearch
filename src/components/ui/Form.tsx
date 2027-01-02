@@ -29,6 +29,45 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
   );
 }
 
+/** เลือกหนึ่งอย่างจากไม่กี่อย่าง เห็นครบทุกตัวเลือก */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  className,
+  testId,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  /** ชื่อสำหรับ screen reader */
+  label: string;
+  className?: string;
+  testId?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className={cn('inline-flex max-w-full gap-1 rounded-control border border-line bg-sunken p-0.5', className)} data-testid={testId}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          onClick={() => option.value !== value && onChange(option.value)}
+          className={cn(
+            'h-8 rounded-[7px] px-3 text-[13px] font-semibold whitespace-nowrap',
+            option.value === value ? 'bg-surface text-action shadow-card' : 'text-muted hover:text-ink',
+          )}
+          data-testid={testId && `${testId}-${option.value}`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Field({
   label,
   hint,

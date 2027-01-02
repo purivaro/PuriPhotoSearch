@@ -34,6 +34,7 @@ pub mod lens;
 pub mod local;
 pub mod masks;
 pub mod media;
+pub mod naming;
 pub mod pair;
 pub mod parts;
 pub mod people;

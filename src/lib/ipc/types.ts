@@ -1317,6 +1317,28 @@ export interface SelectionSnapshot {
 /** วิธีสร้างสำเนา: คัดลอกไฟล์เดิม หรือย่อเป็น JPEG (รูปที่เล็กพออยู่แล้วคัดลอกไฟล์เดิม) */
 export type ExportResize = { mode: 'original' } | { mode: 'long_edge'; px: number } | { mode: 'max_bytes'; bytes: number };
 
+/** ขนาดและคุณภาพ JPEG ของสำเนา (`quality` ไม่ส่ง = 90 · ไม่ใช้กับ `max_bytes`) */
+export type ExportSizing = ExportResize & { quality?: number };
+
+/** โฟลเดอร์ใต้ปลายทาง: ไม่สร้าง · ชื่อเดียวกับโฟลเดอร์ของงาน (หลายงาน = โฟลเดอร์ละงาน) · ตั้งเอง */
+export type ExportFolder = { mode: 'none' } | { mode: 'source' } | { mode: 'custom'; name: string };
+
+export type NameDateFormat = 'be_short' | 'be_full' | 'ce_full' | 'ce_dash';
+
+export type NamePart =
+  | { kind: 'text'; text: string }
+  | { kind: 'folder' }
+  | { kind: 'date'; format: NameDateFormat }
+  | { kind: 'original' }
+  | { kind: 'number'; digits: number; start: number };
+
+/** ชื่อไฟล์ของสำเนาที่ประกอบจากหลายส่วน · เลขรันไล่ตามเวลาที่ถ่ายหรือชื่อไฟล์เดิม */
+export interface ExportNaming {
+  parts: NamePart[];
+  separator: string;
+  order: 'taken' | 'name';
+}
+
 export type WatermarkAnchor =
   | 'top_left'
   | 'top_center'
@@ -1362,11 +1384,21 @@ export interface ExportPlan {
   estimatedBytes: number;
   /** ขนาดรวมของต้นฉบับที่จะส่งออก */
   sourceBytes: number;
-  resize: ExportResize;
-  /** ไฟล์ที่จะถูกย่อ ที่เหลือเล็กพออยู่แล้วจึงคัดลอกไฟล์เดิม (หรือบันทึกใหม่ขนาดเดิมเมื่อใส่ลายน้ำ) */
+  resize: ExportSizing;
+  /** ไฟล์ที่จะถูกย่อ */
   resizedCount: number;
+  /** ไฟล์ที่คัดลอกไฟล์เดิมทุกไบต์ (ที่เหลือบันทึกใหม่ขนาดเดิม) */
+  copiedCount: number;
   watermark: WatermarkSpec | null;
   sampleNames: { source: string; output: string }[];
+  /** ชื่อโฟลเดอร์งานของรูปที่เลือก */
+  sourceFolders: string[];
+  /** โฟลเดอร์ใต้ปลายทางที่จะวางสำเนา (ว่าง = วางที่ปลายทางตรง ๆ หรือแยกตามบุคคล) */
+  jobFolders: string[];
+  /** ในนั้น โฟลเดอร์ที่มีอยู่แล้ว */
+  existingFolders: number;
+  /** เลขรันแรกที่ใช้จริง เมื่อต่างจากที่ตั้ง (เลขก่อนหน้ามีไฟล์อยู่แล้ว) */
+  numberFrom: number | null;
   canStart: boolean;
   blockedReason: string | null;
   /** ส่งออกแยกตามบุคคล: โฟลเดอร์ละคน ตามลำดับที่เลือก (ว่าง = ส่งออกแบบเดิม ทุกไฟล์อยู่ที่ปลายทาง) */
@@ -1407,13 +1439,15 @@ export interface ExportReport {
   failed: number;
   unavailable: number;
   cancelled: number;
-  resize: ExportResize;
+  resize: ExportSizing;
   watermark: WatermarkSpec | null;
   /** ขนาดรวมของต้นฉบับและของสำเนา เฉพาะรูปที่ส่งออกสำเร็จ */
   sourceBytes: number;
   outputBytes: number;
   /** จำนวนโฟลเดอร์ย่อยของงานนี้ (0 = ทุกไฟล์อยู่ที่ปลายทางตรง ๆ) */
   folderCount: number;
+  /** โฟลเดอร์ที่สำเนาอยู่จริง (โฟลเดอร์ย่อยเมื่อมีโฟลเดอร์เดียว) */
+  outputFolder: string;
   items: ExportReportItem[];
 }
 
@@ -1660,9 +1694,12 @@ export interface Commands {
 
   /** แช่แข็งผลค้นหาทั้งหมด ณ ตอนนี้ (ไม่ใช่เฉพาะหน้าที่โหลด) */
   create_selection: [SearchParams, SelectionSnapshot];
-  preview_export: [{ selection: SelectionSpec; destination: string; resize?: ExportResize; watermark?: WatermarkSpec | null }, ExportPlan];
+  preview_export: [
+    { selection: SelectionSpec; destination: string; resize?: ExportSizing; watermark?: WatermarkSpec | null; folder?: ExportFolder; naming?: ExportNaming | null },
+    ExportPlan,
+  ];
   /** ส่งออกแยกโฟลเดอร์ตามบุคคล: ทุกรูปของแต่ละคน ทั้งคลัง หรือเฉพาะกิจกรรม `eventId` (ครอบด้วยโฟลเดอร์ชื่อกิจกรรม) */
-  preview_person_export: [{ personIds: Id[]; eventId?: Id | null; destination: string; resize?: ExportResize; watermark?: WatermarkSpec | null }, ExportPlan];
+  preview_person_export: [{ personIds: Id[]; eventId?: Id | null; destination: string; resize?: ExportSizing; watermark?: WatermarkSpec | null; naming?: ExportNaming | null }, ExportPlan];
   start_export: [{ planId: Id; requestId: Id }, JobSnapshot];
   get_export_report: [{ jobId: Id }, ExportReport];
   /** แสดงโฟลเดอร์ปลายทางของงานส่งออกในตัวจัดการไฟล์ */

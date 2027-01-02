@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { DEFAULT_SHRINK_CHOICE, SHRINK_OPTIONS, parseResizeChoice, type ResizeChoice } from '@/features/export/resizeChoice';
+import { parseFolderChoice, parseNamingChoice, type FolderChoice, type NamingChoice } from '@/features/export/outputChoice';
 import { parseWatermarkChoice, type WatermarkChoice } from '@/features/export/watermarkChoice';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -11,6 +12,9 @@ const THUMB_SIZE_KEY = 'puriphoto.thumbSize';
 const EXPORT_RESIZE_KEY = 'puriphoto.exportResize';
 const SHRINK_RESIZE_KEY = 'puriphoto.shrinkResize';
 const EXPORT_WATERMARK_KEY = 'puriphoto.exportWatermark';
+const EXPORT_DESTINATION_KEY = 'puriphoto.exportDestination';
+const EXPORT_FOLDER_KEY = 'puriphoto.exportFolder';
+const EXPORT_NAMING_KEY = 'puriphoto.exportNaming';
 const CULL_VIEW_KEY = 'puriphoto.cullView';
 const SHOW_FACES_KEY = 'puriphoto.showFaces';
 
@@ -87,6 +91,13 @@ interface SettingsState {
   /** ลายน้ำที่ตั้งไว้ครั้งล่าสุดในหน้าต่างส่งออก */
   exportWatermark: WatermarkChoice;
   setExportWatermark: (choice: WatermarkChoice) => void;
+  /** ปลายทาง โฟลเดอร์ และชื่อไฟล์ของการส่งออกครั้งล่าสุด */
+  exportDestination: string | null;
+  setExportDestination: (path: string | null) => void;
+  exportFolder: FolderChoice;
+  setExportFolder: (choice: FolderChoice) => void;
+  exportNaming: NamingChoice;
+  setExportNaming: (choice: NamingChoice) => void;
   cullView: CullView;
   setCullView: (view: CullView) => void;
   /** กรอบและชื่อของใบหน้าในตัวดูภาพ (ค่าเริ่มต้น แสดง) */
@@ -132,6 +143,21 @@ export const useSettings = create<SettingsState>((set) => ({
   setExportWatermark: (exportWatermark) => {
     write(EXPORT_WATERMARK_KEY, JSON.stringify(exportWatermark));
     set({ exportWatermark });
+  },
+  exportDestination: read(EXPORT_DESTINATION_KEY),
+  setExportDestination: (exportDestination) => {
+    write(EXPORT_DESTINATION_KEY, exportDestination);
+    set({ exportDestination });
+  },
+  exportFolder: parseFolderChoice(read(EXPORT_FOLDER_KEY)),
+  setExportFolder: (exportFolder) => {
+    write(EXPORT_FOLDER_KEY, JSON.stringify(exportFolder));
+    set({ exportFolder });
+  },
+  exportNaming: parseNamingChoice(read(EXPORT_NAMING_KEY)),
+  setExportNaming: (exportNaming) => {
+    write(EXPORT_NAMING_KEY, JSON.stringify(exportNaming));
+    set({ exportNaming });
   },
   showFaces: read(SHOW_FACES_KEY) !== '0',
   setShowFaces: (showFaces) => {
