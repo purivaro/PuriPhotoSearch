@@ -101,7 +101,8 @@ fn current(app: &App, query_id: &str) -> Result<Arc<Sample>> {
 pub fn prepare(app: &App, path: &str) -> Result<FaceQuery> {
     let analyzer = app.ai.analyzer().ok_or_else(|| model_not_ready(app))?;
     let space = app.ai.space().ok_or_else(|| model_not_ready(app))?;
-    let unsupported = || AppError::new("UNSUPPORTED_FORMAT", "เปิดภาพนี้ไม่ได้ ภาพตัวอย่างต้องเป็นไฟล์ JPEG หรือ PNG ที่ไม่เสียหาย");
+    let unsupported =
+        || AppError::new("UNSUPPORTED_FORMAT", "เปิดภาพนี้ไม่ได้ ภาพตัวอย่างต้องเป็นไฟล์ JPEG HEIC หรือ PNG ที่ไม่เสียหาย");
     let p = Path::new(path);
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     if !media::SUPPORTED_EXTS.contains(&ext.as_str()) {

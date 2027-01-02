@@ -149,7 +149,7 @@
     const titles = rows().map((r) => tid('import-draft-title', r).value);
     expect(titles.includes('งานอบรม AI') && titles.includes('ต้อนรับคณะญาติโยม') && titles.includes('กิจกรรมจุดประทีป'), `ชื่อที่เสนอ: ${titles}`);
     expect(text(tid('import-review')).includes('พ.ย. 2569'), 'วันที่เสนอจากชื่อโฟลเดอร์ 691118 ใต้ 2569');
-    expect(text(tid('import-review')).includes('.heic'), 'รายงานไฟล์ที่ยังไม่รองรับ');
+    expect(text(tid('import-review')).includes('.webp'), 'รายงานไฟล์ที่ยังไม่รองรับ');
     // ไฟล์ RAW นับแยก มีสวิตช์ "รวมไฟล์ RAW" ปิดไว้ก่อนเพราะโฟลเดอร์มี JPEG ด้วย (DECISIONS ข้อ 25)
     expect(tid('import-include-raw')?.getAttribute('aria-checked') === 'false', 'สวิตช์รวมไฟล์ RAW ปิดไว้ก่อน');
     expect(text(tid('import-review')).includes('รวมไฟล์ RAW (1 ไฟล์)'), 'นับไฟล์ RAW แยก');
@@ -2515,6 +2515,24 @@
       await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิก');
       expect((await rpc('list_events', {})).length === eventsBefore, 'งานแต่งภาพไม่นับเป็นกิจกรรม กิจกรรมใหม่นับหนึ่ง');
       await rpc('clear_event_root', {});
+    }
+
+    // ── รูป HEIC ของ iPhone (DECISIONS ข้อ 106): หน้าจอได้ JPEG ที่ตั้งตรงแล้ว — WebView ของ Windows เปิด HEIC เองไม่ได้
+    {
+      const plan = await rpc('preview_import', { path: '__PHOTOS__'.replace(/[^/\\]+$/, 'iphone/700103 จากไอโฟน') });
+      expect(plan.single.photoCount === 1 && plan.single.unsupportedCount === 0, `นับ HEIC เป็นรูป: ${JSON.stringify(plan.single)}`);
+      const made = await rpc('commit_import', {
+        previewId: plan.previewId, requestId: crypto.randomUUID(), mode: 'single_event', watch: false, analyzeFaces: false, includeRaw: false,
+        drafts: [{ draftId: plan.single.draftId, title: 'จากไอโฟน', eventDate: plan.single.suggestedDate }],
+      });
+      await jobsIdle();
+      location.hash = `#/events/${made.eventIds[0]}`;
+      await waitFor(() => photoCard('IMG_0001.HEIC')?.querySelector('img')?.naturalWidth > 0, 'ภาพย่อของรูป HEIC');
+      await click(tid('photo-card-open', photoCard('IMG_0001.HEIC')), 'เปิดรูป HEIC');
+      await see('photo-viewer');
+      const shown = () => all('[data-testid="viewer-image-box"] img').some((i) => i.naturalWidth === 360 && i.naturalHeight === 480);
+      await waitFor(shown, 'รูป HEIC แสดงเป็นแนวตั้ง 360×480');
+      await stage('heic');
     }
 
     expect(problems.length === 0, `มีปัญหาระหว่างรัน: ${problems.join(' | ')}`);

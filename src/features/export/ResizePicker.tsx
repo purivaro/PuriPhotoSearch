@@ -7,7 +7,7 @@ export type ResizeHints = Record<'original' | 'long_edge' | 'limit', string>;
 export const LIMIT_HINT = 'ปรับคุณภาพให้เองจนไฟล์ไม่เกินขนาดนี้ ยังไม่พอจึงลดความละเอียด';
 
 const EXPORT_HINTS: ResizeHints = {
-  original: 'RAW และรูปที่แต่งแล้วบันทึกเป็น JPEG ขนาดเต็ม · รูปที่ไม่ได้แต่งคัดลอกไฟล์เดิม',
+  original: 'RAW HEIC และรูปที่แต่งแล้วบันทึกเป็น JPEG ขนาดเต็ม · รูปที่ไม่ได้แต่งคัดลอกไฟล์เดิม',
   long_edge: 'ย่อเฉพาะรูปที่ใหญ่กว่านี้ รูปที่เล็กกว่าคัดลอกไฟล์เดิม',
   limit: LIMIT_HINT,
 };

@@ -86,7 +86,7 @@ export function FaceSearchPage() {
   const resetPrepare = prepare.reset;
   useEffect(() => resetPrepare(), [resetPrepare, queryId, faceId, faceIndex]);
   const pick = async () => {
-    const path = await choose({ title: 'เลือกภาพตัวอย่าง', hint: 'ไฟล์ JPEG หรือ PNG ที่เห็นใบหน้าของคนที่ต้องการหา', kind: 'image' });
+    const path = await choose({ title: 'เลือกภาพตัวอย่าง', hint: 'ไฟล์ JPEG HEIC หรือ PNG ที่เห็นใบหน้าของคนที่ต้องการหา', kind: 'photo' });
     if (path) prepare.mutate(path);
   };
 
@@ -152,7 +152,7 @@ export function FaceSearchPage() {
         <EmptyState
           icon={<ScanSearch aria-hidden />}
           title="เลือกภาพที่เห็นใบหน้าของคนที่ต้องการหา"
-          description="ใช้ไฟล์ JPEG หรือ PNG จากที่ใดก็ได้ในเครื่อง แอปจะหารูปในคลังที่มีใบหน้าคล้ายกัน ภาพตัวอย่างใช้เฉพาะตอนค้น ไม่ถูกเพิ่มเข้าคลังและไม่ถูกส่งออกนอกเครื่อง"
+          description="ใช้ไฟล์ JPEG HEIC หรือ PNG จากที่ใดก็ได้ในเครื่อง แอปจะหารูปในคลังที่มีใบหน้าคล้ายกัน ภาพตัวอย่างใช้เฉพาะตอนค้น ไม่ถูกเพิ่มเข้าคลังและไม่ถูกส่งออกนอกเครื่อง"
           action={pickButton('เลือกภาพตัวอย่าง', true)}
         />
         {prepare.isError && <PrepareError error={prepare.error} path={prepare.variables} className="px-4 pb-4" />}

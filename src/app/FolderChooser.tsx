@@ -11,8 +11,8 @@ import { useCapabilities } from '@/lib/queries';
 interface ChooseOptions {
   title: string;
   hint?: string;
-  /** เลือกโฟลเดอร์ (ค่าเริ่มต้น) ไฟล์รูปหนึ่งไฟล์ หรือไฟล์ preset ของ Lightroom */
-  kind?: 'folder' | 'image' | 'preset';
+  /** เลือกโฟลเดอร์ (ค่าเริ่มต้น) ไฟล์โลโก้ (PNG/JPEG) รูปถ่ายหนึ่งรูป (ทุกชนิดที่แอปเปิดได้) หรือไฟล์ preset ของ Lightroom */
+  kind?: 'folder' | 'image' | 'photo' | 'preset';
 }
 
 type ChooseFolder = (options: ChooseOptions) => Promise<string | null>;
@@ -41,8 +41,8 @@ export function FolderChooserProvider({ children }: { children: ReactNode }) {
       // ยังไม่รู้ (กดทันทีที่แอปเพิ่งเปิด) = แบบของแอปจริง ไม่ใช่กล่องของโหมดพัฒนา
       if (capabilities?.folderPicker !== 'dev_path_input') {
         try {
-          const pick = options.kind === 'image' ? pickImage : options.kind === 'preset' ? pickPreset : pickFolder;
-          return await pick(options.title);
+          if (options.kind === 'image' || options.kind === 'photo') return await pickImage(options.title, options.kind === 'photo');
+          return await (options.kind === 'preset' ? pickPreset : pickFolder)(options.title);
         } catch {
           toast.error(options.kind && options.kind !== 'folder' ? 'เปิดหน้าต่างเลือกไฟล์ไม่สำเร็จ กรุณาลองใหม่' : 'เปิดหน้าต่างเลือกโฟลเดอร์ไม่สำเร็จ กรุณาลองใหม่');
           return null;
@@ -59,7 +59,7 @@ export function FolderChooserProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => choose, [choose]);
   const trimmed = path.trim();
-  const image = request?.kind === 'image' || request?.kind === 'preset';
+  const image = request !== null && request.kind !== undefined && request.kind !== 'folder';
 
   return (
     <FolderChooserContext.Provider value={value}>

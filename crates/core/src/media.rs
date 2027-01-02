@@ -8,9 +8,9 @@ use std::io::Cursor;
 use std::path::Path;
 
 /// ชนิดไฟล์ที่ build นี้ถอดรหัสได้จริง (ไม่รวม RAW — ดู [`crate::raw::EXTS`])
-pub const SUPPORTED_EXTS: &[&str] = &["jpg", "jpeg", "png"];
+pub const SUPPORTED_EXTS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "hif"];
 /// ชนิดไฟล์ภาพที่รู้จักแต่ยังไม่รองรับ — รายงานให้ผู้ใช้เห็น ไม่ทำให้หายเงียบ ๆ
-const KNOWN_IMAGE_EXTS: &[&str] = &["heic", "heif", "tif", "tiff", "webp", "bmp", "gif", "avif", "raw"];
+const KNOWN_IMAGE_EXTS: &[&str] = &["tif", "tiff", "webp", "bmp", "gif", "avif", "raw"];
 
 pub const THUMB_EDGE: u32 = 512;
 /// เพดานขนาดไฟล์และจำนวนพิกเซล กันไฟล์ผิดปกติทำ RAM เต็ม (Blueprint 9.3)
@@ -38,6 +38,11 @@ pub fn classify(path: &Path) -> (FileKind, String) {
         FileKind::Other
     };
     (kind, ext)
+}
+
+/// ไฟล์ที่เครื่องหรือแอปของผู้รับมักเปิดไม่ได้ (RAW, HEIC): ส่งออกเป็น JPEG เสมอ แม้ไม่ได้แต่งหรือย่อ
+pub(crate) fn exports_as_jpeg(path: &Path) -> bool {
+    crate::raw::is_raw_path(path) || crate::heic::is_heic_path(path)
 }
 
 pub fn mime_for(path: &Path) -> &'static str {
@@ -73,10 +78,17 @@ pub struct ExifInfo {
 }
 
 pub fn read_exif(bytes: &[u8]) -> ExifInfo {
+    if crate::heic::is_heic_bytes(bytes) {
+        return crate::heic::exif(bytes);
+    }
+    match exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) {
+        Ok(exif) => exif_info(&exif),
+        Err(_) => ExifInfo { orientation: 1, ..Default::default() },
+    }
+}
+
+pub(crate) fn exif_info(exif: &exif::Exif) -> ExifInfo {
     let mut info = ExifInfo { orientation: 1, ..Default::default() };
-    let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) else {
-        return info;
-    };
     if let Some(f) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
         if let Some(v) = f.value.get_uint(0) {
             if (1..=8).contains(&v) {
@@ -122,7 +134,11 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     Ok(std::fs::read(path)?)
 }
 
+/// ภาพเต็มขนาดตามที่เก็บในไฟล์ (ยังไม่หมุนตาม [`read_exif`]) · HEIC ตั้งตรงแล้ว และ `read_exif` ของ HEIC บอก 1 เสมอ
 pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    if crate::heic::is_heic_bytes(bytes) {
+        return crate::heic::decode(bytes);
+    }
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(decode_error)?;
     if reader.format().is_none() {
         return Err(AppError::new("UNSUPPORTED_FORMAT", "ชนิดไฟล์ภาพนี้ยังไม่รองรับในรุ่นนี้"));
@@ -195,6 +211,15 @@ pub(crate) fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
     decoder.read_info().ok()?;
     decoder.info().map(|i| (i.width as u32, i.height as u32))
+}
+
+/// ขนาดเต็มตามที่เก็บในไฟล์ (ก่อนหมุน) จากหัวไฟล์ — ไม่ถอดรหัสภาพ
+fn stored_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if crate::heic::is_heic_bytes(bytes) {
+        return crate::heic::dimensions(bytes);
+    }
+    jpeg_dimensions(bytes)
+        .or_else(|| ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok())
 }
 
 /// ขั้น "เตรียมข้อมูลรูป": hash เนื้อหา, EXIF, ขนาด และภาพย่อที่หมุนถูกทิศ
@@ -494,14 +519,9 @@ pub fn export_jpeg_at(
                 meta_len = 0;
             }
             let budget = (max - meta_len) as usize;
-            let (full_w, full_h) = match (edited, jpeg_dimensions(bytes)) {
-                (Some((_, dims, _)), _) => dims,
-                (None, Some(dims)) => dims,
-                (None, None) => ImageReader::new(Cursor::new(bytes))
-                    .with_guessed_format()
-                    .map_err(decode_error)?
-                    .into_dimensions()
-                    .map_err(decode_error)?,
+            let (full_w, full_h) = match edited {
+                Some((_, dims, _)) => dims,
+                None => stored_dimensions(bytes).ok_or_else(|| decode_error("อ่านขนาดภาพไม่ได้"))?,
             };
             let wanted = full_w.max(full_h).min(edge);
             // ด้านยาวที่น่าจะพอดีงบที่คุณภาพต่ำสุด เดาจากอัตราไบต์ต่อพิกเซลของรูปถ่ายทั่วไป แล้วถอดเผื่อไว้สองเท่า
@@ -563,12 +583,11 @@ pub fn export_jpeg_at(
 }
 
 /// ขนาดภาพหลังหมุนตาม EXIF จากหัวไฟล์ (ไม่ถอดรหัสภาพ)
-pub(crate) fn upright_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub fn upright_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if crate::raw::is_raw_bytes(bytes) {
         return crate::raw::info(bytes).ok().map(|i| (i.width, i.height));
     }
-    let (w, h) = jpeg_dimensions(bytes)
-        .or_else(|| ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok())?;
+    let (w, h) = stored_dimensions(bytes)?;
     Some(if read_exif(bytes).orientation >= 5 { (h, w) } else { (w, h) })
 }
 
@@ -639,8 +658,21 @@ pub(crate) fn metadata_count(bytes: &[u8]) -> usize {
 
 /// segment EXIF (APP1 "Exif") และโปรไฟล์สี (APP2 "ICC_PROFILE") จากหัวไฟล์ JPEG ต้นฉบับ
 /// EXIF ถูกแก้ Orientation เป็น 1 เพราะภาพที่เขียนใหม่หมุนตั้งตรงแล้ว (ไม่งั้นแอปอื่นจะหมุนซ้ำ)
+/// · HEIC: EXIF ในไฟล์เป็นข้อมูล TIFF ชุดเดียวกับที่ JPEG เก็บ จึงห่อเป็น segment ได้เลย · ไม่มีโปรไฟล์สีเพราะภาพเป็น sRGB แล้ว
 fn metadata_segments(src: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
+    if crate::heic::is_heic_bytes(src) {
+        if let Some(mut tiff) = crate::heic::exif_tiff(src) {
+            set_orientation_upright(&mut tiff);
+            // iPhone เขียนว่า "ไม่ใช่ sRGB" เพราะภาพเป็น Display P3 แต่ภาพที่ถอดแล้วเป็น sRGB
+            set_exif_short(&mut tiff, Some(0x8769), 0xA001, 1);
+            // segment ยาวได้ไม่เกิน 65,535 ไบต์ (รวมช่องความยาว)
+            if let Ok(len) = u16::try_from(2 + 6 + tiff.len()) {
+                out.push([&[0xFF, 0xE1], len.to_be_bytes().as_slice(), b"Exif\0\0", &tiff].concat());
+            }
+        }
+        return out;
+    }
     if !src.starts_with(&[0xFF, 0xD8]) {
         return out;
     }
@@ -676,6 +708,11 @@ fn metadata_segments(src: &[u8]) -> Vec<Vec<u8>> {
 
 /// แก้ค่า Orientation (tag 0x0112) ใน IFD0 ของข้อมูล TIFF/EXIF เป็น 1 ถ้ามี
 fn set_orientation_upright(tiff: &mut [u8]) {
+    set_exif_short(tiff, None, 0x0112, 1);
+}
+
+/// แก้ค่า SHORT ตัวเดียวของ `tag` ในที่เดิม (ไฟล์ที่ไม่มี tag นี้ไม่ถูกแตะ) · `inside` = tag ที่ชี้ไปยัง IFD ย่อย ไม่ใส่ = IFD แรก
+fn set_exif_short(tiff: &mut [u8], inside: Option<u16>, tag: u16, value: u16) {
     let le = match tiff.get(0..2) {
         Some(b"II") => true,
         Some(b"MM") => false,
@@ -685,24 +722,26 @@ fn set_orientation_upright(tiff: &mut [u8]) {
         let v = [*b.get(o)?, *b.get(o + 1)?];
         Some(if le { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) })
     };
-    let Some(ifd) = tiff.get(4..8).map(|v| {
-        let v = [v[0], v[1], v[2], v[3]];
-        (if le { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }) as usize
-    }) else {
-        return;
+    let offset_at = |b: &[u8], o: usize| -> Option<usize> {
+        let v = [*b.get(o)?, *b.get(o + 1)?, *b.get(o + 2)?, *b.get(o + 3)?];
+        Some((if le { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }) as usize)
     };
-    let Some(count) = u16_at(tiff, ifd) else { return };
-    for k in 0..count as usize {
-        let entry = ifd + 2 + 12 * k;
-        if entry + 12 > tiff.len() {
-            return;
-        }
-        // tag 0x0112 ชนิด SHORT (3) จำนวน 1: ค่าอยู่ใน 2 ไบต์แรกของช่องค่า
-        if u16_at(tiff, entry) == Some(0x0112) && u16_at(tiff, entry + 2) == Some(3) {
-            let one = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
-            tiff[entry + 8..entry + 10].copy_from_slice(&one);
-            return;
-        }
+    // ต้นช่อง 12 ไบต์ของ tag ใน IFD
+    let entry = |b: &[u8], ifd: usize, tag: u16| -> Option<usize> {
+        (0..u16_at(b, ifd)? as usize)
+            .map(|k| ifd + 2 + 12 * k)
+            .find(|&e| e + 12 <= b.len() && u16_at(b, e) == Some(tag))
+    };
+    let found = offset_at(tiff, 4)
+        .and_then(|ifd| match inside {
+            Some(pointer) => offset_at(tiff, entry(tiff, ifd, pointer)? + 8),
+            None => Some(ifd),
+        })
+        .and_then(|ifd| entry(tiff, ifd, tag))
+        // ชนิด SHORT (3) จำนวน 1: ค่าอยู่ใน 2 ไบต์แรกของช่องค่า
+        .filter(|&e| u16_at(tiff, e + 2) == Some(3));
+    if let Some(e) = found {
+        tiff[e + 8..e + 10].copy_from_slice(&if le { value.to_le_bytes() } else { value.to_be_bytes() });
     }
 }
 
@@ -878,7 +917,8 @@ mod tests {
     #[test]
     fn classify_extensions() {
         assert_eq!(classify(Path::new("a/IMG_1.JPG")).0, FileKind::Supported);
-        assert_eq!(classify(Path::new("a/x.heic")).0, FileKind::UnsupportedImage);
+        assert_eq!(classify(Path::new("a/x.HEIC")).0, FileKind::Supported);
+        assert_eq!(classify(Path::new("a/x.webp")).0, FileKind::UnsupportedImage);
         assert_eq!(classify(Path::new("a/x.mp4")).0, FileKind::Other);
         assert_eq!(classify(Path::new("a/noext")).0, FileKind::Other);
     }

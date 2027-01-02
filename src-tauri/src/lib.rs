@@ -200,18 +200,24 @@ domain_commands!(
     brush_points,
 );
 
-/// เปิด native file picker สำหรับไฟล์รูป (ลายน้ำ); คืน path ที่ผู้ใช้เลือกเอง (หรือ None เมื่อยกเลิก)
+/// เปิด native file picker สำหรับไฟล์รูป; คืน path ที่ผู้ใช้เลือกเอง (หรือ None เมื่อยกเลิก)
+/// `photos` = ภาพตัวอย่าง: ทุกชนิดที่แอปเปิดได้ (รวม HEIC) · false = โลโก้ของลายน้ำ
 #[tauri::command]
-async fn pick_image(app: tauri::AppHandle, title: String) -> Option<String> {
+async fn pick_image(app: tauri::AppHandle, title: String, photos: bool) -> Option<String> {
     #[cfg(debug_assertions)]
     if let Some(answer) = e2e::next_pick() {
         return answer;
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let (name, exts) = if photos {
+            ("รูปภาพ (JPEG, HEIC, PNG)", puri_core::media::SUPPORTED_EXTS)
+        } else {
+            ("รูปภาพ (PNG, JPEG)", ["png", "jpg", "jpeg"].as_slice())
+        };
         app.dialog()
             .file()
             .set_title(title)
-            .add_filter("รูปภาพ (PNG, JPEG)", &["png", "jpg", "jpeg"])
+            .add_filter(name, exts)
             .blocking_pick_file()
             .and_then(|p| p.into_path().ok())
     })

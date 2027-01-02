@@ -395,17 +395,18 @@ fn exif_orientation(bytes: &[u8]) -> u8 {
 }
 
 /// ถอดรหัสรูปสำหรับวิเคราะห์ใบหน้า: JPEG ถอดแบบย่อระหว่างถอด แล้วย่อให้ด้านยาวเท่ากับที่รุ่น Python ใช้
-/// · RAW: โทนตั้งต้นที่แอปล้างจากข้อมูลเซนเซอร์ (ตั้งตรงแล้ว) ภาพเดียวกับภาพย่อและตัวดูภาพ
+/// · RAW: โทนตั้งต้นที่แอปล้างจากข้อมูลเซนเซอร์ · HEIC: ภาพ sRGB ที่ตั้งตรงแล้ว — ภาพเดียวกับภาพย่อและตัวดูภาพ
 pub fn prepare(bytes: &[u8]) -> Result<Prepared> {
-    if puri_core::raw::is_raw_bytes(bytes) {
-        let info = puri_core::raw::info(bytes).map_err(|e| e.message)?;
+    if puri_core::raw::is_raw_bytes(bytes) || puri_core::heic::is_heic_bytes(bytes) {
         let img = puri_core::media::decode_upright(bytes, MAX_IMAGE_DIM).map_err(|e| e.message)?;
+        let (full_width, full_height) =
+            puri_core::media::upright_dimensions(bytes).ok_or("อ่านขนาดของรูปนี้ไม่ได้ ไฟล์อาจเสียหาย")?;
         let img = if img.width().max(img.height()) > MAX_IMAGE_DIM {
             img.resize(MAX_IMAGE_DIM, MAX_IMAGE_DIM, FilterType::Triangle)
         } else {
             img
         };
-        return Ok(Prepared { image: img.to_rgb8(), full_width: info.width, full_height: info.height });
+        return Ok(Prepared { image: img.to_rgb8(), full_width, full_height });
     }
     let orientation = exif_orientation(bytes);
     let mut decoded: Option<(DynamicImage, u32, u32)> = None;
@@ -1094,6 +1095,16 @@ mod tests {
         drop(first);
         environment().expect("ครั้งที่สอง หลังตัวแรกถูกปล่อย");
         assert!(ort::init().build().is_err(), "ort ไม่ยอมให้สร้างตัวที่สอง — เหตุผลที่ต้องใช้ร่วมกัน");
+    }
+
+    /// รูปแนวตั้งของ iPhone: ตัวถอดหมุนให้แล้ว Orientation 6 ใน EXIF ต้องไม่ถูกหมุนซ้ำ ไม่งั้นกรอบใบหน้าผิดที่
+    #[test]
+    fn heic_is_prepared_upright() {
+        let p = prepare(include_bytes!("../../core/tests/fixtures/phone.heic")).unwrap();
+        assert_eq!((p.full_width, p.full_height, p.image.dimensions()), (360, 480, (360, 480)));
+        let corner = |x: u32, y: u32| p.image.get_pixel(x, y).0;
+        let ([red, ..], [_, _, blue]) = (corner(18, 24), corner(18, 455));
+        assert!(red > 190 && blue > 170, "ซ้ายบนแดง {red} ซ้ายล่างน้ำเงิน {blue}");
     }
 
     #[test]

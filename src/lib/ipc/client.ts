@@ -168,11 +168,11 @@ export async function pickFolder(title: string): Promise<string | null> {
   return invoke<string | null>('pick_folder', { title });
 }
 
-/** เลือกไฟล์รูปหนึ่งไฟล์ (PNG/JPEG) ผ่าน native picker — ใช้เพิ่มลายน้ำ */
-export async function pickImage(title: string): Promise<string | null> {
+/** เลือกไฟล์รูปหนึ่งไฟล์ผ่าน native picker · `photos` = ทุกชนิดที่แอปเปิดได้ รวม HEIC (ภาพตัวอย่าง) · ไม่ใช่ = PNG/JPEG (โลโก้ของลายน้ำ) */
+export async function pickImage(title: string, photos = false): Promise<string | null> {
   if (!isTauri) throw new Error('pickImage ใช้ได้เฉพาะในแอป');
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<string | null>('pick_image', { title });
+  return invoke<string | null>('pick_image', { title, photos });
 }
 
 /** เลือกไฟล์ preset ของ Lightroom (.xmp) หนึ่งไฟล์ผ่าน native picker */

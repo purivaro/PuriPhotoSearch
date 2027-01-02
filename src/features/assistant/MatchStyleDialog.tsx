@@ -66,7 +66,7 @@ export function MatchStyleDialog({ open, onOpenChange, selection, count }: Match
         : null;
 
   const pickFile = async () => {
-    const path = await choose({ title: 'เลือกภาพตัวอย่าง', hint: 'ไฟล์ JPEG หรือ PNG ที่มีโทนและสีแบบที่ต้องการ', kind: 'image' });
+    const path = await choose({ title: 'เลือกภาพตัวอย่าง', hint: 'ไฟล์ JPEG HEIC หรือ PNG ที่มีโทนและสีแบบที่ต้องการ', kind: 'photo' });
     if (path) setChoice({ kind: 'file', path, filename: path.split(/[\\/]/).pop() ?? path });
   };
 
