@@ -1774,7 +1774,8 @@ export interface Commands {
   /** ปิดช่องขยาย 100%: คืนหน่วยความจำของภาพเต็มขนาด */
   close_loupe: [{ photoId: Id }, null];
   reset_photo_edit: [{ photoId: Id }, PhotoDetails];
-  apply_photo_edits: [{ selection: SelectionSpec; settings: EditSettings; parts: EditParts }, ApplyEditsResult];
+  /** `fromPhotoId` = รูปที่คัดลอกการแต่งมา: ค่าแต่งหน้าที่ตั้งแยกไว้ตามคนเดิมไป */
+  apply_photo_edits: [{ selection: SelectionSpec; settings: EditSettings; parts: EditParts; fromPhotoId?: Id }, ApplyEditsResult];
   list_edit_presets: [Record<string, never>, EditPreset[]];
   /** masks: เก็บเฉพาะ Mask ตัวคนที่มีผล */
   save_edit_preset: [{ name: string; adjust: EditAdjust; masks?: EditMask[] }, EditPreset];

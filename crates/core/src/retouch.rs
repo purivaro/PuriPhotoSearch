@@ -273,38 +273,45 @@ impl Retouch {
 
     /// รีทัชเดียวกันเมื่อกรอบใบหน้าของรูปเดิมเปลี่ยน (พบหน้าเพิ่ม ลบกรอบ เรียงใหม่): แถบเฉพาะคนตามกรอบที่ทับกันไป
     pub fn with_faces(&self, faces: Vec<[f64; 4]>) -> Retouch {
-        let same = |b: &[f64; 4]| self.faces.iter().position(|o| overlap(o, b) >= 0.5);
-        let mut own: Vec<Option<Look>> =
-            faces.iter().map(|b| same(b).and_then(|i| self.own.get(i).copied().flatten())).collect();
+        let mut own: Vec<Option<Look>> = faces.iter().map(|b| self.own_at(b)).collect();
         if own.iter().all(Option::is_none) {
             own.clear();
         }
         Retouch { own, ..self.on_faces(&faces) }
     }
 
-    /// รีทัชเดียวกันสำหรับรูปอื่น: ใช้ใบหน้าของรูปนั้น ด้วยแถบของทุกคน (ไม่รู้ว่าใครเป็นใครในอีกรูป)
+    /// ค่าที่ตั้งแยกไว้ของใบหน้าที่อยู่ตรงกรอบ `bbox`
+    pub(crate) fn own_at(&self, bbox: &[f64; 4]) -> Option<Look> {
+        let i = self.faces.iter().position(|o| overlap(o, bbox) >= 0.5)?;
+        self.own.get(i).copied().flatten()
+    }
+
+    /// รีทัชเดียวกันสำหรับรูปอื่น: ใช้ใบหน้าของรูปนั้น ด้วยแถบของทุกคน
     pub fn on_faces(&self, faces: &[[f64; 4]]) -> Retouch {
         Retouch { faces: faces.to_vec(), look: self.look, body: self.body, ..Default::default() }
     }
 
     /// วางรีทัชของ `from` ให้รูปที่มีใบหน้า `faces` และแต่งไว้แล้วแบบ `here` · `beauty` = ทุกแถบยกเว้นเมคอัพ รวมตัวผอม ·
-    /// `makeup` = เมคอัพ (DECISIONS ข้อ 100) — ส่วนที่ไม่ได้เลือกเป็นของรูปนั้นตามเดิม รวมที่ตั้งแยกไว้ทีละคน
+    /// `makeup` = เมคอัพ (DECISIONS ข้อ 100) — ส่วนที่ไม่ได้เลือกเป็นของรูปนั้นตามเดิม รวมที่ตั้งแยกไว้ทีละคน ·
+    /// `theirs` = ค่าที่ `from` ตั้งแยกไว้ให้คนเดียวกับใบหน้านั้น (None หรือไม่ครบ = ค่าของทุกคน — ข้อ 101)
     pub fn paste(
         here: Option<&Retouch>,
         from: Option<&Retouch>,
         faces: &[[f64; 4]],
+        theirs: &[Option<Look>],
         beauty: bool,
         makeup: bool,
     ) -> Option<Retouch> {
         let here = here.cloned().unwrap_or_default().with_faces(faces.to_vec());
         let from = from.cloned().unwrap_or_default();
-        let mix = |now: &Look| {
-            let look = if beauty { from.look } else { *now };
-            look.with_makeup(if makeup { &from.look } else { now })
+        let mix = |now: &Look, new: &Look| {
+            let look = if beauty { *new } else { *now };
+            look.with_makeup(if makeup { new } else { now })
         };
-        let look = mix(&here.look);
+        let look = mix(&here.look, &from.look);
+        let their = |i: usize| theirs.get(i).copied().flatten().unwrap_or(from.look);
         let mut own: Vec<Option<Look>> =
-            here.own.iter().map(|o| o.as_ref().map(mix).filter(|own| *own != look)).collect();
+            (0..faces.len()).map(|i| Some(mix(here.look_of(i), &their(i))).filter(|own| *own != look)).collect();
         if own.iter().all(Option::is_none) {
             own.clear();
         }
@@ -766,7 +773,7 @@ mod tests {
             own: vec![None, Some(pink)],
             ..Default::default()
         };
-        let paste = |beauty, makeup| Retouch::paste(Some(&here), Some(&from), &[a, b], beauty, makeup).unwrap();
+        let paste = |beauty, makeup| Retouch::paste(Some(&here), Some(&from), &[a, b], &[], beauty, makeup).unwrap();
 
         let r = paste(true, false);
         assert_eq!((r.look.smooth, r.look.lips, r.body), (50.0, 0.0, 30.0), "ไม่ทาปากให้ใครเอง");
@@ -777,7 +784,24 @@ mod tests {
         let r = paste(true, true);
         assert_eq!((r.look, r.own.len(), r.body), (from.look, 0, 30.0));
         // ต้นทางไม่ได้แต่ง = ล้างส่วนที่เลือก
-        assert!(Retouch::paste(Some(&from), None, &[a], true, true).is_none());
-        assert_eq!(Retouch::paste(Some(&from), None, &[a], true, false).unwrap().look, red);
+        assert!(Retouch::paste(Some(&from), None, &[a], &[], true, true).is_none());
+        assert_eq!(Retouch::paste(Some(&from), None, &[a], &[], true, false).unwrap().look, red);
+    }
+
+    #[test]
+    fn what_was_set_for_one_person_follows_that_person() {
+        let (a, b) = ([0.1, 0.1, 0.2, 0.3], [0.6, 0.1, 0.2, 0.3]);
+        // ต้นทาง: ทุกคนผิวเนียน 50 · คนหนึ่งผิวเนียน 20 และทาปาก
+        let hers = Look { smooth: 20.0, lips: 60.0, lip_color: 0xB3202E, ..Default::default() };
+        let from = Retouch { faces: vec![a], look: Look { smooth: 50.0, ..Default::default() }, ..Default::default() };
+        let paste = |here: Option<&Retouch>, beauty, makeup| {
+            Retouch::paste(here, Some(&from), &[a, b], &[None, Some(hers)], beauty, makeup)
+        };
+        let all = paste(None, true, true).unwrap();
+        assert_eq!((all.look, all.own), (from.look, vec![None, Some(hers)]), "คนนั้นได้ของตัวเอง คนอื่นได้ของทุกคน");
+        let skin = paste(None, true, false).unwrap();
+        assert_eq!(skin.own, [None, Some(Look { smooth: 20.0, ..Default::default() })], "ไม่ได้เลือกเมคอัพ = ไม่ทาปาก");
+        let lips = paste(None, false, true).unwrap();
+        assert!(!lips.look.is_active() && lips.look_of(1).lips == 60.0 && lips.look_of(1).smooth == 0.0);
     }
 }

@@ -2844,6 +2844,55 @@ fn edit_face_retouch_smooths_and_slims_and_pastes_onto_each_photos_own_faces() {
 }
 
 #[test]
+fn what_was_set_for_one_person_follows_that_person_to_other_photos() {
+    let lib = Lib::new();
+    let root = lib.photos().join("2027-01-02 แต่งหน้าตามคน");
+    std::fs::create_dir_all(&root).unwrap();
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        std::fs::write(root.join(name), face_scene(200, 120)).unwrap();
+    }
+    lib.import(&root, "single_event", |_| true);
+    let [a, b, c] = ["a.jpg", "b.jpg", "c.jpg"].map(|n| lib.photo_id(n));
+    let (left, right) = ([0.05, 0.2, 0.2, 0.3], [0.6, 0.2, 0.2, 0.3]);
+    let add = |photo: &str, at: [f64; 4], who: serde_json::Value| {
+        let mut args = json!({ "requestId": new_id(), "photoId": photo, "bbox": { "x": at[0], "y": at[1], "w": at[2], "h": at[3] } });
+        args.as_object_mut().unwrap().extend(who.as_object().unwrap().clone());
+        lib.call("create_manual_face", args);
+    };
+    add(&a, left, json!({ "newPersonName": "โยมแม่" }));
+    add(&a, right, json!({ "newPersonName": "พระอาจารย์" }));
+    let person = |photo: &str, i: usize| {
+        lib.call("get_photo_details", json!({ "photoId": photo }))["faces"][i]["person"]["id"].clone()
+    };
+    let (mother, monk) = (person(&a, 0), person(&a, 1));
+    // b: สลับข้างกัน · c: มีแต่คนที่ยังไม่มีชื่อ ตรงที่โยมแม่อยู่ในรูป a
+    add(&b, left, json!({ "personId": monk }));
+    add(&b, right, json!({ "personId": mother }));
+    add(&c, left, json!({ "personId": mother }));
+    let face = lib.call("get_photo_details", json!({ "photoId": c }))["faces"][0]["id"].clone();
+    lib.call("unassign_faces", json!({ "requestId": new_id(), "faceIds": [face] }));
+
+    let hers = json!({ "smooth": 0, "wrinkles": 0, "slim": 0, "thin": 0, "lips": 60, "lipColor": 0xB3202E });
+    let settings = json!({ "retouch": { "faces": [left, right], "smooth": 0, "wrinkles": 0, "slim": 0, "thin": 0, "own": [hers, null] } });
+    let to = json!({ "kind": "explicit", "photoIds": [b, c] });
+    let parts = json!({ "geometry": false, "light": false, "color": false, "makeup": true });
+    let paste = |from: serde_json::Value| {
+        lib.call(
+            "apply_photo_edits",
+            json!({ "selection": to, "settings": settings, "parts": parts, "fromPhotoId": from }),
+        )
+    };
+    assert_eq!(paste(json!(null))["updated"].as_i64(), Some(0), "ไม่รู้ว่ามาจากรูปไหน = ไม่รู้ว่าเป็นใคร");
+    assert_eq!(paste(json!(a))["updated"].as_i64(), Some(1));
+    let edit = |id: &str| lib.call("get_photo_details", json!({ "photoId": id }))["edit"].clone();
+    let own = edit(&b)["settings"]["retouch"]["own"].clone();
+    assert!(own[0].is_null(), "พระอาจารย์ไม่ได้ลิปสติก {own}");
+    assert_eq!((own[1]["lips"].as_f64(), own[1]["lipColor"].as_u64()), (Some(60.0), Some(0xB3202E)));
+    assert!(edit(&c).is_null(), "คนที่ยังไม่มีชื่อไม่ได้อะไร");
+    assert_eq!(paste(json!(a))["unchanged"].as_i64(), Some(2), "วางซ้ำ = เท่าเดิม");
+}
+
+#[test]
 fn edit_face_mask_brightens_only_skin_and_pastes_onto_each_photos_own_faces() {
     let lib = Lib::new();
     let root = lib.photos().join("2026-11-21 ปรับเฉพาะส่วน");

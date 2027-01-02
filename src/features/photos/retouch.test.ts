@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Retouch } from '@/lib/ipc/types';
+import type { FaceBox, Retouch } from '@/lib/ipc/types';
 import { IDENTITY } from './editGeometry';
 import { touchedParts } from './editSummary';
 import {
@@ -10,9 +10,11 @@ import {
   RETOUCH_ITEMS,
   bodyAmount,
   describeMakeup,
+  describePasted,
   describeRetouch,
   levelsOf,
   lookOf,
+  looksByPerson,
   needsPoints,
   onBoxes,
   patchLook,
@@ -20,6 +22,7 @@ import {
   retouchMoves,
   sameBeauty,
   sameLook,
+  sameMakeup,
   setBody,
   shareLook,
   sharedIsActive,
@@ -148,5 +151,22 @@ describe('เมคอัพ (DECISIONS ข้อ 100)', () => {
     const more = { ...only, retouch: patchLook(only.retouch, both, null, { smooth: 30 })! };
     expect(touchedParts(more, null)).toMatchObject({ retouch: true, makeup: false, geometry: false });
     expect(touchedParts(IDENTITY, null)).toMatchObject({ retouch: false, makeup: false, geometry: true });
+  });
+
+  it('ค่าที่ตั้งแยกไว้ตามคนที่ยืนยันชื่อแล้วไปในรูปอื่น (ข้อ 101)', () => {
+    const face = (x: number, name: string | null) => ({ sourceBbox: { x, y: 0.2, w: 0.2, h: 0.3 }, person: name && { displayName: name } }) as unknown as FaceBox;
+    const r = patchLook(null, both, 1, red)!;
+    const named = looksByPerson(r, [face(0.1, 'พระอาจารย์'), face(0.6, 'โยมแม่')]);
+    expect(named).toEqual([{ name: 'โยมแม่', look: { ...NO_LOOK, ...red } }]);
+    const settings = { ...IDENTITY, retouch: r };
+    // ไปเฉพาะคนนั้น จึงติ๊กให้เลยแม้แต่งอย่างอื่นด้วย
+    expect(touchedParts(settings, null, named)).toMatchObject({ retouch: false, makeup: true, geometry: false });
+    expect(touchedParts({ ...settings, filter: { id: 'seoul', amount: 80 } }, null, named)).toMatchObject({ makeup: true, filter: true });
+    expect(touchedParts(settings, null, looksByPerson(r, [face(0.1, null), face(0.6, null)]))).toMatchObject({ makeup: false, geometry: true });
+    const makeup = (x: Retouch, people = named) => describePasted(x, people, describeMakeup(x), 'ใส่ให้ทุกคน', sameMakeup);
+    expect(makeup(r)).toBe('เฉพาะ โยมแม่ — ในรูปที่ยืนยันชื่อไว้แล้ว');
+    expect(makeup(r, [])).toBe('ตั้งแยกให้คนที่ยังไม่มีชื่อ จึงตามไปรูปอื่นไม่ได้');
+    expect(makeup(patchLook(r, both, null, { brows: 25 })!)).toBe('คิ้ว 25 — ใส่ให้ทุกคน · โยมแม่ ตามที่ตั้งแยกไว้');
+    expect(describePasted(r, named, null, '', sameBeauty)).toBeNull();
   });
 });

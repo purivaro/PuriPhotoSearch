@@ -4,7 +4,8 @@ import { gradingIsActive, hasCurves, hasDenoise, hasHsl, hasLevels, hasSharpen, 
 import { isGeometryIdentity } from './editGeometry';
 import { describeFilter } from './filters';
 import { maskIsActive } from './masks';
-import { describeRetouch, sharedIsActive, sharedMakeupIsActive } from './retouch';
+import type { EditSource } from '@/stores/editClipboard';
+import { describeRetouch, hasBeauty, hasMakeup, looksByPerson, sharedIsActive, sharedMakeupIsActive } from './retouch';
 
 /** ชื่อของบริเวณที่ปรับ (แผงปรับเฉพาะส่วน · สรุปการแต่ง) */
 /** ชื่อส่วนของคน (Mask ส่วนของคน — DECISIONS ข้อ 43) */
@@ -51,14 +52,19 @@ function list(s: EditSettings, items: [SliderKey, string][], extra: (string | fa
 /** ค่าที่หน้าแต่งภาพของรูปนี้เริ่มต้น (null = ภาพเดิม): ค่าจาก Lightroom ของคู่ RAW ที่แต่งจาก RAW หรือค่าตั้งต้นของไฟล์ RAW */
 export const editStart = (d: PhotoDetails): EditSettings | null => (d.edit?.settings.fromRaw ? (d.rawPairInfo?.start ?? null) : d.rawStart);
 
+/** การแต่งของรูปนี้สำหรับวางให้รูปอื่น (null = ยังไม่ได้แต่ง) */
+export const editSource = (d: PhotoDetails): EditSource | null =>
+  d.edit && { photoId: d.id, settings: d.edit.settings, filename: d.filename, start: editStart(d), people: looksByPerson(d.edit.settings.retouch, d.faces) };
+
 // ช่องของ "สี" ในการวางการแต่ง — ที่เหลือของ adjust คือ "แสง" (แบ่งเหมือน `EditParts::merge` ใน Rust)
 const COLOR_KEYS: (keyof Adjust)[] = ['temperature', 'tint', 'vibrance', 'saturation', 'hue', 'sat', 'lum', 'grading'];
 
 /**
  * ส่วนที่ติ๊กไว้ให้เมื่อวางการแต่ง = ส่วนที่แต่งต่างจากค่าตั้งต้นของรูปนั้นจริง ๆ — ไม่ทับค่าของรูปอื่นด้วยค่าที่ผู้ใช้ไม่ได้แตะ (DECISIONS ข้อ 97)
- * · เมคอัพและการตัด/หมุนติ๊กให้เมื่อเป็นอย่างเดียวที่แต่ง: แต่ละรูปมักตัดต่างกัน และเมคอัพใส่ให้ทุกคนในรูปที่วาง (ข้อ 100)
+ * · เมคอัพของทุกคนและการตัด/หมุนติ๊กให้เมื่อเป็นอย่างเดียวที่แต่ง: แต่ละรูปมักตัดต่างกัน และเมคอัพใส่ให้ทุกคนในรูปที่วาง (ข้อ 100)
+ * · เมคอัพที่ตั้งแยกไว้ตามไปเฉพาะคนนั้น จึงติ๊กให้เลย (ข้อ 101)
  */
-export function touchedParts(s: EditSettings, start: EditSettings | null): EditParts {
+export function touchedParts(s: EditSettings, start: EditSettings | null, people: EditSource['people'] = []): EditParts {
   const d = describeEdit(s);
   const part = (a: Adjust, color: boolean) =>
     JSON.stringify(
@@ -67,8 +73,8 @@ export function touchedParts(s: EditSettings, start: EditSettings | null): EditP
         .sort(([x], [y]) => x.localeCompare(y)),
     );
   const differs = (color: boolean) => (start ? part(s.adjust, color) !== part(start.adjust, color) : Boolean(color ? d.color : d.light));
-  const touched = { light: differs(false), color: differs(true), masks: Boolean(d.masks), retouch: sharedIsActive(s.retouch), filter: Boolean(d.filter) };
-  const makeup = !Object.values(touched).some(Boolean) && sharedMakeupIsActive(s.retouch);
+  const touched = { light: differs(false), color: differs(true), masks: Boolean(d.masks), retouch: sharedIsActive(s.retouch) || people.some((p) => hasBeauty(p.look)), filter: Boolean(d.filter) };
+  const makeup = sharedMakeupIsActive(s.retouch) ? !Object.values(touched).some(Boolean) : people.some((p) => hasMakeup(p.look));
   return { ...touched, makeup, geometry: !makeup && !Object.values(touched).some(Boolean) };
 }
 

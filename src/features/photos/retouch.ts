@@ -149,7 +149,7 @@ function plain(look: FaceLook): FaceLook {
 }
 /** ทุกแถบยกเว้นเมคอัพ */
 export const sameBeauty = (a: FaceLook, b: FaceLook) => [...ALWAYS, ...OPTIONAL].every((key) => valueOf(a, key) === valueOf(b, key));
-const sameMakeup = (a: FaceLook, b: FaceLook) =>
+export const sameMakeup = (a: FaceLook, b: FaceLook) =>
   MAKEUP.every(([key, tint]) => valueOf(a, key) === valueOf(b, key) && (!tint || valueOf(a, key) === 0 || (a[tint] ?? 0) === (b[tint] ?? 0)));
 export const sameLook = (a: FaceLook, b: FaceLook) => sameBeauty(a, b) && sameMakeup(a, b);
 const lookIsActive = (look: FaceLook) => !sameLook(look, NO_LOOK);
@@ -165,9 +165,11 @@ const looksOf = (r: Retouch | null | undefined): FaceLook[] => (r ? r.faces.map(
 /** มีผลกับภาพ (ตัวผอมไม่ต้องมีกรอบใบหน้า) */
 export const retouchIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && (looksOf(r).some(lookIsActive) || bodyAmount(r) > 0);
 
-/** วางให้รูปอื่นได้: ค่าของทุกคนหรือตัวผอม (ที่ตั้งแยกทีละคนเป็นของคนในรูปนี้เท่านั้น) — เมคอัพแยกไปอีกส่วน */
-export const sharedIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && ((r.faces.length > 0 && !sameBeauty(r, NO_LOOK)) || bodyAmount(r) > 0);
-export const sharedMakeupIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && r.faces.length > 0 && !sameMakeup(r, NO_LOOK);
+export const hasBeauty = (look: FaceLook) => !sameBeauty(look, NO_LOOK);
+export const hasMakeup = (look: FaceLook) => !sameMakeup(look, NO_LOOK);
+/** ค่าที่ใส่ให้ทุกคนในรูปที่วาง: ค่าของทุกคนหรือตัวผอม — เมคอัพแยกไปอีกส่วน */
+export const sharedIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && ((r.faces.length > 0 && hasBeauty(r)) || bodyAmount(r) > 0);
+export const sharedMakeupIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && r.faces.length > 0 && hasMakeup(r);
 
 /** ขยับเนื้อภาพ (รูปหน้า ตา จมูก ปาก ตัวผอม) */
 export const retouchMoves = (r: Retouch | null | undefined) => looksOf(r).some((l) => l.slim > 0 || l.thin > 0 || SHAPES.some((key) => valueOf(l, key) !== 0)) || bodyAmount(r) > 0;
@@ -201,6 +203,12 @@ export function onBoxes(r: Retouch, boxes: Box[]): Retouch {
     return (i >= 0 && r.own?.[i]) || null;
   });
   return { ...r, faces: boxes, own };
+}
+
+/** คนที่ยืนยันชื่อแล้วและตั้งค่าแยกไว้ — วางการแต่งให้รูปอื่นแล้วค่านี้ตามคนนั้นไป (DECISIONS ข้อ 101 · ฝั่ง Rust `looks_by_person`) */
+export function looksByPerson(r: Retouch | null | undefined, faces: FaceBox[]): { name: string; look: FaceLook }[] {
+  const own = r ? onBoxes(r, faceBoxes(faces)).own : undefined;
+  return faces.flatMap((f, i) => (f.person && own?.[i] ? [{ name: f.person.displayName, look: own[i] }] : []));
 }
 
 /**
@@ -251,3 +259,16 @@ export function describeRetouch(r: Retouch | null | undefined, shared = false): 
 
 /** เมคอัพของทุกคนที่วางให้รูปอื่นได้ เช่น "ลิปสติก 50 · ปัดแก้ม 25" */
 export const describeMakeup = (r: Retouch | null | undefined): string | null => (sharedMakeupIsActive(r) ? brief(listed(r, MAKEUP_ITEMS)) : null);
+
+/**
+ * ช่อง "แต่งหน้าและรูปร่าง" กับ "เมคอัพ" ตอนวางการแต่ง: ค่าของทุกคน และใครมีค่าของตัวเองตามไป (DECISIONS ข้อ 101) · null = ไม่ได้แต่งส่วนนี้
+ * `same` = ส่วนนี้ของสองค่าเหมือนกัน
+ */
+export function describePasted(r: Retouch | null | undefined, people: { name: string; look: FaceLook }[], all: string | null, where: string, same: typeof sameBeauty): string | null {
+  const differs = (look: FaceLook | null) => !!look && !same(look, r ?? NO_LOOK);
+  const names = people.filter((p) => differs(p.look)).map((p) => p.name);
+  const who = names.length > MAX_LISTED ? `${names.slice(0, MAX_LISTED).join(', ')} และอีก ${names.length - MAX_LISTED} คน` : names.join(', ');
+  if (all) return `${all} — ${where}${who && ` · ${who} ตามที่ตั้งแยกไว้`}`;
+  if (who) return `เฉพาะ ${who} — ในรูปที่ยืนยันชื่อไว้แล้ว`;
+  return r?.own?.some(differs) ? 'ตั้งแยกให้คนที่ยังไม่มีชื่อ จึงตามไปรูปอื่นไม่ได้' : null;
+}
