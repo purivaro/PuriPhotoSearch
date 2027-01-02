@@ -232,7 +232,6 @@ fn sample(
     removals: &[crate::remove::Removal],
 ) -> Vec<u8> {
     let (sw, sh) = src.size();
-    let aspect = sw as f64 / sh as f64;
     // พิกเซลของภาพต้นทางต่อหนึ่งพิกเซลของ canvas (วัดตามแนวนอนและแนวตั้งที่กลางภาพ)
     let at = |x: f64, y: f64| {
         let (u, v) = g.inverse(x / w as f64, y / h as f64);
@@ -262,11 +261,12 @@ fn sample(
     let fetch = |u: f64, v: f64| crate::remove::apply(removals, u, v, original(u, v), crate::body::Space::Bytes, 255.0);
     // ตัวผอม (DECISIONS ข้อ 41) ใช้ได้เมื่อแนบภาพน้ำหนักและฉากหลังที่เติมไว้แล้ว
     let body = retouch.and_then(crate::retouch::Retouch::body_plan);
+    let moved = retouch.and_then(|r| r.warp(sw as f64 / sh as f64));
     let mut out = vec![0u8; w * h * 4];
     out.par_chunks_mut(w * 4).enumerate().for_each(|(y, line)| {
         for x in 0..w {
             let (u, v) = g.inverse((x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64);
-            let (u, v) = retouch.map_or((u, v), |r| r.source_point(u, v, aspect));
+            let (u, v) = moved.as_ref().map_or((u, v), |m| m.face_point(u, v));
             let value = match body {
                 Some((amount, plan)) => plan.sample(amount, u, v, crate::body::Space::Bytes, 255.0, fetch),
                 None => fetch(u, v),
@@ -330,7 +330,7 @@ pub struct PointsRequest {
 }
 
 /// จุดที่ระบายบนภาพที่เห็น → จุดบนภาพเดิมของเนื้อภาพตรงนั้น: รีทัช (หน้าเรียว/หน้าผอม ตัวผอม) ขยับเนื้อภาพไปแล้ว เส้นที่เก็บต้องเป็นจุด
-/// บนภาพเดิม จึงอยู่ใต้แปรงพอดีและตามตัวคนไปเมื่อเปลี่ยนระดับภายหลัง ([`crate::retouch::Retouch::origin`]) ·
+/// บนภาพเดิม จึงอยู่ใต้แปรงพอดีและตามตัวคนไปเมื่อเปลี่ยนระดับภายหลัง ([`crate::retouch::Warp::origin`]) ·
 /// ใช้สิ่งที่คิดไว้แล้วเท่ากับตัวอย่างสดที่ผู้ใช้เห็น (ตัวผอมที่ยังเตรียมรูปไม่เสร็จ = ภาพยังไม่ขยับ จุดจึงไม่ขยับ)
 pub fn brush_points(app: &App, req: &PointsRequest) -> Result<Vec<[f64; 2]>> {
     if req.points.len() > crate::brush::MAX_POINTS || req.points.iter().flatten().any(|v| !v.is_finite()) {
@@ -344,9 +344,9 @@ pub fn brush_points(app: &App, req: &PointsRequest) -> Result<Vec<[f64; 2]>> {
     let mut settings = req.settings.clone();
     settings.from_raw = req.source == SourceKind::Rawframe;
     crate::subject::prepare(app, &req.photo_id, &mut settings, false);
-    let Some(r) = settings.retouch.as_ref().filter(|r| r.moves()) else { return Ok(req.points.clone()) };
-    let aspect = sw as f64 / sh as f64;
-    Ok(req.points.iter().map(|&[u, v]| <[f64; 2]>::from(r.origin(u, v, aspect))).collect())
+    let moved = settings.retouch.as_ref().and_then(|r| r.warp(sw as f64 / sh as f64));
+    let Some(moved) = moved else { return Ok(req.points.clone()) };
+    Ok(req.points.iter().map(|&[u, v]| <[f64; 2]>::from(moved.origin(u, v))).collect())
 }
 
 /// ภาพตัวอย่างจากภาพต้นทางในหน่วยความจำ — เหมือน [`render`] โดยไม่อ่านฐานข้อมูล (เทสต์ `tests/preview_parity.rs`)

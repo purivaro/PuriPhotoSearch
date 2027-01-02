@@ -10,7 +10,7 @@ use crate::edit::Geometry;
 use crate::face_shape::{FaceShape, BROWS, EYES, LIPS, MOUTH, NOSTRILS};
 use crate::local::{box_mean, follow_edges};
 use crate::masks;
-use crate::retouch::{face_width, smoothstep, turns, Look, Retouch, MIN_FACE_PX};
+use crate::retouch::{face_width, smoothstep, turns, Look, Retouch, Warp, MIN_FACE_PX};
 use rayon::prelude::*;
 
 type Point = [f64; 2];
@@ -21,15 +21,20 @@ pub fn apply(px: &mut [u8], w: usize, h: usize, stride: usize, g: &Geometry, ret
     if w == 0 || h == 0 || px.len() < w * h * stride {
         return;
     }
-    let places: Vec<Option<Place>> =
-        (0..r.faces.len()).map(|i| r.look_of(i).paints().then(|| Place::of(w, h, g, r, i)).flatten()).collect();
+    let (sw, sh) = g.source_size();
+    // รีทัชขยับเนื้อภาพ (รูปหน้า ตัวผอม): บริเวณตามเนื้อภาพไปด้วย
+    let moved = r.warp(sw / sh);
+    let reach = moved.as_ref().map_or(0.0, Warp::reach);
+    let places: Vec<Option<Place>> = (r.faces.iter().enumerate())
+        .map(|(i, b)| r.look_of(i).paints().then(|| Place::of(w, h, g, b, reach)).flatten())
+        .collect();
     rayon::scope(|_| {
         for turn in turns(&places.iter().map(|p| p.as_ref().map(|p| p.bounds)).collect::<Vec<_>>()) {
             let image: &[u8] = px;
             let done: Vec<Face> = turn
                 .into_par_iter()
                 .filter_map(|i| {
-                    let mut face = Face::read(image, w, h, stride, g, r, i, places[i].as_ref()?)?;
+                    let mut face = Face::read(image, w, h, stride, g, r, i, places[i].as_ref()?, moved.as_ref())?;
                     face.paint(r.look_of(i));
                     Some(face)
                 })
@@ -49,15 +54,12 @@ struct Place {
 
 impl Place {
     /// None = หน้าเล็กเกินไปบนภาพนี้ หรืออยู่นอกภาพ
-    fn of(w: usize, h: usize, g: &Geometry, r: &Retouch, i: usize) -> Option<Place> {
-        let b = &r.faces[i];
+    fn of(w: usize, h: usize, g: &Geometry, b: &[f64; 4], reach: f64) -> Option<Place> {
         let size = face_width(b, g, w, h);
         if size < MIN_FACE_PX {
             return None;
         }
-        // รีทัชขยับเนื้อภาพ (หน้าเรียว ตัวผอม): บริเวณตามเนื้อภาพไปด้วย
-        let reach = if r.moves() { r.reach() / b[2] * size } else { 0.0 };
-        Some(Place { size, bounds: masks::face_bounds(b, g, w, h, reach + 0.06 * size)? })
+        Some(Place { size, bounds: masks::face_bounds(b, g, w, h, reach / b[2] * size + 0.06 * size)? })
     }
 }
 
@@ -167,21 +169,17 @@ impl Face {
         r: &Retouch,
         i: usize,
         place: &Place,
+        moved: Option<&Warp>,
     ) -> Option<Face> {
         let b = &r.faces[i];
         let (sw, sh) = g.source_size();
         let aspect = sw / sh;
-        let moves = r.moves();
         let Place { size, bounds: (x0, y0, x1, y1) } = *place;
         let (rw, rh) = (x1 - x0, y1 - y0);
         let source = |k: usize| {
             let (a, c) = (((x0 + k % rw) as f64 + 0.5) / w as f64, ((y0 + k / rw) as f64 + 0.5) / h as f64);
             let (u, v) = g.inverse(a, c);
-            if moves {
-                r.origin(u, v, aspect)
-            } else {
-                (u, v)
-            }
+            moved.map_or((u, v), |m| m.origin(u, v))
         };
         let rgb = |k: usize| {
             let i = ((y0 + k / rw) * w + x0 + k % rw) * stride;

@@ -502,7 +502,7 @@ pub fn apply(
 /// · แต่ละแถวคิดคู่ขนานกัน (ผลเท่ากับแกนเดียวทุกบิต)
 ///
 /// รีทัชที่ขยับเนื้อภาพ (DECISIONS ข้อ 69): บริเวณที่หาจากเนื้อภาพ (ใบหน้า ตัวคน ส่วนของคน ท้องฟ้า) และเส้นแปรง คิดที่จุดบนภาพเดิม
-/// ที่เนื้อภาพตรงนั้นมาจาก ([`crate::retouch::Retouch::origin`]) จึงอยู่บนตัวคนที่ผอมลงแล้ว ไม่ค้างอยู่ที่เดิมบนฉากหลัง ·
+/// ที่เนื้อภาพตรงนั้นมาจาก ([`crate::retouch::Warp::origin`]) จึงอยู่บนตัวคนที่ผอมลงแล้ว ไม่ค้างอยู่ที่เดิมบนฉากหลัง ·
 /// ไล่ระดับและวงกลมเป็นตำแหน่งบนกรอบภาพ ไม่ขยับตาม
 #[allow(clippy::too_many_arguments)]
 pub fn apply_showing(
@@ -521,10 +521,9 @@ pub fn apply_showing(
     }
     // ด้านยาวของกรอบก่อนตัด (รัศมีของ Texture/Clarity และขอบเผื่อ)
     let long = g.frame_long(w as u32, h as u32);
-    let moved = retouch.filter(|r| r.moves());
-    let aspect = g.source_size().0 / g.source_size().1.max(1.0);
+    let moved = retouch.and_then(|r| r.warp(g.source_size().0 / g.source_size().1.max(1.0)));
     // ภาพเดิมกว้างไม่เกินด้านยาวของกรอบ — ระยะที่เนื้อภาพขยับเป็นพิกเซลไม่เกินนี้
-    let reach = moved.map_or(0.0, |r| r.reach() * long);
+    let reach = moved.as_ref().map_or(0.0, |m| m.reach() * long);
     for mask in masks {
         let showing = show == Some(mask.id.as_str());
         if !showing && !mask.is_active() {
@@ -568,7 +567,7 @@ pub fn apply_showing(
                 let rgb = [line[i], line[i + 1], line[i + 2]];
                 let (u, v) = g.inverse(((x0 + x) as f64 + 0.5) / w as f64, ((y0 + y) as f64 + 0.5) / h as f64);
                 // จุดบนภาพเดิมของเนื้อภาพตรงนี้
-                let (cu, cv) = moved.map_or((u, v), |r| r.origin(u, v, aspect));
+                let (cu, cv) = moved.as_ref().map_or((u, v), |m| m.origin(u, v));
                 let mut t = match mask.area {
                     Area::Linear { .. } | Area::Radial { .. } => area_weight(&mask.area, &tones, u, v, rgb, size),
                     _ => area_weight(&mask.area, &tones, cu, cv, rgb, size),

@@ -152,6 +152,57 @@ fn face_tools_wait_for_the_model_then_show_everywhere_the_same() {
 }
 
 #[test]
+fn whitening_and_brushes_follow_the_mouth_that_grew() {
+    // ใต้ฟันที่วาดไว้พอดี: เป็นริมฝีปาก จนกว่าปากจะใหญ่ขึ้นแล้วฟันลงมาถึง
+    let below = 0.78 + 0.039;
+    let green = |img: &RgbImage| pixel(img, 0.5, below)[1];
+    let yellow = |img: &RgbImage| {
+        let p = pixel(img, 0.5, below);
+        (p[0] + p[1]) / 2 - p[2]
+    };
+    let lib = Lib::with_subject(true);
+    event(&lib);
+    let id = lib.photo_id("face.jpg");
+    let edit = look(json!({ "mouthSize": 100, "teeth": 90 }));
+    let [x, y] = at(0.5, below).map(|v| v / f64::from(SIDE));
+    let brush = |lib: &Lib| {
+        let out = lib
+            .call("brush_points", json!({ "photoId": id, "source": "original", "settings": edit, "points": [[x, y]] }));
+        out["points"][0][1].as_f64().unwrap()
+    };
+
+    // ยังไม่มีตัวหาจุด: ทั้งภาพและเส้นแปรงยังไม่ขยับ
+    lib.call("save_photo_edit", json!({ "photoId": id, "settings": edit }));
+    assert!(green(&view(&lib, &id)) < 120, "ยังเป็นริมฝีปาก {}", green(&view(&lib, &id)));
+    assert_eq!(brush(&lib), y);
+
+    lib.call("install_subject_model", json!({ "eyes": true }));
+    lib.run_jobs();
+    lib.call("prepare_faces", json!({ "photoId": id, "faces": [BOX] }));
+    assert!(brush(&lib) < y - 0.003, "เส้นแปรงอยู่บนฟันที่ลงมาถึงตรงนั้น");
+
+    let rgba = puri_core::api::render_preview(
+        &lib.app,
+        json!({ "photoId": id, "source": "original", "settings": edit, "width": SIDE, "height": SIDE,
+                "view": { "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0 }, "whole": true }),
+    )
+    .unwrap();
+    let live = image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(SIDE, SIDE, rgba).unwrap()).to_rgb8();
+    let dest = lib.tmp.path().join("ส่งออกปาก");
+    std::fs::create_dir_all(&dest).unwrap();
+    let plan = lib
+        .call("preview_export", json!({ "selection": { "kind": "explicit", "photoIds": [id] }, "destination": dest }));
+    lib.call("start_export", json!({ "planId": plan["planId"], "requestId": new_id() }));
+    lib.run_jobs();
+    let saved = image::load_from_memory(&std::fs::read(dest.join("face.jpg")).unwrap()).unwrap().to_rgb8();
+    for (what, img) in [("ตัวอย่างสด", live), ("ตัวดูภาพ", view(&lib, &id)), ("ส่งออก", saved)]
+    {
+        assert!(green(&img) > 170, "{what}: ฟันลงมาถึงตรงนี้ {}", green(&img));
+        assert!(yellow(&img) < 50, "{what}: และขาวขึ้นด้วย {}", yellow(&img));
+    }
+}
+
+#[test]
 fn a_photo_exported_by_the_job_finds_the_points_by_itself() {
     // ตั้งค่าก่อนมีตัวหาจุด แล้วติดตั้งและส่งออกทันทีโดยไม่ได้เปิดรูปดูก่อน
     let lib = Lib::with_subject(true);
@@ -194,9 +245,11 @@ fn the_assistant_beautifies_faces_and_keeps_other_edits() {
     );
     lib.call("save_photo_edit", json!({ "photoId": id, "settings": { "adjust": { "exposure": 0.1 } } }));
     assert!(tools.call("beautify_faces", json!({ "photo_ids": [id], "values": { "nose": 10 } })).is_error);
+    assert!(tools.call("beautify_faces", json!({ "photo_ids": [id], "values": { "smile": -10 } })).is_error);
     let out = tools.call("beautify_faces", ask);
     assert!(!out.is_error, "{}", text(&out));
-    let out = tools.call("beautify_faces", json!({ "photo_ids": [id], "values": { "smooth": 30 } }));
+    let out =
+        tools.call("beautify_faces", json!({ "photo_ids": [id], "values": { "smooth": 30, "chin_length": -20 } }));
     assert!(!out.is_error, "{}", text(&out));
     let s = lib.call("get_photo_details", json!({ "photoId": id }))["edit"]["settings"].clone();
     assert_eq!(
@@ -204,6 +257,7 @@ fn the_assistant_beautifies_faces_and_keeps_other_edits() {
         (&json!(80.0), &json!(40.0), &json!(30.0)),
         "{s}"
     );
+    assert_eq!(s["retouch"]["chinLength"], -20.0);
     assert_eq!(s["adjust"]["exposure"], 0.1, "ค่าอื่นเท่าเดิม");
     assert_eq!(s["retouch"]["faces"].as_array().unwrap().len(), 1);
     assert!(yellow(&view(&lib, &id)) < 45);
