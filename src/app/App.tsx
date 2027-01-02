@@ -119,13 +119,24 @@ function AppRuntime() {
 
   useEffect(() => {
     // เมนู แก้ไข › เลือกทั้งหมด ของ macOS ไม่ผ่านแป้น: WebKit เริ่มเลือกที่ body ทั้งหน้า (ในช่องพิมพ์เริ่มที่ช่องนั้น)
+    // กดเมาส์ก็เริ่มเลือกที่ html ได้: คลิกข้างนอกเพื่อปิดเมนู (Radix ให้ทั้งหน้าไม่รับเมาส์ระหว่างเมนูเปิด) — ไม่ใช่คำสั่งนี้
+    let pressed = false;
+    const press = () => (pressed = true);
+    const release = () => (pressed = false);
+    const releases = ['pointerup', 'pointercancel', 'blur'] as const;
     const onSelectStart = (event: Event) => {
       if (event.target !== document.body && event.target !== document.documentElement) return;
       event.preventDefault();
-      selectAllOnPage();
+      if (!pressed) selectAllOnPage();
     };
+    window.addEventListener('pointerdown', press, true);
+    releases.forEach((name) => window.addEventListener(name, release, true));
     document.addEventListener('selectstart', onSelectStart);
-    return () => document.removeEventListener('selectstart', onSelectStart);
+    return () => {
+      window.removeEventListener('pointerdown', press, true);
+      releases.forEach((name) => window.removeEventListener(name, release, true));
+      document.removeEventListener('selectstart', onSelectStart);
+    };
   }, []);
 
   useEffect(() => {
