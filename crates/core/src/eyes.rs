@@ -29,6 +29,16 @@ pub trait EyeReader: Send + Sync {
     fn landmarks(&self, image: &RgbImage, face: [f64; 4]) -> Result<Vec<[f32; 2]>>;
 }
 
+/// จุดที่โมเดลคืน (−1..1 บนสี่เหลี่ยมจัตุรัสที่กว้าง [`CROP`] เท่าของกรอบ) → พิกเซลบนภาพที่ส่งเข้า
+pub fn on_image([x, y, w, h]: [f64; 4], points: &[[f32; 2]]) -> Vec<[f64; 2]> {
+    let half = w.max(h) * CROP / 2.0;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    points.iter().map(|p| [cx + f64::from(p[0]) * half, cy + f64::from(p[1]) * half]).collect()
+}
+
+/// ภาพที่ส่งให้โมเดลกว้างกว่ากรอบใบหน้าเท่านี้ (ค่าเดียวกับ insightface)
+pub const CROP: f64 = 1.5;
+
 pub type EyesFactory = Arc<dyn Fn(&Path) -> Result<Arc<dyn EyeReader>> + Send + Sync>;
 
 pub struct EyesProvider {

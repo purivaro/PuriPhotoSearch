@@ -10,6 +10,7 @@ import { call } from '@/lib/ipc/client';
 import type { EditParts, SelectionSpec } from '@/lib/ipc/types';
 import { useEditClipboard, type EditSource } from '@/stores/editClipboard';
 import { describeEdit, touchedParts } from './editSummary';
+import { describeRetouch } from './retouch';
 
 interface PasteEditDialogProps {
   open: boolean;
@@ -27,6 +28,8 @@ export function PasteEditDialog({ open, onOpenChange, selection, count, source }
   const clipboard = useEditClipboard((s) => s.copied);
   const copied = source ?? clipboard;
   const summary = copied ? describeEdit(copied.settings, copied.start) : null;
+  // ค่าที่ตั้งแยกทีละคนเป็นของคนในรูปนั้น ไม่วางไปรูปอื่น
+  const retouch = copied ? describeRetouch(copied.settings.retouch, true) : null;
   // ค่าเริ่มต้นแบบ Lightroom: วางแสงและสี ไม่วางการตัด/หมุน (แต่ละรูปมักตัดต่างกัน)
   const [parts, setParts] = useState<EditParts>({ geometry: false, light: true, color: true, masks: false, retouch: false, filter: false });
 
@@ -58,7 +61,7 @@ export function PasteEditDialog({ open, onOpenChange, selection, count, source }
     { key: 'color', label: 'สี', detail: summary?.color ?? null },
     { key: 'filter', label: 'ฟิลเตอร์', detail: summary?.filter ?? null },
     { key: 'masks', label: 'ปรับเฉพาะส่วน', detail: summary?.masks ? `${summary.masks} — ใช้ใบหน้าที่แอปพบในแต่ละรูป` : null },
-    { key: 'retouch', label: 'รีทัชใบหน้า', detail: summary?.retouch ? `${summary.retouch} — ใช้ใบหน้าที่แอปพบในแต่ละรูป` : null },
+    { key: 'retouch', label: 'แต่งหน้าและรูปร่าง', detail: retouch ? `${retouch} — ใช้ใบหน้าที่แอปพบในแต่ละรูป` : null },
     { key: 'geometry', label: 'ตัด หมุน และปรับเอียง', detail: summary?.geometry ?? null },
   ];
   const nothing = !parts.geometry && !parts.light && !parts.color && !parts.masks && !parts.retouch && !parts.filter;

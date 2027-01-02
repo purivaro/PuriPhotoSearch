@@ -215,7 +215,7 @@ fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn chroma([r, g, b]: [u8; 3]) -> [f64; 2] {
+pub(crate) fn chroma([r, g, b]: [u8; 3]) -> [f64; 2] {
     let (r, g, b) = (r as f64, g as f64, b as f64);
     [128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b, 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b]
 }
@@ -259,6 +259,17 @@ impl Oval {
         let (y0, y1) = (self.c[1] - self.up * k, self.c[1] + self.down * k);
         [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
     }
+}
+
+/// กรอบบนภาพที่แต่ง (พิกเซล) ที่ครอบทั้งวงรีของใบหน้า + ขอบเผื่อ `margin` พิกเซล · None = อยู่นอกภาพ
+pub(crate) fn face_bounds(
+    b: &[f64; 4],
+    g: &Geometry,
+    w: usize,
+    h: usize,
+    margin: f64,
+) -> Option<(usize, usize, usize, usize)> {
+    bounds(&Area::Faces { boxes: vec![*b], skin: false }, g, w, h, margin / MARGIN)
 }
 
 pub(crate) fn face_weight(b: &[f64; 4], u: f64, v: f64) -> f64 {

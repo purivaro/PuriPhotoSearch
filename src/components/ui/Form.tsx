@@ -238,7 +238,7 @@ export function Tabs<T extends string>({
       onKeyDown={onKeyDown}
       className={cn(
         'flex items-center',
-        variant === 'underline' ? 'gap-1 border-b border-line' : 'inline-flex gap-0.5 rounded-control border border-line bg-surface p-0.5',
+        variant === 'underline' ? cn('border-b border-line', !fill && 'gap-1') : 'inline-flex gap-0.5 rounded-control border border-line bg-surface p-0.5',
         className,
       )}
     >

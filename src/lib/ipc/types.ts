@@ -848,6 +848,8 @@ export interface SubjectStatus extends ModelStatus {
   parts: ModelStatus;
   /** ตัวแยกท้องฟ้า (ข้อ 44) */
   sky: ModelStatus;
+  /** ตัวหาจุดบนใบหน้า (แต่งหน้า — ข้อ 98 · ตัวเดียวกับที่ใช้หารูปที่ตาหลับ) ไม่ต้องมีตัวแยกตัวคน */
+  eyes: ModelStatus;
 }
 
 export interface EditMask {
@@ -950,10 +952,8 @@ export interface Removal {
   brush?: [number, number, number][];
 }
 
-/** รีทัชใบหน้า (DECISIONS ข้อ 31): ทุกใบหน้าที่มีกรอบ · ค่า 0–100 */
-export interface Retouch {
-  /** กรอบ [x, y, w, h] ของแต่ละหน้าบนภาพเดิม */
-  faces: [number, number, number, number][];
+/** แถบแต่งหน้าของคนหนึ่ง (DECISIONS ข้อ 31, 98) · ค่า 0–100 · แถบที่ไม่มี = 0 */
+export interface FaceLook {
   /** ผิวเนียน */
   smooth: number;
   /** ลดริ้วรอย */
@@ -962,6 +962,28 @@ export interface Retouch {
   slim: number;
   /** หน้าผอม (แก้ม) */
   thin: number;
+  /** ลบสิวฝ้า */
+  spots?: number;
+  /** สีผิวเสมอกัน */
+  even?: number;
+  /** ลดความมัน */
+  shine?: number;
+  /** ผิวกระจ่าง */
+  bright?: number;
+  /** ใต้ตาสว่าง */
+  underEye?: number;
+  /** ตาใส */
+  eyes?: number;
+  /** ฟันขาว */
+  teeth?: number;
+}
+
+/** แต่งหน้าและรูปร่าง: แถบของทุกคนที่มีกรอบใบหน้า */
+export interface Retouch extends FaceLook {
+  /** กรอบ [x, y, w, h] ของแต่ละหน้าบนภาพเดิม */
+  faces: [number, number, number, number][];
+  /** ค่าที่ตั้งแยกไว้ของแต่ละหน้า (ลำดับเดียวกับ `faces`) · null = ใช้ค่าของทุกคน */
+  own?: (FaceLook | null)[];
   /** ตัวผอม (DECISIONS ข้อ 41) — ไม่ต้องมีกรอบใบหน้า · ใช้ตัวแยกตัวคนและตัวเติมฉากหลัง (ไม่มีในการแต่งรุ่นก่อน) */
   body?: number;
 }
@@ -1420,8 +1442,8 @@ export interface ExportPlan {
   photoCount: number;
   /** บุคคลที่เลือกแต่ไม่มีรูปในขอบเขตนี้ ไม่สร้างโฟลเดอร์ให้ */
   emptyPeople: number;
-  /** รูปที่แต่งด้วย AI แต่ยังไม่มีโมเดลที่ต้องใช้ ส่งออกไม่ได้จนกว่าจะติดตั้ง (ตัวแยกตัวคนเสมอ + ที่เป็น true) · null = ไม่มี */
-  needsModels: { photoCount: number; fill: boolean; parts: boolean; sky: boolean } | null;
+  /** รูปที่แต่งด้วย AI แต่ยังไม่มีโมเดลที่ต้องใช้ ส่งออกไม่ได้จนกว่าจะติดตั้ง (เฉพาะที่เป็น true · `subject` = ตัวแยกตัวคน) · null = ไม่มี */
+  needsModels: { photoCount: number; subject: boolean; fill: boolean; parts: boolean; sky: boolean; eyes: boolean } | null;
 }
 
 export interface ExportPlanFolder {
@@ -1804,6 +1826,8 @@ export interface Commands {
     { photoId: Id; fill?: boolean; fromRaw?: boolean; parts?: boolean; sky?: boolean },
     { found: boolean; skyFound?: boolean },
   ];
+  /** หาจุดบนใบหน้าในกรอบ (บนภาพเดิม) ไว้ก่อน · found = หน้าที่หาจุดได้ (หันข้างหรือเล็กเกินไป = หาไม่ได้) — ยังไม่ติดตั้ง = MODEL_NOT_READY */
+  prepare_faces: [{ photoId: Id; faces: Retouch['faces'] }, { found: boolean[] }];
   /**
    * ลบคน/สิ่งของ: คิดภาพที่เติมของแต่ละกรอบไว้ก่อน (ราว 3–8 วินาทีต่อกรอบครั้งแรก) — `found` ต่อกรอบ: พบคน/สิ่งที่เด่น
    * (ไม่พบ = ลบทั้งกรอบ) · ยังไม่ติดตั้งตัวแยกตัวคน/ตัวเติมฉากหลัง = MODEL_NOT_READY

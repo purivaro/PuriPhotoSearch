@@ -27,14 +27,14 @@ import { GradientOverlay, type GradientTool } from './GradientOverlay';
 import { isGradient, mapper, type GradientArea } from './gradients';
 import { EXPOSURE_ID, KeySliderContext, nudged, plusMinus, useKeySliders, type KeySlider } from './keySliders';
 import { Loupe } from './Loupe';
-import { MaskPanel, SubjectProgress } from './MaskPanel';
+import { FacePointsNotice, MaskPanel, SubjectProgress } from './MaskPanel';
 import { isPeopleMask, isSkyMask, isSubjectMask } from './masks';
 import { applyPreset, removePreset, type PresetUse } from './presetUse';
 import { RemovePanel, type RemoveTool } from './RemovePanel';
 import { MIN_DRAG_PX, REMOVE_BRUSH, brushToSource, sourceToView, viewToSource } from './removals';
 import { flagForKey } from './PhotoFlags';
-import { RetouchPanel } from './RetouchPanel';
-import { bodyAmount, retouchIsActive } from './retouch';
+import { BeautyPanel } from './BeautyPanel';
+import { bodyAmount, faceBoxes, needsPoints, retouchIsActive, retouchMoves, tidy } from './retouch';
 import { COLOR, LIGHT, PRESENCE, SliderGroup, WHITE_BALANCE } from './SliderGroup';
 import { usePreviewImages } from './usePreviewImages';
 import { useEditHistory, type EditHistoryState } from './useEditHistory';
@@ -45,7 +45,7 @@ import { ViewToggle } from './ViewToggle';
 import { missingParts, missingTip } from './unsupported';
 import { tooSoon } from './viewerKeys';
 import { useRemovals } from './useRemovals';
-import { useSubjectMap } from './useSubjectMap';
+import { useFacePoints, useSubjectMap } from './useSubjectMap';
 import {
   FULL,
   IDENTITY,
@@ -65,7 +65,7 @@ import {
 } from './editGeometry';
 
 type Aspect = 'free' | 'original' | '1:1' | '4:5' | '4:3' | '3:2' | '16:9';
-type Tab = 'light' | 'filters' | 'masks' | 'presets';
+type Tab = 'light' | 'beauty' | 'filters' | 'masks' | 'presets';
 /** แท็บที่เปิด และส่วน "ตัดและหมุน" ในแท็บแสงและสี (พับอยู่เป็นค่าเริ่มต้น) กางอยู่ไหม — ไปรูปอื่นแล้วยังเหมือนเดิม */
 export interface EditorPanel {
   tab: Tab;
@@ -103,6 +103,7 @@ const validBrush = (b: BrushSettings) => b.size >= BRUSH_SIZE.min && b.size <= B
 const toolScroll: Partial<Record<Tab, number>> = {};
 
 const NO_REMOVALS: NonNullable<EditSettings['removals']> = [];
+const NO_BOXES: [number, number, number, number][] = [];
 
 const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
@@ -111,7 +112,7 @@ const comparable = (s: EditSettings) =>
   JSON.stringify({
     ...s,
     masks: s.masks?.length ? s.masks : undefined,
-    retouch: retouchIsActive(s.retouch) ? s.retouch : undefined,
+    retouch: retouchIsActive(s.retouch) ? tidy(s.retouch) : undefined,
     removals: s.removals?.length ? s.removals : undefined,
     filter: filterIsActive(s.filter) ? s.filter : undefined,
   });
@@ -278,8 +279,8 @@ export function PhotoEditor({
   // ช่องขยาย 100% (DECISIONS ข้อ 49): จุดที่ดู (สัดส่วนของภาพที่ตัดแล้ว) และโหมดคลิกเลือกจุดบนภาพ
   const [loupePoint, setLoupePoint] = useState({ x: 0.5, y: 0.5 });
   const [loupePicking, setLoupePicking] = useState(false);
-  // ชี้ที่ preset หรือฟิลเตอร์: ดูตัวอย่างบนภาพก่อนใช้
-  const [trying, setTrying] = useState<Partial<Pick<EditSettings, 'adjust' | 'filter'>> | null>(null);
+  // ชี้ที่ preset ฟิลเตอร์ หรือแบบแต่งหน้า: ดูตัวอย่างบนภาพก่อนใช้
+  const [trying, setTrying] = useState<Partial<Pick<EditSettings, 'adjust' | 'filter' | 'retouch'>> | null>(null);
   // ปรับเฉพาะส่วน: บริเวณที่เลือก และบริเวณที่แสดงเป็นสีแดงทับ (กดค้าง / เพิ่งเพิ่ม)
   const [activeMask, setActiveMask] = useState<string | null>(null);
   const [showArea, setShowArea] = useState<string | null>(null);
@@ -305,6 +306,11 @@ export function PhotoEditor({
     parts: settled && (settings.masks ?? []).some(isPeopleMask),
     sky: settled && (settings.masks ?? []).some(isSkyMask),
   });
+  // จุดบนใบหน้า (แต่งหน้า — DECISIONS ข้อ 98): ของกรอบในรูปตอนนี้ (แท็บแต่งหน้า) และของกรอบที่บันทึกไว้กับการแต่ง (ปกติเป็นชุดเดียวกัน)
+  const boxes = useMemo(() => faceBoxes(details.faces), [details.faces]);
+  const points = useFacePoints(details.id, boxes, settled && tab === 'beauty');
+  const used = useFacePoints(details.id, settings.retouch?.faces ?? NO_BOXES, settled && needsPoints(settings.retouch));
+  const drawn = subject.token + removing.token + points.token + used.token;
   // ค่าที่วาดบนภาพ: ระหว่างชี้ที่ preset หรือฟิลเตอร์ใช้ค่าของสิ่งที่ชี้ (memo ไว้ ไม่ให้วาดซ้ำทุกครั้งที่ฮิสโตแกรมอัปเดต)
   const shown = useMemo(() => (trying ? { ...settings, ...trying } : settings), [settings, trying]);
   // ภาพต้นทางของตัวอย่างสด (Rust ถอดเองแล้ววาดทุกเฟรม — DECISIONS ข้อ 30) · RAW: Rust คิดแสงสีด้วยสูตรของ RAW เอง
@@ -707,8 +713,7 @@ export function PhotoEditor({
       if (!brushOverlay) flashArea(target.id);
     };
     // รีทัชที่ขยับเนื้อภาพ (หน้าเรียว หน้าผอม ตัวผอม): เส้นเก็บเป็นจุดบนภาพเดิมของเนื้อภาพที่ระบาย — อยู่ใต้แปรงพอดีและตามตัวคนไป (DECISIONS ข้อ 69)
-    const r = settings.retouch;
-    const moved = !!r && (r.slim > 0 || r.thin > 0 || (r.body ?? 0) > 0);
+    const moved = retouchMoves(settings.retouch);
     strokeQueue.current = strokeQueue.current.then(async () => {
       if (!moved) return add(stroke);
       try {
@@ -856,7 +861,7 @@ export function PhotoEditor({
           onCrop={(next) => setSettings((s) => ({ ...s, crop: next }))}
           onHistogram={setHist}
           overlay={tab === 'masks' ? (showArea ?? (activeBrushing && brushOverlay ? activeBrushing.maskId : null)) : null}
-          subjectToken={subject.token + removing.token}
+          subjectToken={drawn}
           tool={tab === 'masks' ? drawing : null}
           brushSize={brushSize}
           onBrushWheel={tab === 'masks' && (drawing === 'brush' || activeBrushing) ? wheelBrush : null}
@@ -908,6 +913,7 @@ export function PhotoEditor({
               }}
               items={[
                 { value: 'light', label: 'แสงและสี' },
+                { value: 'beauty', label: 'แต่งหน้า' },
                 { value: 'filters', label: 'ฟิลเตอร์' },
                 { value: 'masks', label: 'เฉพาะส่วน' },
                 { value: 'presets', label: 'Preset' },
@@ -921,6 +927,7 @@ export function PhotoEditor({
             <div ref={tools} onScroll={(e) => (toolScroll[tab] = e.currentTarget.scrollTop)} className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-4" data-testid="editor-tools">
               {pair && <RawPairNotice pair={pair} fromRaw={fromRaw} />}
               <SubjectProgress subject={subject} />
+              {needsPoints(settings.retouch) && <FacePointsNotice subject={subject} />}
               {tab === 'light' ? (
                 <>
                   <HistogramView data={hist} />
@@ -1161,11 +1168,20 @@ export function PhotoEditor({
                       setPicking(false);
                       setLoupePicking(on);
                     }}
-                    token={subject.token + removing.token}
+                    token={drawn}
                   />
                   <SharpenPanel adjust={settings.adjust} onChange={setAdjust} />
                   <DenoisePanel adjust={settings.adjust} onChange={setAdjust} />
                 </>
+              ) : tab === 'beauty' ? (
+                <BeautyPanel
+                  retouch={settings.retouch ?? null}
+                  faces={details.faces}
+                  points={points}
+                  onChange={(retouch, step) => setSettings((s) => ({ ...s, retouch }), { step })}
+                  onPreview={(retouch) => setTrying(retouch === undefined ? null : { retouch })}
+                  subject={subject}
+                />
               ) : tab === 'filters' ? (
                 <FilterPanel
                   photoId={details.id}
@@ -1173,19 +1189,13 @@ export function PhotoEditor({
                   settings={settings}
                   settled={settled}
                   size={out}
-                  token={subject.token + removing.token}
+                  token={drawn}
                   focus={facesFocus(faces.map((f) => f.box), settings.crop, out.w / out.h)}
                   onChange={(filter, step) => setSettings((s) => ({ ...s, filter }), { step })}
                   onPreview={(filter) => setTrying(filter === undefined ? null : { filter })}
                 />
               ) : tab === 'masks' ? (
                 <div className="space-y-2.5">
-                  <RetouchPanel
-                    retouch={settings.retouch ?? null}
-                    faces={details.faces}
-                    onChange={(retouch) => setSettings((s) => ({ ...s, retouch }))}
-                    subject={subject}
-                  />
                   <RemovePanel
                     removals={removals}
                     onChange={(next) => setSettings((s) => ({ ...s, removals: next }))}

@@ -120,7 +120,10 @@ fn a_tampered_download_is_rejected_and_export_refuses_to_drop_the_mask() {
         json!({ "selection": { "kind": "explicit", "photoIds": [id, plain] }, "destination": dest }),
     );
     // แผนบอกก่อนเริ่ม: เฉพาะรูปที่มี Mask ตัวคน และไม่ต้องใช้โมเดลอื่น
-    assert_eq!(plan["needsModels"], json!({ "photoCount": 1, "fill": false, "parts": false, "sky": false }));
+    assert_eq!(
+        plan["needsModels"],
+        json!({ "photoCount": 1, "subject": true, "fill": false, "parts": false, "sky": false, "eyes": false })
+    );
     let unmasked = lib.call(
         "preview_export",
         json!({ "selection": { "kind": "explicit", "photoIds": [plain] }, "destination": dest }),

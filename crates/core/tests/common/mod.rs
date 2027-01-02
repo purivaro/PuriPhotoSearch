@@ -108,11 +108,32 @@ fn fake_subject(base: &Path) -> puri_core::subject::SubjectProvider {
 
 pub const FAKE_EYES_MODEL: &[u8] = b"fake eyes weights";
 
-/// ตัวดูตาจำลอง: กลางกรอบใบหน้าเป็นสีน้ำเงินสด = ตาหลับ
+/// สีผิวของใบหน้าที่วาดในเทสต์แต่งหน้า
+pub const FACE_SKIN: [u8; 3] = [205, 160, 140];
+
+/// ตัวดูตาจำลอง: กลางกรอบใบหน้าเป็นสีน้ำเงินสด = ตาหลับ · รูปที่มีสีผิว [`FACE_SKIN`] = จุดของหน้าตรงที่คลุมผิวนั้นพอดี
 pub struct FakeEyes;
+
+/// กรอบของพิกเซลสีผิวในภาพ
+fn skin_box(image: &image::RgbImage) -> Option<[f64; 4]> {
+    let mut b: Option<[u32; 4]> = None;
+    for (x, y, p) in image.enumerate_pixels() {
+        if p.0.iter().zip(FACE_SKIN).all(|(a, s)| a.abs_diff(s) <= 8) {
+            let b = b.get_or_insert([x, y, x, y]);
+            *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+        }
+    }
+    b.map(|b| [b[0], b[1], b[2] + 1 - b[0], b[3] + 1 - b[1]].map(f64::from))
+}
 
 impl puri_core::eyes::EyeReader for FakeEyes {
     fn landmarks(&self, image: &image::RgbImage, [x, y, w, h]: [f64; 4]) -> Result<Vec<[f32; 2]>, AppError> {
+        if let Some(at) = skin_box(image) {
+            let half = w.max(h) * puri_core::eyes::CROP / 2.0;
+            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+            let points = puri_core::face_shape::frontal(at);
+            return Ok(points.iter().map(|p| [((p[0] - cx) / half) as f32, ((p[1] - cy) / half) as f32]).collect());
+        }
         let p = image.get_pixel((x + w / 2.0) as u32, (y + h / 2.0) as u32);
         let half = if p[2] > 180 && p[0] < 90 { 0.5 } else { 3.0 };
         let mut points = vec![[10.0, 0.0]; 106];
@@ -334,6 +355,7 @@ impl Lib {
             std::fs::write(dir.join("fill.onnx"), FAKE_FILL_MODEL).unwrap();
             std::fs::write(dir.join("parts.onnx"), FAKE_PARTS_MODEL).unwrap();
             std::fs::write(dir.join("sky.onnx"), FAKE_SKY_MODEL).unwrap();
+            std::fs::write(dir.join("eyes.onnx"), FAKE_EYES_MODEL).unwrap();
         }
         let app = open(tmp.path(), false, true);
         Lib { tmp, app, ai: false, subject: true }

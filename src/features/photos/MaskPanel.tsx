@@ -665,6 +665,19 @@ function SubjectInstall({ subject, onCancel }: { subject: SubjectMapState; onCan
   );
 }
 
+/** รูปนี้แต่งหน้าไว้ แต่เครื่องนี้ยังไม่มีตัวหาจุดบนใบหน้า (DECISIONS ข้อ 98) */
+export function FacePointsNotice({ subject }: { subject: SubjectMapState }) {
+  const eyes = subject.status?.eyes;
+  if (!eyes || eyes.state === 'ready') return null;
+  return eyes.state === 'unsupported' ? (
+    <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
+      {eyes.reason}
+    </InlineNotice>
+  ) : (
+    <FillModelsInstall subject={subject} kind="eyes" title="รูปนี้แต่งหน้าไว้ ดาวน์โหลดก่อนจึงเห็นผลครบ" after="เสร็จแล้วเห็นผลเอง" testId="face-points" />
+  );
+}
+
 /** สถานะของ Mask ตัวคน / ตัวผอมของรูป: กำลังหาตัวคน / ไม่พบ / ต้องดาวน์โหลด / ผิดพลาด */
 export function SubjectProgress({ subject }: { subject: SubjectMapState }) {
   const status = subject.status;

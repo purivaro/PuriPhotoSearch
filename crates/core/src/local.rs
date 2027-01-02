@@ -192,7 +192,7 @@ fn transpose(src: &[f32], w: usize, h: usize) -> Vec<f32> {
 }
 
 /// ค่าเฉลี่ยในหน้าต่าง (2r+1)×(2r+1) — ที่ขอบภาพนับเฉพาะพิกเซลที่อยู่ในภาพ (แถวก่อน แล้วคอลัมน์ บนภาพที่สลับแถว/คอลัมน์)
-fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+pub(crate) fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let rows = row_means(src, w, r);
     let cols = row_means(&transpose(&rows, w, h), h, r);
     transpose(&cols, h, w)
@@ -282,16 +282,25 @@ fn smooth(y: &[f32], w: usize, h: usize, long: f64, fraction: f64, eps: f64) -> 
 /// ฐานแบบรักษาขอบของความสว่าง `y` (ขนาด w×h) ที่รัศมี `r` พิกเซล — fast guided filter ของ [`smooth`] ที่ค่ารัศมีกำหนดเอง
 /// (รีทัชใบหน้าใช้รัศมีตามขนาดของแต่ละหน้า)
 pub(crate) fn edge_preserving(y: &[f32], w: usize, h: usize, r: usize, eps: f64) -> Vec<f32> {
+    follow_edges(y, y, w, h, r, eps)
+}
+
+/// `input` ที่เบลอแล้วตามขอบของ `guide` (สองภาพขนาด w×h เท่ากัน) — น้ำหนักของบริเวณที่ขอบตรงกับขอบในภาพ
+pub(crate) fn follow_edges(guide: &[f32], input: &[f32], w: usize, h: usize, r: usize, eps: f64) -> Vec<f32> {
     let r = r.max(1);
     let s = (r / 4).max(1);
-    let (low, wl, hl) = shrink(y, w, h, s);
+    let (low, wl, hl) = shrink(guide, w, h, s);
     let rl = ((r as f64 / s as f64).round() as usize).max(1);
-    let c = guided(&low, &low, wl, hl, rl, eps, s);
+    let c = if std::ptr::eq(guide, input) {
+        guided(&low, &low, wl, hl, rl, eps, s)
+    } else {
+        guided(&low, &shrink(input, w, h, s).0, wl, hl, rl, eps, s)
+    };
     let mut out = vec![0f32; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(row, line)| {
         for (col, v) in line.iter_mut().enumerate() {
             let (a, b) = c.at(col, row);
-            *v = (a * y[row * w + col] as f64 + b) as f32;
+            *v = (a * guide[row * w + col] as f64 + b) as f32;
         }
     });
     out

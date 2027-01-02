@@ -187,6 +187,7 @@ domain_commands!(
     get_subject_status,
     install_subject_model,
     prepare_subject,
+    prepare_faces,
     prepare_removals,
     brush_points,
 );

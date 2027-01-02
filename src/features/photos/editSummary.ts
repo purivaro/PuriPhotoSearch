@@ -4,7 +4,7 @@ import { gradingIsActive, hasCurves, hasDenoise, hasHsl, hasLevels, hasSharpen, 
 import { isGeometryIdentity } from './editGeometry';
 import { describeFilter } from './filters';
 import { maskIsActive } from './masks';
-import { describeRetouch } from './retouch';
+import { describeRetouch, sharedIsActive } from './retouch';
 
 /** ชื่อของบริเวณที่ปรับ (แผงปรับเฉพาะส่วน · สรุปการแต่ง) */
 /** ชื่อส่วนของคน (Mask ส่วนของคน — DECISIONS ข้อ 43) */
@@ -64,7 +64,7 @@ export function touchedParts(s: EditSettings, start: EditSettings | null) {
         .sort(([x], [y]) => x.localeCompare(y)),
     );
   const differs = (color: boolean) => (start ? part(s.adjust, color) !== part(start.adjust, color) : Boolean(color ? d.color : d.light));
-  return { light: differs(false), color: differs(true), masks: Boolean(d.masks), retouch: Boolean(d.retouch), filter: Boolean(d.filter) };
+  return { light: differs(false), color: differs(true), masks: Boolean(d.masks), retouch: sharedIsActive(s.retouch), filter: Boolean(d.filter) };
 }
 
 /**
