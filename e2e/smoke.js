@@ -1412,9 +1412,10 @@
     const addSubject = await see('mask-add-subject');
     expect(addSubject.disabled, 'ปุ่ม “ตัวคน (AI)” กดไม่ได้เมื่อไม่มีตัวแยกตัวคน');
     expect(text(tid('mask-panel')).includes('ยังไม่มีตัวแยกตัวคน'), 'บอกเหตุที่ใช้ Mask ตัวคนไม่ได้');
-    // ตัวผอม (ข้อ 41): ไม่มีตัวแยกตัวคน → ปุ่มระดับกดไม่ได้ พร้อมเหตุผล
+    // ตัวผอม (ข้อ 41): ไม่มีตัวแยกตัวคน → เลือกแล้วบอกเหตุแทนแถบปรับ
+    await click(await see('retouch-tool-body', 'ช่องตัวผอม'), 'เลือกตัวผอม');
     await see('body-unsupported', 'เหตุที่ใช้ตัวผอมไม่ได้');
-    expect([...document.querySelectorAll('[data-testid="retouch-body-level"]')].every((b) => b.disabled), 'ปุ่มระดับตัวผอมกดไม่ได้');
+    expect(!tid('retouch-body-level') && !tid('retouch-body-slider'), 'ไม่มีแถบปรับตัวผอมเมื่อใช้ไม่ได้');
     // ลบคน/สิ่งของ (ข้อ 42): ไม่มีตัวแยกตัวคน → บอกเหตุ ไม่มีปุ่มลากกรอบ
     await see('remove-unsupported', 'เหตุที่ลบคน/สิ่งของไม่ได้');
     expect(!tid('remove-draw'), 'ไม่มีปุ่มลากกรอบเมื่อลบไม่ได้');
@@ -1423,11 +1424,18 @@
     expect(['hair', 'faceSkin', 'bodySkin', 'clothes'].every((p) => tid(`mask-add-part-${p}`)?.disabled), 'ปุ่มส่วนของคนกดไม่ได้');
     // Mask ท้องฟ้า (ข้อ 44): ปุ่มกดไม่ได้เช่นกัน
     expect((await see('mask-add-sky', 'ปุ่ม Mask ท้องฟ้า')).disabled, 'ปุ่มท้องฟ้ากดไม่ได้เมื่อไม่มีตัวแยกตัวคน');
-    const addFaces = await see('mask-add-faces');
-    expect(text(addFaces).includes('2 คน'), `ปุ่มบอกจำนวนใบหน้า (ได้ "${text(addFaces)}")`);
+    await see('mask-add-faces');
+    // เครื่องมือเห็นครบโดยไม่ต้องเลื่อน (ข้อ 96) · จอเตี้ย: ทุกหัวข้อพับแล้วเห็นพร้อมกัน
+    for (const id of ['retouch', 'remove', 'mask']) await click(tid(`${id}-toggle`), `พับ ${id}`);
+    const toolsBox = tid('editor-tools').getBoundingClientRect();
+    expect(
+      ['retouch', 'remove', 'mask'].every((id) => !tid(`${id}-panel`) && tid(`${id}-toggle`).getBoundingClientRect().bottom <= toolsBox.bottom),
+      'พับแล้วเหลือแต่หัวข้อ เห็นครบทั้งสามส่วน',
+    );
+    for (const id of ['retouch', 'remove', 'mask']) await click(tid(`${id}-toggle`), `กาง ${id}`);
     // แก้มของใบหน้าซ้าย (ใต้ตา) และฉากหลังมุมซ้ายบน
     const [skin0, back0] = [canvasAt(0.3, 0.46), canvasAt(0.06, 0.08)];
-    await click(addFaces, 'เพิ่มบริเวณใบหน้าและผิว');
+    await click(await see('mask-add-faces'), 'เพิ่มบริเวณใบหน้าและผิว');
     await see('mask-editor', 'แผงปรับบริเวณที่เลือก');
     await sleep(1600); // ให้สีแดงที่แสดงบริเวณชั่วครู่หายไปก่อน
     await click(tids('mask-look').find((b) => text(b) === 'ผิวขาวใส'), 'จุดเริ่ม “ผิวขาวใส”');
@@ -1447,7 +1455,17 @@
     // ไล่ระดับ (DECISIONS ข้อ 45): ลากจากขอบบนลงมาครึ่งภาพ → ค่าแสงของบริเวณ −1 ด้านบนมืดลง ด้านล่างเท่าเดิม แล้วลบ Mask นี้
     // (ขั้นถัดไปอ่านพิกเซลรอบใบหน้า)
     const low0 = canvasAt(0.5, 0.95);
-    await click(tid('mask-add-linear'), 'เครื่องมือไล่ระดับ');
+    // มีบริเวณที่เลือกอยู่: ตารางเครื่องมืออยู่หลังปุ่ม "เพิ่มบริเวณ"
+    expect(!tid('mask-add-linear'), 'กำลังปรับบริเวณหนึ่ง: ตารางเครื่องมือเก็บไว้');
+    await click(await see('mask-add', 'ปุ่มเพิ่มบริเวณ'), 'เพิ่มบริเวณ');
+    // พับส่วนนี้ระหว่างถือเครื่องมือ = วางเครื่องมือ ไม่ค้างอยู่โดยมองไม่เห็น
+    await click(await see('mask-add-linear'), 'เครื่องมือไล่ระดับ');
+    await see('gradient-surface', 'พื้นวาดไล่ระดับ');
+    await click(tid('mask-toggle'), 'พับระหว่างถือเครื่องมือ');
+    await waitFor(() => !tid('gradient-surface') && !tid('mask-panel'), 'พับแล้ววางเครื่องมือด้วย');
+    await click(tid('mask-toggle'), 'กางกลับ');
+    if (!tid('mask-add-linear')) await click(await see('mask-add'), 'เพิ่มบริเวณ');
+    await click(await see('mask-add-linear'), 'เครื่องมือไล่ระดับ');
     const gsurface = await see('gradient-surface', 'พื้นวาดไล่ระดับ');
     const gr = gsurface.getBoundingClientRect();
     const gp = (kind, fx, fy) =>
@@ -1576,7 +1594,9 @@
     };
     const flat0 = snap();
     const centre0 = canvasAt(0.3, 0.42);
+    await click(tid('retouch-tool-thin'), 'เลือกหน้าผอม');
     await click(tids('retouch-thin-level').find((b) => text(b) === 'มาก'), 'หน้าผอม มาก');
+    await waitFor(() => tid('retouch-tool-thin-value') && text(tid('retouch-tool-thin-value')) === '80', 'ช่องหน้าผอมบอกค่าที่ใช้อยู่');
     await waitFor(() => {
       const d = snap();
       for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - flat0[i]) > 8) return true;

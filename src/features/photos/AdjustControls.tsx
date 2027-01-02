@@ -89,22 +89,53 @@ export function SliderRow({ id, label, value, min, max, step, ends, tip, keyStep
   );
 }
 
+interface CollapsibleProps {
+  title: string;
+  icon?: ReactNode;
+  tip?: string;
+  active: boolean;
+  onReset: () => void;
+  children: ReactNode;
+  testId: string;
+  /** ยังไม่เคยกดเปิด/พับเอง: เปิดไว้เลย (ไม่ระบุ = เปิดเมื่อส่วนนี้มีค่าที่ปรับไว้) */
+  startOpen?: boolean;
+  /** สรุปค่าที่ปรับไว้ — ขึ้นแทนจุดสีส้มตอนพับอยู่ */
+  summary?: string | null;
+  /** สถานะที่ต้องเห็นแม้พับอยู่ (กำลังทำ / ทำไม่สำเร็จ) */
+  status?: ReactNode;
+  /** มีเครื่องมือของส่วนนี้ค้างอยู่ในมือ: เปิดไว้เสมอ ไม่ให้เครื่องมือทำงานโดยมองไม่เห็นที่ปิด */
+  busy?: boolean;
+  /** พับ: วางเครื่องมือที่ค้างอยู่ */
+  onFold?: () => void;
+}
+
 /** หัวข้อที่พับได้ — เปิดเองเมื่อส่วนนั้นมีค่าที่ปรับไว้ จนกว่าจะเคยกดเปิด/พับเอง แล้วใช้ตามนั้นกับทุกรูป */
-function Collapsible({ title, tip, active, onReset, children, testId }: { title: string; tip?: string; active: boolean; onReset: () => void; children: ReactNode; testId: string }) {
+export function Collapsible({ title, icon, tip, active, onReset, children, testId, startOpen, summary, status, busy = false, onFold }: CollapsibleProps) {
   const [choice, setChoice] = useRemembered<'auto' | 'open' | 'closed'>(`section.${testId}`, 'auto');
-  const [auto] = useState(active);
-  const open = choice === 'auto' ? auto : choice === 'open';
+  const [auto] = useState(startOpen ?? active);
+  const open = busy || (choice === 'auto' ? auto : choice === 'open');
   const toggle = (
     <button
       type="button"
       aria-expanded={open}
-      onClick={() => setChoice(open ? 'closed' : 'open')}
-      className="flex min-h-10 flex-1 items-center gap-1.5 rounded-xl px-3 text-left text-sm font-semibold text-ink"
+      onClick={() => {
+        setChoice(open ? 'closed' : 'open');
+        if (open) onFold?.();
+      }}
+      className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl px-3 text-left text-sm font-semibold text-ink"
       data-testid={`${testId}-toggle`}
     >
-      <ChevronDown className={cn('size-4 text-muted transition-transform', !open && '-rotate-90')} aria-hidden />
-      {title}
-      {active && <span className="size-1.5 rounded-full bg-action" aria-label="มีค่าที่ปรับไว้" />}
+      <ChevronDown className={cn('size-4 shrink-0 text-muted transition-transform', !open && '-rotate-90')} aria-hidden />
+      {icon}
+      <span className="shrink-0">{title}</span>
+      {status}
+      {!open && summary ? (
+        <span className="ml-auto truncate pl-1 text-[12.5px] font-normal text-muted tabular-nums" title={summary} data-testid={`${testId}-summary`}>
+          {summary}
+        </span>
+      ) : (
+        active && <span className="size-1.5 shrink-0 rounded-full bg-action" aria-label="มีค่าที่ปรับไว้" />
+      )}
     </button>
   );
   return (
@@ -118,12 +149,16 @@ function Collapsible({ title, tip, active, onReset, children, testId }: { title:
           toggle
         )}
         {active && (
-          <button type="button" onClick={onReset} className="rounded-md px-1.5 py-1 text-[12.5px] font-semibold text-action hover:bg-sunken" data-testid={`${testId}-reset`}>
+          <button type="button" onClick={onReset} className="shrink-0 rounded-md px-1.5 py-1 text-[12.5px] font-semibold text-action hover:bg-sunken" data-testid={`${testId}-reset`}>
             รีเซ็ต
           </button>
         )}
       </div>
-      {open && <div className="space-y-3 border-t border-line px-3 pt-3 pb-3.5">{children}</div>}
+      {open && (
+        <div className="space-y-3 border-t border-line px-3 pt-3 pb-3.5" data-testid={`${testId}-panel`}>
+          {children}
+        </div>
+      )}
     </section>
   );
 }

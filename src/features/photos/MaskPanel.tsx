@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Blend, Brush, CircleDashed, CloudSun, Download, Eraser, Eye, Palette, PersonStanding, RotateCcw, ScanFace, Shirt, Sparkle, Sun, Trash2, TriangleAlert, Undo2 } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Blend, Brush, CircleDashed, CloudSun, Download, Eraser, Eye, Hand, Palette, PersonStanding, Plus, RotateCcw, ScanFace, Shirt, Smile, Sparkle, Sun, SunMedium, Trash2, TriangleAlert, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
 import { Switch } from '@/components/ui/Form';
@@ -8,7 +8,7 @@ import { MOD_KEY, isMac } from '@/lib/platform';
 import { formatCount, newRequestId } from '@/lib/format';
 import type { EditMask, FaceBox, PersonPart } from '@/lib/ipc/types';
 import { NEUTRAL, isNeutral, type Adjust } from './adjust';
-import { SliderRow } from './AdjustControls';
+import { Collapsible, SliderRow } from './AdjustControls';
 import { BRUSH_DEFAULTS, BRUSH_SIZE, type BrushSettings, type Brushing } from './brushes';
 import { PART_LABELS, maskName } from './editSummary';
 import { MAX_MASKS } from './masks';
@@ -16,6 +16,8 @@ import { COLOR, LIGHT, PRESENCE, SliderGroup, WHITE_BALANCE } from './SliderGrou
 import { FillModelsInstall } from './FillModelsInstall';
 import type { GradientTool } from './GradientOverlay';
 import { RADIAL_FEATHER } from './gradients';
+import { ToolGrid, ToolTile } from './ToolTile';
+import { HairIcon } from './toolIcons';
 import { missingFor, partsReady, skyReady, type SubjectMapState } from './useSubjectMap';
 
 // แถบของการปรับเฉพาะส่วน: เฉพาะค่าที่มีความหมายกับบริเวณเล็ก ๆ (จุดขาว/ดำ ความสด เส้นโค้ง ฯลฯ ปรับที่ทั้งภาพ)
@@ -31,6 +33,7 @@ const LOOKS: { label: string; adjust: Partial<Adjust> }[] = [
 
 /** ส่วนของคนที่เลือกได้ (Select People ของ Lightroom — DECISIONS ข้อ 43) */
 const PARTS: PersonPart[] = ['hair', 'faceSkin', 'bodySkin', 'clothes'];
+const PART_ICONS: Record<PersonPart, ReactNode> = { hair: <HairIcon />, faceSkin: <Smile />, bodySkin: <Hand />, clothes: <Shirt /> };
 
 interface MaskPanelProps {
   masks: EditMask[];
@@ -172,123 +175,133 @@ export function MaskPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantSubject, subjectState]);
 
+  const full = masks.length >= MAX_MASKS;
+  // เลือกบริเวณอยู่ = กำลังปรับบริเวณนั้น: เก็บตารางไว้หลังปุ่ม "เพิ่มบริเวณ" ให้แถบปรับขึ้นมาอยู่ใกล้มือ
+  const [adding, setAdding] = useState(false);
+  const waiting = gradientTool !== null || wantSubject || wantSky || wantPart !== null;
+  const showTools = !current || adding || waiting;
+  const start = (act: () => void) => {
+    setWantSubject(false);
+    setWantSky(false);
+    setWantPart(null);
+    onGradientTool(null);
+    act();
+  };
+  const made = (act: () => void) =>
+    start(() => {
+      setAdding(false);
+      act();
+    });
+  const noSubject = !subject.status || subjectState === 'unsupported';
+
   return (
-    <div className="space-y-4" data-testid="mask-panel">
-      <section className="space-y-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-          <ScanFace className="size-4 text-muted" aria-hidden /> ปรับเฉพาะส่วน
-        </h3>
-        <Button
-          size="sm"
-          icon={<ScanFace className="size-4" aria-hidden />}
-          onClick={addFaces}
-          disabled={faces.length === 0 || masks.length >= MAX_MASKS}
-          title={faces.length === 0 ? 'ยังไม่มีใบหน้าในรูปนี้' : 'ปรับเฉพาะหน้าและผิว เสื้อผ้าและฉากหลังไม่เปลี่ยน'}
-          className="w-full"
-          data-testid="mask-add-faces"
-        >
-          ใบหน้าและผิว{faces.length > 0 ? ` (${formatCount(faces.length)} คน)` : ''}
-        </Button>
-        <div className="grid grid-cols-3 gap-1.5">
-          <Button
-            size="sm"
-            variant={gradientTool === 'linear' ? 'primary' : undefined}
-            icon={<Blend className="size-4" aria-hidden />}
-            onClick={() => onGradientTool(gradientTool === 'linear' ? null : 'linear')}
-            disabled={masks.length >= MAX_MASKS}
-            aria-pressed={gradientTool === 'linear'}
-            data-testid="mask-add-linear"
-          >
-            ไล่ระดับ
-          </Button>
-          <Button
-            size="sm"
-            variant={gradientTool === 'radial' ? 'primary' : undefined}
-            icon={<CircleDashed className="size-4" aria-hidden />}
-            onClick={() => onGradientTool(gradientTool === 'radial' ? null : 'radial')}
-            disabled={masks.length >= MAX_MASKS}
-            aria-pressed={gradientTool === 'radial'}
-            data-testid="mask-add-radial"
-          >
-            วงกลม
-          </Button>
-          <Button size="sm" icon={<Brush className="size-4" aria-hidden />} onClick={addBrush} disabled={masks.length >= MAX_MASKS} data-testid="mask-add-brush">
-            แปรง
-          </Button>
-        </div>
-        {/* บอกวิธีเฉพาะตอนถือเครื่องมืออยู่ */}
-        {gradientTool && (
-          <p className="text-[12.5px] text-muted" data-testid="gradient-hint">
-            {gradientTool === 'linear' ? 'ลากบนภาพจากตรงที่ปรับเต็มที่ไปตรงที่ไม่ปรับ · Esc เลิก' : 'ลากบนภาพจากกลางวงออกไป · Esc เลิก'}
-          </p>
-        )}
-        <Button
-          size="sm"
-          icon={<PersonStanding className="size-4" aria-hidden />}
-          onClick={() => (subjectState === 'ready' ? addSubject() : setWantSubject(true))}
-          disabled={masks.length >= MAX_MASKS || subjectState === 'unsupported' || !subject.status}
-          title="เลือกทุกคนในรูปให้เอง ฉากหลังไม่โดน"
-          className="w-full"
-          data-testid="mask-add-subject"
-        >
-          ตัวคน (AI)
-        </Button>
-        {subjectState === 'unsupported' && <p className="text-[12.5px] text-muted">{subject.status?.reason}</p>}
-        {wantSubject && subjectState !== 'ready' && subjectState !== 'unsupported' && (
-          <SubjectInstall subject={subject} onCancel={() => setWantSubject(false)} />
-        )}
-        <Button
-          size="sm"
-          icon={<CloudSun className="size-4" aria-hidden />}
-          variant={wantSky ? 'primary' : undefined}
-          onClick={() => (skyOk ? addSky() : setWantSky(true))}
-          disabled={masks.length >= MAX_MASKS || !!skyUnsupported || !subject.status}
-          title="เลือกท้องฟ้าให้เอง คนที่ยืนบังฟ้าไม่โดน"
-          className="w-full"
-          data-testid="mask-add-sky"
-        >
-          ท้องฟ้า (AI)
-        </Button>
-        {/* ตัวแยกตัวคนใช้ไม่ได้: เหตุขึ้นใต้ปุ่ม "ตัวคน (AI)" แล้ว ไม่ซ้ำ */}
-        {skyUnsupported && subjectState !== 'unsupported' && (
-          <p className="text-[12.5px] text-muted" data-testid="sky-unsupported">
-            {skyUnsupported.reason}
-          </p>
-        )}
-        {wantSky && !skyOk && !skyUnsupported && (
-          <FillModelsInstall
-            subject={subject}
-            kind="sky"
-            onCancel={() => setWantSky(false)}
-            title="ท้องฟ้าต้องดาวน์โหลดก่อน (ครั้งเดียว)"
-            after="เสร็จแล้วแอปเพิ่ม Mask ท้องฟ้าให้เอง"
-            testId="sky"
-          />
-        )}
-        <div className="space-y-1.5 pt-1" data-testid="mask-parts">
-          <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-            <Shirt className="size-4 text-muted" aria-hidden /> ส่วนของคน (AI)
-          </p>
-          <div className="grid grid-cols-2 gap-1.5">
+    <Collapsible
+      title="ปรับเฉพาะบริเวณ"
+      icon={<SunMedium className="size-4 shrink-0 text-muted" aria-hidden />}
+      tip="แสงและสีเปลี่ยนเฉพาะตรงที่เลือก ที่อื่นไม่เปลี่ยน"
+      active={masks.length > 0}
+      summary={masks.length > 0 ? `${formatCount(masks.length)} บริเวณ` : null}
+      onReset={() => {
+        onBrushing(null);
+        onGradientTool(null);
+        onSelect(null);
+        onShowArea(null);
+        onChange([]);
+      }}
+      busy={gradientTool !== null || brushing !== null}
+      onFold={() => {
+        onGradientTool(null);
+        onBrushing(null);
+        onShowArea(null);
+      }}
+      startOpen
+      testId="mask"
+    >
+      {showTools ? (
+        <>
+          <ToolGrid label="บริเวณที่จะปรับ">
+            <ToolTile
+              icon={<ScanFace />}
+              label="หน้าและผิว"
+              tip={faces.length === 0 ? 'ยังไม่มีใบหน้าในรูปนี้' : `ใบหน้าที่แอปพบ ${formatCount(faces.length)} คน เสื้อผ้าและฉากหลังไม่เปลี่ยน`}
+              disabled={faces.length === 0 || full}
+              onClick={() => made(addFaces)}
+              testId="mask-add-faces"
+            />
+            <ToolTile
+              icon={<PersonStanding />}
+              label="ตัวคน"
+              tip="AI เลือกทุกคนในรูปให้เอง ฉากหลังไม่โดน"
+              pressed={wantSubject}
+              disabled={full || noSubject}
+              onClick={() => (subjectState === 'ready' ? made(addSubject) : start(() => setWantSubject(!wantSubject)))}
+              testId="mask-add-subject"
+            />
             {PARTS.map((part) => (
-              <Button
+              <ToolTile
                 key={part}
-                size="sm"
-                variant={wantPart === part ? 'primary' : undefined}
-                onClick={() => (partsOk ? addPart(part) : setWantPart(part))}
-                disabled={masks.length >= MAX_MASKS || !!partsUnsupported || !subject.status}
-                data-testid={`mask-add-part-${part}`}
-              >
-                {PART_LABELS[part]}
-              </Button>
+                icon={PART_ICONS[part]}
+                label={PART_LABELS[part]}
+                tip={`AI เลือก${PART_LABELS[part]}ของทุกคนในรูปให้เอง`}
+                pressed={wantPart === part}
+                disabled={full || !!partsUnsupported || !subject.status}
+                onClick={() => (partsOk ? made(() => addPart(part)) : start(() => setWantPart(wantPart === part ? null : part)))}
+                testId={`mask-add-part-${part}`}
+              />
             ))}
-          </div>
-          {/* ตัวแยกตัวคนใช้ไม่ได้: เหตุขึ้นใต้ปุ่ม "ตัวคน (AI)" แล้ว ไม่ซ้ำ */}
-          {partsUnsupported && subjectState !== 'unsupported' && (
-            <p className="text-[12.5px] text-muted" data-testid="parts-unsupported">
-              {partsUnsupported.reason}
+            <ToolTile
+              icon={<CloudSun />}
+              label="ท้องฟ้า"
+              tip="AI เลือกท้องฟ้าให้เอง คนที่ยืนบังฟ้าไม่โดน"
+              pressed={wantSky}
+              disabled={full || !!skyUnsupported || !subject.status}
+              onClick={() => (skyOk ? made(addSky) : start(() => setWantSky(!wantSky)))}
+              testId="mask-add-sky"
+            />
+            <ToolTile
+              icon={<Blend />}
+              label="ไล่ระดับ"
+              tip="ค่อย ๆ จางไปทางเดียว เช่น ท้องฟ้าหรือพื้น"
+              pressed={gradientTool === 'linear'}
+              disabled={full}
+              onClick={() => start(() => onGradientTool(gradientTool === 'linear' ? null : 'linear'))}
+              testId="mask-add-linear"
+            />
+            <ToolTile
+              icon={<CircleDashed />}
+              label="วงกลม"
+              tip="ปรับในวงที่ลากเอง"
+              pressed={gradientTool === 'radial'}
+              disabled={full}
+              onClick={() => start(() => onGradientTool(gradientTool === 'radial' ? null : 'radial'))}
+              testId="mask-add-radial"
+            />
+            <ToolTile icon={<Brush />} label="แปรง" tip="ระบายตรงที่จะปรับเอง" disabled={full} onClick={() => made(addBrush)} testId="mask-add-brush" />
+          </ToolGrid>
+          {/* บอกวิธีเฉพาะตอนถือเครื่องมืออยู่ */}
+          {gradientTool && (
+            <p className="text-[12.5px] text-muted" data-testid="gradient-hint">
+              {gradientTool === 'linear' ? 'ลากบนภาพจากตรงที่ปรับเต็มที่ไปตรงที่ไม่ปรับ · Esc เลิก' : 'ลากบนภาพจากกลางวงออกไป · Esc เลิก'}
             </p>
           )}
+          {/* เหตุที่ใช้ไม่ได้: ตัวแยกตัวคนใช้ไม่ได้ = ตัวอื่นของ AI ใช้ไม่ได้ด้วยเหตุเดียวกัน บอกครั้งเดียว */}
+          {subjectState === 'unsupported' ? (
+            <p className="text-[12.5px] text-muted">{subject.status?.reason}</p>
+          ) : (
+            <>
+              {partsUnsupported && (
+                <p className="text-[12.5px] text-muted" data-testid="parts-unsupported">
+                  {partsUnsupported.reason}
+                </p>
+              )}
+              {skyUnsupported && (
+                <p className="text-[12.5px] text-muted" data-testid="sky-unsupported">
+                  {skyUnsupported.reason}
+                </p>
+              )}
+            </>
+          )}
+          {wantSubject && subjectState !== 'ready' && subjectState !== 'unsupported' && <SubjectInstall subject={subject} onCancel={() => setWantSubject(false)} />}
           {wantPart && !partsOk && !partsUnsupported && (
             <FillModelsInstall
               subject={subject}
@@ -299,8 +312,22 @@ export function MaskPanel({
               testId="parts"
             />
           )}
-        </div>
-      </section>
+          {wantSky && !skyOk && !skyUnsupported && (
+            <FillModelsInstall
+              subject={subject}
+              kind="sky"
+              onCancel={() => setWantSky(false)}
+              title="ท้องฟ้าต้องดาวน์โหลดก่อน (ครั้งเดียว)"
+              after="เสร็จแล้วแอปเพิ่ม Mask ท้องฟ้าให้เอง"
+              testId="sky"
+            />
+          )}
+        </>
+      ) : (
+        <Button size="sm" icon={<Plus className="size-4" aria-hidden />} onClick={() => setAdding(true)} disabled={full} className="w-full" data-testid="mask-add">
+          เพิ่มบริเวณ
+        </Button>
+      )}
 
       {masks.length > 0 && (
         <ul className="space-y-1.5" aria-label="บริเวณที่ปรับ">
@@ -308,7 +335,10 @@ export function MaskPanel({
             <li key={m.id} className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => onSelect(m.id === selected ? null : m.id)}
+                onClick={() => {
+                  setAdding(false);
+                  onSelect(m.id === selected ? null : m.id);
+                }}
                 aria-pressed={m.id === selected}
                 className={cn(
                   'min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors',
@@ -464,7 +494,7 @@ export function MaskPanel({
           )}
         </div>
       )}
-    </div>
+    </Collapsible>
   );
 }
 
