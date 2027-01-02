@@ -19,6 +19,16 @@ pub struct BBox {
     pub h: f64,
 }
 
+/// ใบหน้าเห็นชัดพอจะบอกได้ว่าเป็นใคร (DECISIONS ข้อ 91) — ใช้กับ alias `f` ของ faces และ `r` ของ photo_revisions
+///
+/// ตัดสินจากสิ่งที่คลังเก็บอยู่แล้ว: คะแนนของตัวตรวจต่ำเมื่อหน้าเบลอ หันไปทางอื่น หรือถูกบัง · กรอบแคบ = หันข้างจนเกือบเห็นหลังหัว ·
+/// หน้าใหญ่ (สูงตั้งแต่ 8% ของด้านยาว = คนที่เป็นตัวเอกของรูป) ใช้เกณฑ์ผ่อนกว่าและไม่ดูความแคบ · กรอบที่ผู้ใช้วาดเองไม่มีคะแนน = ชัดเสมอ
+///
+/// ใช้ตัดสินแค่ว่า "ต้องชวนให้ตั้งชื่อไหม" เท่านั้น ไม่เกี่ยวกับการจับคู่ของ AI: ใบที่ไม่ชัดแต่ AI จับคู่ได้ ยังเป็นรูปของคนนั้นเหมือนเดิม
+pub(crate) const CLEAR_FACE: &str = "(f.score IS NULL OR CASE \
+     WHEN f.bbox_h * r.height >= 0.08 * MAX(r.width, r.height) THEN f.score >= 0.65 \
+     ELSE f.score >= 0.70 AND f.score + (f.bbox_w * r.width) / (f.bbox_h * r.height) >= 1.43 END)";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FaceBox {
@@ -30,6 +40,8 @@ pub struct FaceBox {
     pub origin: String,
     pub person: Option<PersonRef>,
     pub suggestion: Option<Suggestion>,
+    /// เห็นชัดพอจะบอกได้ว่าเป็นใคร ([`CLEAR_FACE`]) — ใบที่ไม่ชัดและยังไม่มีชื่อ หน้าจอไม่ชวนให้ตั้งชื่อ
+    pub clear: bool,
     pub record_version: i64,
     /// อยู่นอกกรอบที่ตัดไว้ (รูปที่แต่งแล้ว) — ไม่วาดบนภาพ แต่ใบหน้าและชื่อยังอยู่ครบ
     pub outside_crop: bool,
@@ -57,8 +69,10 @@ pub struct FaceMutationResult {
 /// ใบหน้าที่ยังมีผลของ revision หนึ่ง พร้อมบุคคลที่ยืนยันแล้ว (ถ้ามี)
 pub fn for_revision(conn: &Connection, revision_id: &str) -> Result<Vec<FaceBox>> {
     let sql = format!(
-        "SELECT f.id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.origin, f.record_version, pe.id, pe.display_name, {PERSON_COVER_SQL}
+        "SELECT f.id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.origin, f.record_version, pe.id, pe.display_name, {PERSON_COVER_SQL},
+                {CLEAR_FACE}
          FROM faces f
+         JOIN photo_revisions r ON r.id = f.photo_revision_id
          LEFT JOIN face_assignments a ON a.face_id = f.id AND a.revoked_at IS NULL
          LEFT JOIN persons pe ON pe.id = a.person_id
          WHERE f.photo_revision_id = ?1 AND f.status = 'active' ORDER BY f.bbox_x, f.id"
@@ -74,6 +88,7 @@ pub fn for_revision(conn: &Connection, revision_id: &str) -> Result<Vec<FaceBox>
                 source_bbox: bbox,
                 origin: r.get(5)?,
                 suggestion: None,
+                clear: r.get(10)?,
                 record_version: r.get(6)?,
                 outside_crop: false,
                 person: match person_id {
@@ -320,7 +335,16 @@ pub fn create_manual(app: &App, a: CreateManualArgs) -> Result<FaceMutationResul
             None => bbox,
         };
         let (person_id, created) = resolve_person(&tx, a.person_id.as_deref(), a.new_person_name.as_deref())?;
-        let face_id = util::new_id();
+        // ทับใบที่ตัวตรวจพบไว้แล้วและยังไม่มีชื่อ (เช่นใบที่ไม่ชัด หน้าจอจึงไม่ได้แสดงกรอบ): ตั้งชื่อใบนั้น ไม่สร้างกรอบซ้อน
+        let detected = for_revision(&tx, &revision_id)?
+            .into_iter()
+            .filter(|f| f.person.is_none())
+            .map(|f| (crate::ai::iou(&f.source_bbox, &bbox), f.id))
+            .filter(|(overlap, _)| *overlap >= crate::ai::SAME_FACE_IOU)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id);
+        let drawn = detected.is_none();
+        let face_id = detected.unwrap_or_else(util::new_id);
         let op = util::new_id();
         record_operation(
             &tx,
@@ -328,11 +352,13 @@ pub fn create_manual(app: &App, a: CreateManualArgs) -> Result<FaceMutationResul
             "create_manual_face",
             serde_json::json!({ "faceId": face_id, "photoId": a.photo_id, "personId": person_id, "personName": person_name(&tx, &person_id)?, "createdPerson": created.is_some() }),
         )?;
-        tx.execute(
-            "INSERT INTO faces(id, photo_revision_id, origin, bbox_x, bbox_y, bbox_w, bbox_h, created_at)
-             VALUES (?1, ?2, 'manual', ?3, ?4, ?5, ?6, ?7)",
-            params![face_id, revision_id, bbox.x, bbox.y, bbox.w, bbox.h, util::now()],
-        )?;
+        if drawn {
+            tx.execute(
+                "INSERT INTO faces(id, photo_revision_id, origin, bbox_x, bbox_y, bbox_w, bbox_h, created_at)
+                 VALUES (?1, ?2, 'manual', ?3, ?4, ?5, ?6, ?7)",
+                params![face_id, revision_id, bbox.x, bbox.y, bbox.w, bbox.h, util::now()],
+            )?;
+        }
         assign_one(&tx, &face_id, &person_id, "user_manual", &op)?;
         remember(&tx, &a.request_id, "create_manual_face", &(op.clone(), revision_id.clone()))?;
         db::bump_decision(&tx)?;

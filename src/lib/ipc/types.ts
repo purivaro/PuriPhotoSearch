@@ -1020,6 +1020,8 @@ export interface FaceBox {
    * level: close = ใกล้เคียงมาก, check = ควรตรวจสอบ
    */
   suggestion: { person: PersonRef; level: 'close' | 'check' } | null;
+  /** เห็นชัดพอจะบอกได้ว่าเป็นใคร — ใบที่ไม่ชัด (เบลอ เกือบหันหลัง ถูกบัง) และยังไม่มีชื่อ ไม่ชวนให้ตั้งชื่อ (DECISIONS ข้อ 91) */
+  clear: boolean;
   recordVersion: number;
 }
 

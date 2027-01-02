@@ -66,6 +66,7 @@ pub struct LibrarySummary {
     pub event_count: i64,
     pub photo_count: i64,
     pub person_count: i64,
+    /// ใบหน้าที่เห็นชัดและยังไม่มีชื่อ (`faces::CLEAR_FACE`) — ตัวเลขเดียวกับหน้าตรวจสอบใบหน้า
     pub unnamed_face_count: i64,
     pub data_revision: i64,
 }
@@ -83,11 +84,16 @@ pub fn library_summary(conn: &Connection) -> Result<LibrarySummary> {
         )?,
         person_count: conn.query_row("SELECT COUNT(*) FROM persons WHERE catalog_state = 'active'", [], |r| r.get(0))?,
         unnamed_face_count: conn.query_row(
-            "SELECT COUNT(*) FROM faces f
-             JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
-             JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
-             WHERE f.status = 'active' AND e.id NOT IN (SELECT event_id FROM temp.unavailable_events)
-               AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)",
+            &format!(
+                "SELECT COUNT(*) FROM faces f
+                 JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
+                 JOIN photo_revisions r ON r.id = f.photo_revision_id
+                 JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
+                 WHERE f.status = 'active' AND e.id NOT IN (SELECT event_id FROM temp.unavailable_events)
+                   AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)
+                   AND {}",
+                crate::faces::CLEAR_FACE
+            ),
             [],
             |r| r.get(0),
         )?,
