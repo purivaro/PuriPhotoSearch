@@ -33,7 +33,7 @@ pub enum SelectionSpec {
     },
 }
 
-/// วิธีสร้างสำเนา: คัดลอกไฟล์เดิมทุกไบต์ หรือย่อเป็น JPEG (รูปที่เล็กพออยู่แล้วคัดลอกไฟล์เดิม)
+/// ความละเอียดของสำเนา
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum Resize {
@@ -41,53 +41,50 @@ pub enum Resize {
     Original,
     /// ด้านยาวไม่เกิน `px` พิกเซล
     LongEdge { px: u32 },
-    /// ขนาดไฟล์ไม่เกิน `bytes` ต่อรูป
+    /// แบบเดิมก่อนที่ความละเอียดกับขนาดไฟล์จะตั้งพร้อมกันได้ (งานที่บันทึกไว้แล้ว) = `Original` + `Sizing::max_bytes`
     MaxBytes { bytes: u64 },
 }
 
-impl Resize {
-    pub(crate) fn validate(self) -> Result<()> {
-        match self {
-            Resize::LongEdge { px } if !(320..=10_000).contains(&px) => {
-                Err(AppError::invalid("ด้านยาวต้องอยู่ระหว่าง 320 ถึง 10,000 พิกเซล"))
-            }
-            // KB/MB ฐาน 1024 ตรงกับที่ UI แสดงขนาดไฟล์
-            Resize::MaxBytes { bytes } if !(50 * 1024..=100 * 1024 * 1024).contains(&bytes) => {
-                Err(AppError::invalid("ขนาดไฟล์ต้องอยู่ระหว่าง 50 KB ถึง 100 MB"))
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// วิธีย่อของรูปนี้ หรือ None เมื่อคัดลอกไฟล์เดิมได้เลย (ไม่ได้เลือกย่อ หรือรูปเล็กพออยู่แล้ว)
-    /// `width`/`height` เป็น 0 เมื่อยังไม่รู้ขนาดภาพ: ถือว่าต้องย่อ (ตัวย่อไม่ขยายรูปที่เล็กกว่า)
-    pub(crate) fn fit_for(self, size: u64, width: u32, height: u32) -> Option<media::Fit> {
-        match self {
-            Resize::Original => None,
-            Resize::LongEdge { px } => {
-                (width == 0 || height == 0 || width.max(height) > px).then_some(media::Fit::LongEdge(px))
-            }
-            Resize::MaxBytes { bytes } => (size > bytes).then_some(media::Fit::MaxBytes(bytes)),
-        }
-    }
-}
-
-/// ขนาดและคุณภาพของสำเนา (เก็บใน `export_runs.resize` เป็น JSON ก้อนเดียวกับวิธีย่อ)
+/// ขนาดและคุณภาพของสำเนา (เก็บใน `export_runs.resize` / `shrink_runs.resize` เป็น JSON ก้อนเดียวกับความละเอียด)
+/// — ไม่เลือกอะไรเลย = คัดลอกไฟล์เดิมทุกไบต์ · รูปที่เล็กพออยู่แล้วก็คัดลอกไฟล์เดิม
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sizing {
     #[serde(flatten)]
     pub resize: Resize,
-    /// คุณภาพ JPEG ของสำเนาที่บันทึกใหม่ (None = ค่าเดิมของแอป `media::EXPORT_QUALITY`) · ไม่ใช้กับ `MaxBytes`
+    /// คุณภาพ JPEG ของสำเนาที่บันทึกใหม่ (None = ค่าเดิมของแอป `media::EXPORT_QUALITY`) · ไม่ใช้เมื่อจำกัดขนาดไฟล์
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<u8>,
+    /// ขนาดไฟล์ไม่เกินกี่ไบต์ต่อรูป ใช้คู่กับความละเอียดได้ — แอปปรับคุณภาพให้เอง (DECISIONS ข้อ 105)
+    #[serde(default, rename = "maxBytes", skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
 }
 
 impl Sizing {
-    fn validate(self) -> Result<()> {
-        self.resize.validate()?;
-        match self.quality {
-            Some(q) if !(40..=100).contains(&q) => Err(AppError::invalid("คุณภาพต้องอยู่ระหว่าง 40 ถึง 100")),
-            _ => Ok(()),
+    pub(crate) fn validate(self) -> Result<()> {
+        if self.long_edge().is_some_and(|px| !(320..=10_000).contains(&px)) {
+            return Err(AppError::invalid("ด้านยาวต้องอยู่ระหว่าง 320 ถึง 10,000 พิกเซล"));
+        }
+        // KB/MB ฐาน 1024 ตรงกับที่ UI แสดงขนาดไฟล์
+        if self.limit().is_some_and(|bytes| !(50 * 1024..=100 * 1024 * 1024).contains(&bytes)) {
+            return Err(AppError::invalid("ขนาดไฟล์ต้องอยู่ระหว่าง 50 KB ถึง 100 MB"));
+        }
+        if self.quality.is_some_and(|q| !(40..=100).contains(&q)) {
+            return Err(AppError::invalid("คุณภาพต้องอยู่ระหว่าง 40 ถึง 100"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn long_edge(self) -> Option<u32> {
+        match self.resize {
+            Resize::LongEdge { px } => Some(px),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn limit(self) -> Option<u64> {
+        match self.resize {
+            Resize::MaxBytes { bytes } => Some(bytes),
+            _ => self.max_bytes,
         }
     }
 
@@ -95,16 +92,37 @@ impl Sizing {
         self.quality.unwrap_or(media::EXPORT_QUALITY)
     }
 
+    /// วิธีบันทึกใหม่ตามที่เลือกไว้ทั้งความละเอียดและขนาดไฟล์
+    fn fit(self) -> media::Fit {
+        match (self.long_edge(), self.limit()) {
+            (edge, Some(bytes)) => media::Fit::MaxBytes { edge: edge.unwrap_or(u32::MAX), bytes },
+            (Some(px), None) => media::Fit::LongEdge(px),
+            (None, None) => media::Fit::Original,
+        }
+    }
+
+    /// วิธีย่อของรูปนี้ หรือ None เมื่อคัดลอกไฟล์เดิมได้เลย (ไม่ได้เลือกย่อ หรือรูปเล็กพออยู่แล้ว)
+    /// `width`/`height` เป็น 0 เมื่อยังไม่รู้ขนาดภาพ: ถือว่าต้องย่อ (ตัวย่อไม่ขยายรูปที่เล็กกว่า)
+    pub(crate) fn fit_for(self, size: u64, width: u32, height: u32) -> Option<media::Fit> {
+        let too_wide = self.long_edge().is_some_and(|px| width == 0 || height == 0 || width.max(height) > px);
+        let too_big = self.limit().is_some_and(|bytes| size > bytes);
+        (too_wide || too_big).then(|| self.fit())
+    }
+
     /// เลือกคุณภาพต่ำกว่าปกติ = ต้องการไฟล์เล็กลง: บันทึกใหม่ทุกรูป แม้รูปที่ไม่ต้องย่อ
     /// (คุณภาพปกติขึ้นไป: รูปที่ไม่ต้องย่อคัดลอกไฟล์เดิม บันทึกซ้ำมีแต่เสียรายละเอียด)
     fn recompress(self) -> bool {
-        !matches!(self.resize, Resize::MaxBytes { .. }) && self.jpeg_quality() < media::EXPORT_QUALITY
+        self.limit().is_none() && self.jpeg_quality() < media::EXPORT_QUALITY
     }
 
     /// วิธีเขียนสำเนาของรูปนี้ (None = คัดลอกไฟล์เดิมทุกไบต์) — `reencode`: ใส่ลายน้ำ แต่งแล้ว หรือ RAW ต้องบันทึกใหม่เสมอ
+    /// (ขนาดไฟล์ที่จำกัดไว้ใช้กับไฟล์ที่บันทึกใหม่ด้วย แม้ต้นฉบับจะเล็กกว่านั้นอยู่แล้ว)
     /// ใช้ทั้งตอนวางแผนและตอนทำ นามสกุลที่วางแผนไว้จึงตรงกับไฟล์ที่เขียน
     fn fit_with(self, reencode: bool, size: u64, width: u32, height: u32) -> Option<media::Fit> {
-        self.resize.fit_for(size, width, height).or((reencode || self.recompress()).then_some(media::Fit::Original))
+        self.fit_for(size, width, height).or((reencode || self.recompress()).then(|| match self.fit() {
+            media::Fit::LongEdge(_) => media::Fit::Original,
+            fit => fit,
+        }))
     }
 }
 
@@ -129,21 +147,21 @@ fn jpeg_name(filename: &str) -> String {
     }
 }
 
-/// ขนาดไฟล์โดยประมาณของสำเนา: ย่อด้านยาวคิดจากจำนวนพิกเซลของสำเนา × ไบต์ต่อพิกเซลของ JPEG คุณภาพ 90
-/// (ไม่เกินขนาดต้นฉบับ) · โหมดขนาดไฟล์ใช้เพดานที่ตั้งไว้
-pub(crate) fn estimate_bytes(fit: Option<media::Fit>, size: u64, width: u32, height: u32) -> u64 {
-    let px = match fit {
+/// ขนาดไฟล์โดยประมาณของสำเนา: จำนวนพิกเซลของสำเนา × ไบต์ต่อพิกเซลของ JPEG ที่คุณภาพนั้น (ไม่เกินขนาดต้นฉบับ
+/// และไม่เกินขนาดที่จำกัดไว้)
+pub(crate) fn estimate_bytes(fit: Option<media::Fit>, quality: u8, size: u64, width: u32, height: u32) -> u64 {
+    let (px, quality, limit) = match fit {
         None => return size,
-        Some(media::Fit::MaxBytes(max)) => return max,
-        Some(media::Fit::LongEdge(px)) => px,
-        Some(media::Fit::Original) => u32::MAX,
+        Some(media::Fit::MaxBytes { edge, bytes }) => (edge, media::LIMIT_QUALITY_MAX, size.min(bytes)),
+        Some(media::Fit::LongEdge(px)) => (px, quality, size),
+        Some(media::Fit::Original) => (u32::MAX, quality, size),
     };
     if width == 0 || height == 0 {
-        return size;
+        return limit;
     }
     let scale = (px as f64 / width.max(height) as f64).min(1.0);
     let pixels = width as f64 * height as f64 * scale * scale;
-    ((pixels * media::BYTES_PER_PIXEL_GUESS) as u64).min(size)
+    ((pixels * media::BYTES_PER_PIXEL_GUESS * quality_ratio(quality)) as u64).min(limit)
 }
 
 /// ขนาดไฟล์เทียบกับคุณภาพ 90 (ค่าที่ `BYTES_PER_PIXEL_GUESS` วัดไว้) — วัดจากรูปงานจริง 20 รูปที่ด้านยาว 2048 px
@@ -723,18 +741,10 @@ pub(crate) fn plan(
                 if edited {
                     edited_photos.insert(photo_id.clone());
                 }
-                let quality = if matches!(fit, Some(media::Fit::MaxBytes(_))) {
-                    1.0
-                } else {
-                    quality_ratio(sizing.jpeg_quality())
-                };
-                bytes += match fit {
-                    Some(_) => (estimate_bytes(fit, size, width, height) as f64 * quality) as u64,
-                    None => size,
-                };
+                bytes += estimate_bytes(fit, sizing.jpeg_quality(), size, width, height);
                 source_bytes += size;
                 copied += fit.is_none() as usize;
-                resized += sizing.resize.fit_for(size, width, height).is_some() as usize;
+                resized += sizing.fit_for(size, width, height).is_some() as usize;
                 if name != wanted {
                     renamed += 1;
                 }
@@ -885,12 +895,13 @@ pub fn start(app: &App, plan_id: &str, request_id: &str) -> Result<JobSnapshot> 
         if let Some(w) = &plan.watermark {
             w.validate(&tx)?;
         }
-        let mut title = match (plan.sizing.resize != Resize::Original, plan.watermark.is_some()) {
-            (false, false) => format!("ส่งออกสำเนา {planned} รูป"),
-            (true, false) => format!("ส่งออกสำเนาแบบย่อขนาด {planned} รูป"),
-            (false, true) => format!("ส่งออกสำเนาใส่ลายน้ำ {planned} รูป"),
-            (true, true) => format!("ส่งออกสำเนาแบบย่อขนาดและใส่ลายน้ำ {planned} รูป"),
-        };
+        let mut title =
+            match (plan.sizing.long_edge().is_some() || plan.sizing.limit().is_some(), plan.watermark.is_some()) {
+                (false, false) => format!("ส่งออกสำเนา {planned} รูป"),
+                (true, false) => format!("ส่งออกสำเนาแบบย่อขนาด {planned} รูป"),
+                (false, true) => format!("ส่งออกสำเนาใส่ลายน้ำ {planned} รูป"),
+                (true, true) => format!("ส่งออกสำเนาแบบย่อขนาดและใส่ลายน้ำ {planned} รูป"),
+            };
         if let Some(target) = &plan.event {
             title = format!("ส่งออกเป็นกิจกรรม “{}” {planned} รูป", target.title);
         }

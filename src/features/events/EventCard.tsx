@@ -153,6 +153,15 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
             className="transition-transform duration-300 group-hover:scale-[1.02]"
           />
           {!event.sourceAvailable ? <SourceMissingBadge offline={event.sourceOffline} /> : hasMissingPhotos(event) && <PhotosMissingBadge />}
+          {event.rawOnly && (
+            <span
+              title="มีแต่ไฟล์ RAW จากกล้อง"
+              data-testid="event-card-raw"
+              className="absolute right-2 bottom-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white"
+            >
+              RAW
+            </span>
+          )}
         </div>
         <div className="px-4 pt-3 pb-3.5">
           <div className="flex items-start justify-between gap-2">

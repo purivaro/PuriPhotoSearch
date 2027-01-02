@@ -11,7 +11,7 @@ import type { ExportFolder, ExportNaming, ExportPlan, ExportSizing, Id, Selectio
 import { useSettings } from '@/stores/settings';
 import { FolderPicker, NamingPicker } from './OutputPickers';
 import { PlanNotices, PlanSamples, PlanTotal, isWaiting } from './PlanParts';
-import { ResizePicker, type ResizeHints } from './ResizePicker';
+import { LIMIT_HINT, ResizePicker, type ResizeHints } from './ResizePicker';
 import { toFolder, toNaming } from './outputChoice';
 import { EXPORT_OPTIONS, toResize } from './resizeChoice';
 import { useExportRun } from './useExportRun';
@@ -42,7 +42,7 @@ type ExportDialogProps = ExportDialogBase & ({ selection: SelectionSpec; people?
 const WATERMARK_HINTS: ResizeHints = {
   original: 'ขนาดภาพเท่าต้นฉบับ บันทึกใหม่เป็น JPEG เพื่อใส่ลายน้ำ',
   long_edge: 'ย่อเฉพาะรูปที่ใหญ่กว่านี้ รูปที่เล็กกว่าคงขนาดเดิม',
-  max: 'แอปเลือกความละเอียดและคุณภาพที่ดีที่สุดที่ไฟล์ยังไม่เกินขนาดนี้ให้เอง',
+  limit: LIMIT_HINT,
 };
 
 interface ExportOptions {
@@ -63,7 +63,6 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
   const setChoice = useSettings((s) => s.setExportResize);
   const parsed = toResize(choice);
   const resize = 'resize' in parsed ? parsed.resize : null;
-  const resizeError = 'error' in parsed ? parsed.error : null;
   const watermarkChoice = useSettings((s) => s.exportWatermark);
   const setWatermarkChoice = useSettings((s) => s.setExportWatermark);
   const watermarks = useWatermarks();
@@ -149,7 +148,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
     const outdated = preview.isPending || planKey !== optionsKey;
     const recheck = options && (() => preview.mutate({ destination: plan.destination, ...options }));
     const sizeNotes =
-      plan.plannedOutputCount === 0 || (plan.resize.mode === 'original' && !plan.watermark && plan.resize.quality === undefined)
+      plan.plannedOutputCount === 0 || (plan.resize.mode === 'original' && !plan.watermark && plan.resize.quality === undefined && plan.resize.maxBytes === undefined)
         ? []
         : [
             plan.watermark && 'ใส่ลายน้ำทุกสำเนา',
@@ -185,7 +184,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
         <NamingPicker value={namingChoice} onChange={setNamingChoice} error={namingError}>
           <PlanSamples plan={plan} outdated={outdated} />
         </NamingPicker>
-        <ResizePicker value={choice} onChange={setChoice} error={resizeError} className="rounded-xl border border-line px-4 py-3" {...pickerOptions} />
+        <ResizePicker value={choice} onChange={setChoice} problem={'error' in parsed ? parsed : null} className="rounded-xl border border-line px-4 py-3" {...pickerOptions} />
         <WatermarkRow choice={watermarkChoice} onChange={setWatermarkChoice} error={watermarkError} previewPhotoId={previewPhotoId} />
         {plan.folders.length > 0 && <PlanFolders plan={plan} inEvent={Boolean(people?.eventId)} />}
         {sizeNotes.length > 0 && !outdated && (
@@ -234,7 +233,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
             ? `แอปจะสร้างโฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล แล้วใส่ทุกรูปของคนนั้น${people.eventId ? 'ในกิจกรรมนี้ (อยู่ในโฟลเดอร์ชื่อกิจกรรม)' : ''} — ${formatCount(people.personIds.length)} คน รวม ${formatCount(count)} สำเนา${people.personIds.length > 1 ? ' (รูปที่มีหลายคนที่เลือกมีสำเนาในโฟลเดอร์ของทุกคน)' : ''} เลือกขนาดและโฟลเดอร์ปลายทาง แล้วตรวจแผนก่อนเริ่ม`
             : `เลือกขนาดและโฟลเดอร์ที่จะวางสำเนาของ ${formatCount(count)} รูปที่เลือก แอปจะแสดงแผนให้ตรวจก่อนเริ่ม`}
         </p>
-        <ResizePicker value={choice} onChange={setChoice} error={resizeError} className="rounded-xl border border-line px-4 py-3" {...pickerOptions} />
+        <ResizePicker value={choice} onChange={setChoice} problem={'error' in parsed ? parsed : null} className="rounded-xl border border-line px-4 py-3" {...pickerOptions} />
         <WatermarkRow choice={watermarkChoice} onChange={setWatermarkChoice} error={watermarkError} previewPhotoId={previewPhotoId} />
         {preview.isError && (
           <InlineNotice tone="danger" icon={<CircleAlert aria-hidden />}>

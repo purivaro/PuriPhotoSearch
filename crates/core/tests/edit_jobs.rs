@@ -261,7 +261,7 @@ fn a_folder_moves_between_events_and_edit_jobs_with_everything_it_has() {
     assert_eq!(lib.call("get_event", json!({ "eventId": id }))["kind"], "event", "มีรหัสที่ไม่พบ = ไม่เปลี่ยนเลย");
 }
 
-/// โฟลเดอร์ RAW ที่เคยเพิ่มเป็นกิจกรรม: หน้ากิจกรรมเสนอให้ย้าย — มี JPEG ปนอยู่ หรือเป็นงานแต่งภาพแล้ว ไม่เสนอ
+/// โฟลเดอร์ที่มีแต่ไฟล์ RAW ติดป้ายทั้งตอนเป็นกิจกรรมและงานแต่งภาพ — มี JPEG ปนอยู่ไม่ติด
 #[test]
 fn an_event_with_only_raw_files_is_marked() {
     let lib = Lib::new();
@@ -272,7 +272,7 @@ fn an_event_with_only_raw_files_is_marked() {
     let raw_only = || lib.call("get_event", json!({ "eventId": id }))["rawOnly"].as_bool().unwrap();
     assert!(raw_only());
     lib.call("set_event_kind", json!({ "eventIds": [id], "kind": "edit" }));
-    assert!(!raw_only());
+    assert!(raw_only(), "เป็นงานแต่งภาพแล้วยังติดป้าย");
     lib.call("set_event_kind", json!({ "eventIds": [id], "kind": "event" }));
     write_jpeg(&raw.join("IMG_0001.jpg"), 40);
     lib.call("rescan_event", json!({ "eventId": id, "requestId": new_id() }));

@@ -192,7 +192,7 @@ function ExportForm({ jobId, suggestion, onClose }: { jobId: Id; suggestion: Eve
         <ResizePicker
           value={settings.resize}
           onChange={(value) => setSettings({ ...settings, resize: value })}
-          error={'error' in resize ? resize.error : null}
+          problem={'error' in resize ? resize : null}
           className="rounded-xl border border-line px-4 py-3"
         />
 

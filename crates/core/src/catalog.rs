@@ -162,7 +162,7 @@ pub struct EventSummary {
     pub output_event_id: Option<String>,
     /// ของงานแต่งภาพ: แต่งไปแล้วกี่รูป (0 สำหรับกิจกรรม — ไม่นับ เพราะรายการกิจกรรมไม่ได้แสดง)
     pub edited_photo_count: i64,
-    /// กิจกรรมที่มีแต่ไฟล์ RAW: น่าจะเป็นงานแต่งภาพ (หน้าจอเสนอให้ย้าย)
+    /// มีแต่ไฟล์ RAW: การ์ดติดป้าย RAW และหน้ากิจกรรมเสนอให้ย้ายไปเป็นงานแต่งภาพ
     pub raw_only: bool,
     pub title: String,
     pub event_date: Option<String>,
@@ -266,7 +266,7 @@ fn event_select(archived: bool) -> String {
            (SELECT o.id FROM events o WHERE o.id = e.output_event_id AND o.catalog_state = 'active'),
            CASE WHEN e.kind = 'edit' THEN (SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
               JOIN photo_edits x ON x.photo_id = p.id WHERE ep.event_id = e.id AND p.catalog_state = 'active') ELSE 0 END,
-           e.kind = 'event' AND EXISTS(SELECT 1 FROM event_source_bindings b WHERE b.event_id = e.id AND b.include_raw = 1)
+           EXISTS(SELECT 1 FROM event_source_bindings b WHERE b.event_id = e.id AND b.include_raw = 1)
              AND EXISTS(SELECT 1 FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
                         WHERE ep.event_id = e.id AND p.catalog_state = 'active')
              AND NOT EXISTS(SELECT 1 FROM event_photos ep JOIN photos p ON p.id = ep.photo_id

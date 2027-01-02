@@ -418,7 +418,7 @@ enum Command {
     },
     PreviewShrink {
         selection: export::SelectionSpec,
-        resize: export::Resize,
+        resize: export::Sizing,
     },
     #[serde(rename_all = "camelCase")]
     StartShrink {
