@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Aperture, ArrowLeft, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Flag, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, Thermometer, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
+import { Aperture, ArrowLeft, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeftRight, Eye, Flag, Minus, Palette, Pipette, Plus, Redo2, RotateCcw, RotateCw, Ruler, ScanFace, Sparkle, Sparkles, Sun, Thermometer, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
 import { useHistoryGuard } from '@/app/navigation';
 import { Button, IconButton } from '@/components/ui/Button';
 import { InlineNotice, Spinner } from '@/components/ui/Feedback';
@@ -18,6 +18,8 @@ import { ColorGradingPanel, DenoisePanel, HistogramView, HslPanel, LevelsPanel, 
 import { BarButton } from './BarButton';
 import { BrushOverlay } from './BrushOverlay';
 import { BRUSH_DEFAULTS, BRUSH_SIZE, canAddStroke, resizeBrush, type BrushSettings, type Brushing } from './brushes';
+import { CompareSlider } from './CompareSlider';
+import { hiddenRight, seenPart } from './compareLine';
 import { EditPresets } from './EditPresets';
 import { GradientOverlay, type GradientTool } from './GradientOverlay';
 import { isGradient, mapper, type GradientArea } from './gradients';
@@ -32,6 +34,7 @@ import { flagForKey } from './PhotoFlags';
 import { RetouchPanel } from './RetouchPanel';
 import { bodyAmount, retouchIsActive } from './retouch';
 import { COLOR, LIGHT, PRESENCE, SliderGroup, WHITE_BALANCE } from './SliderGroup';
+import { useBeforeImage } from './useBeforeImage';
 import { useEditHistory, type EditHistoryState } from './useEditHistory';
 import { useEditorZoom } from './useEditorZoom';
 import { useFullView } from './useFullView';
@@ -263,6 +266,8 @@ export function PhotoEditor({
     setSuggestedFor(frameKey);
   }
   const [before, setBefore] = useState(false);
+  // เส้นเทียบก่อน–หลัง (DECISIONS ข้อ 94): เปิดค้างไว้ข้ามรูป และจำตำแหน่งเส้น
+  const [comparing, setComparing] = useRemembered('editor.compare', false);
   const [hist, setHist] = useState<Histogram | null>(null);
   // หลอดดูดสี: คลิกจุดที่ควรเป็นสีขาว/เทา เพื่อตั้งอุณหภูมิสีและโทนสี
   const [picking, setPicking] = useState(false);
@@ -839,7 +844,9 @@ export function PhotoEditor({
           leveling={leveling}
           onLevel={level}
           before={before}
-          onBefore={isNeutral(settings.adjust) && !retouchIsActive(settings.retouch) && !settings.masks?.length && !removals.length ? null : setBefore}
+          onBefore={lightAtStart && !retouchIsActive(settings.retouch) && !settings.masks?.length && !removals.length ? null : setBefore}
+          comparing={comparing}
+          onComparing={setComparing}
           fullSize={out}
           faces={faces}
           onCrop={(next) => setSettings((s) => ({ ...s, crop: next }))}
@@ -1249,6 +1256,9 @@ interface EditCanvasProps {
   before: boolean;
   /** กดค้างดูก่อนปรับ (ปุ่มใต้ภาพ หรือ \ ค้าง) · null = ยังไม่ได้ปรับอะไร */
   onBefore: ((holding: boolean) => void) | null;
+  /** เปิดเส้นเทียบก่อน–หลังไว้ (ไม่มีเส้นเมื่อยังไม่ได้ปรับอะไร ตอนตัดและหมุน และตอนใช้เครื่องมือบนภาพ) */
+  comparing: boolean;
+  onComparing: (on: boolean) => void;
   /** ขนาดเต็มของภาพที่จะบันทึก (พิกเซล) */
   fullSize: { w: number; h: number };
   faces: { face: PhotoDetails['faces'][number]; box: UnitRect; cut: boolean }[];
@@ -1307,6 +1317,8 @@ function EditCanvas({
   onLevel,
   before,
   onBefore,
+  comparing,
+  onComparing,
   fullSize,
   faces,
   onCrop,
@@ -1466,8 +1478,45 @@ function EditCanvas({
     el.getContext('2d')?.putImageData(new ImageData(sharp.image.pixels, sharp.image.width, sharp.image.height), 0, 0);
   }, [sharp.image]);
 
-  const keys = useRef({ zoom, onBefore });
-  keys.current = { zoom, onBefore };
+  // เส้นเทียบก่อน–หลัง: ภาพก่อนปรับซ้อนบนภาพที่แต่ง เห็นเฉพาะทางซ้ายของเส้น · ภาพก่อนปรับขึ้นกับการตัด/หมุนเท่านั้น
+  const [compareAt, setCompareAt] = useRemembered('editor.compareAt', 0.5, (v) => v >= 0 && v <= 1);
+  // ใช้เครื่องมือบนภาพอยู่ (แปรง ลบ วาดไล่ระดับ หลอดดูดสี) ไม่มีเส้น: เส้นจะขวางการลาก และสิ่งที่ระบายทางซ้ายจะมองไม่เห็น
+  const canCompare = onBefore !== null && mode !== 'crop' && !toolActive && overlay === null;
+  const split = comparing && canCompare && !before && state === 'ready' && boxW > 0;
+  const plain = useMemo<EditSettings>(
+    () => ({ ...IDENTITY, rotate: settings.rotate, straighten: settings.straighten, crop: settings.crop, fromRaw: settings.fromRaw }),
+    [settings.rotate, settings.straighten, settings.crop, settings.fromRaw],
+  );
+  const beforeW = Math.max(1, Math.round(boxW * scale));
+  const beforeH = Math.max(1, Math.round(boxH * scale));
+  const plainRequest = useMemo<PreviewRequest | null>(
+    () => (split ? { photoId, source: sourceKind, settings: plain, width: beforeW, height: beforeH, view: plain.crop ?? FULL, whole: true, adjust: false, show: null } : null),
+    [split, photoId, sourceKind, plain, beforeW, beforeH],
+  );
+  const plainDrawn = useBeforeImage(plainRequest);
+  // ภาพของการตัด/หมุนเดิมไม่ใช้ · แค่ขยาย/ย่อใช้ไปก่อนได้ (กล่องยืดให้พอดี)
+  const plainImage = split && plainDrawn && plainDrawn.req.settings === plain && plainDrawn.req.source === sourceKind ? plainDrawn.image : null;
+  const plainSharp = useFullView({
+    photoId,
+    sourceKind,
+    settings: plain,
+    before: true,
+    token: 0,
+    part: split && coarse ? { x: seen.x, y: seen.y, w: seen.right - seen.x, h: seen.bottom - seen.y } : null,
+    full: fullSize,
+  });
+  const plainCanvas = useRef<HTMLCanvasElement>(null);
+  const plainSharpCanvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => paint(plainCanvas.current, plainImage), [plainImage]);
+  useLayoutEffect(() => {
+    const image = plainImage && plainSharp.image;
+    paint(plainSharpCanvas.current, image ? new ImageData(image.pixels, image.width, image.height) : null);
+  }, [plainImage, plainSharp.image]);
+  const box = { x: boxX, y: boxY, w: boxW, h: boxH };
+  const visible = seenPart(box, size);
+
+  const keys = useRef({ zoom, onBefore, compare: () => {} });
+  keys.current = { zoom, onBefore, compare: () => canCompare && onComparing(!comparing) };
   useEffect(() => {
     const release = () => keys.current.onBefore?.(false);
     const onKey = (event: KeyboardEvent) => {
@@ -1481,6 +1530,7 @@ function EditCanvas({
       else if (command) return;
       else if (event.code === 'Backslash') hold?.(true);
       else if (isKey(event, 'z') && !event.shiftKey) z.toggleActual();
+      else if (isKey(event, 'y') && !event.repeat) keys.current.compare();
       else if (event.key !== ' ' || !z.holdSpace(true)) return;
       event.preventDefault();
     };
@@ -1580,6 +1630,23 @@ function EditCanvas({
                 }}
                 data-testid="editor-sharp"
               />
+            )}
+            {plainImage && (
+              <div aria-hidden className="pointer-events-none absolute inset-0" style={{ clipPath: `inset(0 ${hiddenRight(box, visible, compareAt) * 100}% 0 0)` }} data-testid="editor-compare-before">
+                <canvas ref={plainCanvas} className="absolute inset-0 size-full" />
+                {plainSharp.image && (
+                  <canvas
+                    ref={plainSharpCanvas}
+                    className="absolute"
+                    style={{
+                      left: pct(plainSharp.image.x / plainSharp.image.fullWidth),
+                      top: pct(plainSharp.image.y / plainSharp.image.fullHeight),
+                      width: pct(plainSharp.image.width / plainSharp.image.fullWidth),
+                      height: pct(plainSharp.image.height / plainSharp.image.fullHeight),
+                    }}
+                  />
+                )}
+              </div>
             )}
             {picking && mode !== 'crop' && (
               <button
@@ -1799,6 +1866,7 @@ function EditCanvas({
             )}
           </div>
         )}
+        {plainImage && <CompareSlider seen={visible} at={compareAt} onMove={setCompareAt} />}
         {mode === 'crop' && leveling && state === 'ready' && (
           <p className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white">
             ลากตามเส้นที่ควรตรง (ขอบฟ้า ขอบอาคาร เสา) แล้วปล่อย · Esc ยกเลิก
@@ -1834,7 +1902,7 @@ function EditCanvas({
         {/* กด Space ค้าง: ชั้นนี้รับการลากแทนเครื่องมือ (เหตุการณ์ขึ้นไปที่พื้นที่ภาพ) */}
         {zoom.space && <div aria-hidden className={cn('absolute inset-0 z-40', zoom.panning ? 'cursor-grabbing' : 'cursor-grab')} data-testid="editor-pan" />}
       </div>
-      <CanvasBar zoom={mode === 'crop' ? null : zoom} ready={state === 'ready'} before={before} onBefore={onBefore} drawing={sharp.drawing} problem={sharp.problem} />
+      <CanvasBar zoom={mode === 'crop' ? null : zoom} ready={state === 'ready'} before={before} onBefore={onBefore} comparing={comparing && canCompare} onComparing={canCompare ? onComparing : null} drawing={sharp.drawing} problem={sharp.problem} />
       {filmstrip}
     </div>
   );
@@ -1846,12 +1914,15 @@ interface CanvasBarProps {
   ready: boolean;
   before: boolean;
   onBefore: ((holding: boolean) => void) | null;
+  comparing: boolean;
+  /** null = เทียบไม่ได้ตอนนี้ (ยังไม่ได้ปรับอะไร กำลังตัดและหมุน หรือใช้เครื่องมือบนภาพ) */
+  onComparing: ((on: boolean) => void) | null;
   drawing: boolean;
   problem: string | null;
 }
 
 /** แถบใต้ภาพ: เทียบก่อนปรับ และขยายภาพ — อยู่ที่เดิมทุกแท็บ ไม่ต้องเลื่อนแผงเครื่องมือหา (DECISIONS ข้อ 76) */
-function CanvasBar({ zoom, ready, before, onBefore, drawing, problem }: CanvasBarProps) {
+function CanvasBar({ zoom, ready, before, onBefore, comparing, onComparing, drawing, problem }: CanvasBarProps) {
   const hold = (holding: boolean) => () => onBefore?.(holding);
   return (
     <div className="flex h-[51px] shrink-0 items-center gap-3 border-t border-white/10 px-3" data-testid="editor-canvas-bar">
@@ -1869,6 +1940,16 @@ function CanvasBar({ zoom, ready, before, onBefore, drawing, problem }: CanvasBa
         data-testid="editor-before"
       >
         <Eye className="size-4" aria-hidden /> กดค้างดูก่อนปรับ
+      </BarButton>
+      <BarButton
+        aria-pressed={comparing}
+        onClick={() => onComparing?.(!comparing)}
+        disabled={!ready || !onComparing}
+        tip={onComparing ? 'ลากเส้นบนภาพเทียบก่อนกับหลังแต่ง (Y)' : !zoom ? 'เทียบได้เมื่อปิด “ตัดและหมุน”' : onBefore ? 'เทียบได้เมื่อเลิกใช้เครื่องมือบนภาพ' : 'ยังไม่ได้ปรับแสง สี หรือรีทัช'}
+        className={cn('gap-1.5 rounded-lg border border-white/20 px-3', comparing && 'bg-white/20')}
+        data-testid="editor-compare"
+      >
+        <ChevronsLeftRight className="size-4" aria-hidden /> เทียบก่อน–หลัง
       </BarButton>
       <div className="min-w-0 flex-1 text-right text-[12.5px] text-white/70" role="status">
         {problem ? (
@@ -1918,6 +1999,13 @@ function CanvasBar({ zoom, ready, before, onBefore, drawing, problem }: CanvasBa
       )}
     </div>
   );
+}
+
+function paint(el: HTMLCanvasElement | null, image: ImageData | null) {
+  if (!el || !image) return;
+  el.width = image.width;
+  el.height = image.height;
+  el.getContext('2d')?.putImageData(image, 0, 0);
 }
 
 function sameRect(a: UnitRect, b: UnitRect): boolean {
