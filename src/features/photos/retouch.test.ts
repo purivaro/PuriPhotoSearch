@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import type { Retouch } from '@/lib/ipc/types';
-import { AUTO_LOOKS, NO_LOOK, NO_RETOUCH, RETOUCH_ITEMS, bodyAmount, describeRetouch, levelsOf, lookOf, needsPoints, onBoxes, patchLook, retouchIsActive, retouchMoves, sameLook, setBody, shareLook, sharedIsActive, tidy } from './retouch';
+import { IDENTITY } from './editGeometry';
+import { touchedParts } from './editSummary';
+import {
+  AUTO_LOOKS,
+  MAKEUP_ITEMS,
+  NO_LOOK,
+  NO_RETOUCH,
+  RETOUCH_ITEMS,
+  bodyAmount,
+  describeMakeup,
+  describeRetouch,
+  levelsOf,
+  lookOf,
+  needsPoints,
+  onBoxes,
+  patchLook,
+  retouchIsActive,
+  retouchMoves,
+  sameBeauty,
+  sameLook,
+  setBody,
+  shareLook,
+  sharedIsActive,
+  sharedMakeupIsActive,
+  tidy,
+} from './retouch';
 
 describe('ตัวผอม (DECISIONS ข้อ 41)', () => {
   it('มีผลแม้ไม่มีกรอบใบหน้า และสรุปเป็นภาษาผู้ใช้', () => {
@@ -85,5 +110,43 @@ describe('แต่งหน้าทีละคน (DECISIONS ข้อ 98)', 
   it('ผิวเนียน ลดริ้วรอย หน้าเรียวไม่ต้องมีตัวหาจุด', () => {
     expect(needsPoints({ faces: both, ...NO_LOOK, smooth: 50, wrinkles: 20, slim: 30 })).toBe(false);
     expect(needsPoints({ faces: both, ...NO_LOOK, own: [null, { ...NO_LOOK, shine: 5 }] })).toBe(true);
+  });
+});
+
+describe('เมคอัพ (DECISIONS ข้อ 100)', () => {
+  const A: [number, number, number, number] = [0.1, 0.2, 0.2, 0.3];
+  const B: [number, number, number, number] = [0.6, 0.2, 0.2, 0.3];
+  const both = [A, B];
+  const red = { lips: 50, lipColor: 0xb3202e };
+
+  it('เก็บสีไปกับความเข้ม · ความเข้ม 0 = ไม่เก็บสี · เรียงช่องแบบ Rust', () => {
+    const r = patchLook(null, both, null, { contour: 20, ...red, smooth: 10 })!;
+    expect(JSON.stringify(r)).toBe(JSON.stringify({ faces: both, ...NO_LOOK, smooth: 10, ...red, contour: 20 }));
+    expect(patchLook(r, both, null, { lips: 0 })).toEqual({ faces: both, ...NO_LOOK, smooth: 10, contour: 20 });
+    expect(patchLook({ faces: both, ...NO_LOOK, ...red }, both, null, { lips: 0 })).toBeNull();
+    expect([needsPoints(r), retouchMoves(r)]).toEqual([true, false]);
+  });
+
+  it('สีต่างกัน = ตั้งแยกไว้ · สีของแถบที่ไม่ได้ใช้ไม่นับว่าต่าง', () => {
+    const r = patchLook(null, both, null, red)!;
+    expect(patchLook(r, both, 1, { lipColor: 0xd4607f })!.own).toEqual([null, { ...NO_LOOK, lips: 50, lipColor: 0xd4607f }]);
+    expect(patchLook(r, both, 1, { lipColor: 0xb3202e })!.own).toBeUndefined();
+    expect(sameLook({ ...NO_LOOK, lipColor: 1 }, NO_LOOK)).toBe(true);
+  });
+
+  it('แบบอัตโนมัติไม่เพิ่มหรือลบเมคอัพ', () => {
+    for (const { look } of AUTO_LOOKS) for (const { key } of MAKEUP_ITEMS) expect(key in look).toBe(false);
+    const r = patchLook({ faces: both, ...NO_LOOK, ...red }, both, null, AUTO_LOOKS[0]!.look)!;
+    expect([r.lips, sameBeauty(r, AUTO_LOOKS[0]!.look), sameLook(r, AUTO_LOOKS[0]!.look)]).toEqual([50, true, false]);
+  });
+
+  it('วางไปรูปอื่นเป็นส่วนของตัวเอง ติ๊กให้เมื่อเป็นอย่างเดียวที่แต่ง', () => {
+    const only = { ...IDENTITY, retouch: patchLook(null, both, null, { ...red, blush: 25, blushColor: 0xee8095 })! };
+    expect([sharedIsActive(only.retouch), sharedMakeupIsActive(only.retouch)]).toEqual([false, true]);
+    expect([describeRetouch(only.retouch, true), describeMakeup(only.retouch), describeRetouch(only.retouch)]).toEqual([null, 'ลิปสติก 50 · ปัดแก้ม 25', 'ลิปสติก 50 · ปัดแก้ม 25']);
+    expect(touchedParts(only, null)).toMatchObject({ retouch: false, makeup: true, geometry: false });
+    const more = { ...only, retouch: patchLook(only.retouch, both, null, { smooth: 30 })! };
+    expect(touchedParts(more, null)).toMatchObject({ retouch: true, makeup: false, geometry: false });
+    expect(touchedParts(IDENTITY, null)).toMatchObject({ retouch: false, makeup: false, geometry: true });
   });
 });

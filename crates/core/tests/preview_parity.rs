@@ -283,6 +283,15 @@ fn retouch(rng: &mut Rng, masks: &[Mask]) -> Option<Retouch> {
         chin_length: amount(rng) * if rng.chance(0.5) { 1.0 } else { -1.0 },
         mouth_size: amount(rng) * if rng.chance(0.5) { 1.0 } else { -1.0 },
         smile: amount(rng),
+        lips: amount(rng),
+        lip_color: if rng.chance(0.5) { rng.int(1, 0xFF_FFFF) } else { 0 },
+        blush: amount(rng),
+        blush_color: if rng.chance(0.5) { rng.int(1, 0xFF_FFFF) } else { 0 },
+        eye_shadow: amount(rng),
+        eye_shadow_color: if rng.chance(0.5) { rng.int(1, 0xFF_FFFF) } else { 0 },
+        eye_liner: amount(rng),
+        brows: amount(rng),
+        contour: amount(rng),
     };
     // บางหน้าหาจุดไม่ได้ · บางคนตั้งค่าต่างจากคนอื่น
     let shapes = faces.iter().map(|b| rng.chance(0.7).then(|| FaceShape(frontal(*b)))).collect();

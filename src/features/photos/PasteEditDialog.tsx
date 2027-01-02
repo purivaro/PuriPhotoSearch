@@ -10,7 +10,7 @@ import { call } from '@/lib/ipc/client';
 import type { EditParts, SelectionSpec } from '@/lib/ipc/types';
 import { useEditClipboard, type EditSource } from '@/stores/editClipboard';
 import { describeEdit, touchedParts } from './editSummary';
-import { describeRetouch } from './retouch';
+import { describeMakeup, describeRetouch } from './retouch';
 
 interface PasteEditDialogProps {
   open: boolean;
@@ -30,14 +30,13 @@ export function PasteEditDialog({ open, onOpenChange, selection, count, source }
   const summary = copied ? describeEdit(copied.settings, copied.start) : null;
   // ค่าที่ตั้งแยกทีละคนเป็นของคนในรูปนั้น ไม่วางไปรูปอื่น
   const retouch = copied ? describeRetouch(copied.settings.retouch, true) : null;
+  const makeup = copied ? describeMakeup(copied.settings.retouch) : null;
   // ค่าเริ่มต้นแบบ Lightroom: วางแสงและสี ไม่วางการตัด/หมุน (แต่ละรูปมักตัดต่างกัน)
-  const [parts, setParts] = useState<EditParts>({ geometry: false, light: true, color: true, masks: false, retouch: false, filter: false });
+  const [parts, setParts] = useState<EditParts>({ geometry: false, light: true, color: true, masks: false, retouch: false, makeup: false, filter: false });
 
   useEffect(() => {
     if (open) {
-      // ติ๊กเฉพาะส่วนที่แต่งจริง (DECISIONS ข้อ 97) · การตัด/หมุนติ๊กให้เมื่อเป็นอย่างเดียวที่แต่ง เพราะแต่ละรูปมักตัดต่างกัน
-      const touched = copied && touchedParts(copied.settings, copied.start);
-      if (touched) setParts({ ...touched, geometry: !Object.values(touched).some(Boolean) });
+      if (copied) setParts(touchedParts(copied.settings, copied.start));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -62,9 +61,10 @@ export function PasteEditDialog({ open, onOpenChange, selection, count, source }
     { key: 'filter', label: 'ฟิลเตอร์', detail: summary?.filter ?? null },
     { key: 'masks', label: 'ปรับเฉพาะส่วน', detail: summary?.masks ? `${summary.masks} — ใช้ใบหน้าที่แอปพบในแต่ละรูป` : null },
     { key: 'retouch', label: 'แต่งหน้าและรูปร่าง', detail: retouch ? `${retouch} — ใช้ใบหน้าที่แอปพบในแต่ละรูป` : null },
+    { key: 'makeup', label: 'เมคอัพ', detail: makeup ? `${makeup} — ใส่ให้ทุกคนในรูปที่เลือก` : null },
     { key: 'geometry', label: 'ตัด หมุน และปรับเอียง', detail: summary?.geometry ?? null },
   ];
-  const nothing = !parts.geometry && !parts.light && !parts.color && !parts.masks && !parts.retouch && !parts.filter;
+  const nothing = !Object.values(parts).some(Boolean);
 
   return (
     <Dialog

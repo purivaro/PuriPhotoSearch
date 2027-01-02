@@ -13,6 +13,8 @@ use crate::masks;
 use crate::retouch::{face_width, smoothstep, turns, Look, Retouch, Warp, MIN_FACE_PX};
 use rayon::prelude::*;
 
+pub(crate) mod makeup;
+
 type Point = [f64; 2];
 
 /// แต่งหน้าทุกหน้าในที่ บนภาพที่แต่งแล้วทั้งกรอบ (w×h พิกเซลละ `stride` ไบต์) · `g` แปลงพิกัดกลับไปภาพเดิม
@@ -312,6 +314,10 @@ impl Face {
             if amount > 0.0 {
                 step(self, (amount / 100.0) as f32);
             }
+        }
+        // ทับผิวที่แต่งแล้วเสมอ: สีผิวเสมอดึงสีแก้มกลับ ผิวกระจ่างทำให้ปากซีด
+        if look.made_up() {
+            self.make_up(look);
         }
     }
 
@@ -760,6 +766,114 @@ mod tests {
         assert!(lum(&out, at(0.5, 0.25)) > lum(&img, at(0.5, 0.25)) + 12.0);
         assert!(lum(&out, at(0.5, 0.15)) > lum(&img, at(0.5, 0.15)) + 50.0);
         assert!(out.get_pixel(5, 5) == img.get_pixel(5, 5));
+    }
+
+    /// ภาพเดียวกัน มีขนตาบนและคิ้วให้เห็น
+    fn with_lashes_and_brows() -> RgbImage {
+        let (mut img, p) = (portrait(), frontal(FACE));
+        let brows = BROWS.map(|b| Area::new(b.iter().map(|&i| p[i]).collect()));
+        let lids = EYES.map(|e| [0, 1, 2, 3, 4].map(|k| p[e[k]]));
+        for (x, y, c) in img.enumerate_pixels_mut() {
+            let q = [(f64::from(x) + 0.5) / 400.0, (f64::from(y) + 0.5) / 400.0];
+            if lids.iter().any(|l| makeup::along(l, q).0 < 0.003) {
+                *c = Rgb([70, 50, 45]);
+            } else if brows.iter().any(|b| b.distance(q) < -0.004) {
+                *c = Rgb([120, 85, 70]);
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn makeup_paints_its_own_part_in_the_chosen_colour() {
+        let img = with_lashes_and_brows();
+        let all = Look::default();
+        let (forehead, cheek) = (at(0.5, 0.22), at(0.2, 0.6));
+        let (sclera, tooth, lip, back) = (at(0.215, 0.42), at(0.5, 0.78), at(0.5, 0.835), at(-0.3, 0.1));
+        let (lid, brow) = (at(0.29, 0.365), at(0.29, 0.31));
+        let far = |a: &RgbImage, p: (u32, u32), c: [u8; 3]| {
+            let d = |i: usize| f64::from(a.get_pixel(p.0, p.1)[i]) - f64::from(c[i]);
+            (d(0).powi(2) + d(1).powi(2) + d(2).powi(2)).sqrt()
+        };
+        let same = |out: &RgbImage, spots: &[(u32, u32)]| {
+            for p in spots {
+                assert!(far(out, *p, img.get_pixel(p.0, p.1).0) <= 4.0, "{p:?} เปลี่ยน {:?}", out.get_pixel(p.0, p.1));
+            }
+        };
+
+        // สีที่เลือกจริง ๆ ไม่ใช่สีตั้งต้น · ฟันไม่โดน
+        let (red, berry, coral) = (0xB3202E, 0x8E2A4B, 0xD9614F);
+        for (color, others) in [(red, [berry, coral]), (berry, [red, coral]), (coral, [red, berry])] {
+            let out = run(&img, Look { lips: 100.0, lip_color: color, ..all }, true);
+            let from = |c: u32| far(&out, lip, [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+            assert!(from(color) < 45.0, "{color:06x} ได้ {:?}", out.get_pixel(lip.0, lip.1));
+            assert!(others.into_iter().all(|o| from(color) < 0.7 * from(o)), "{color:06x} ไม่เหมือนสีอื่น");
+            same(&out, &[forehead, cheek, sclera, tooth, lid, brow, back]);
+        }
+
+        let out = run(&img, Look { blush: 100.0, blush_color: 0xEE8095, ..all }, true);
+        let pink = |im: &RgbImage| masks::chroma(im.get_pixel(at(0.17, 0.55).0, at(0.17, 0.55).1).0)[0];
+        assert!(pink(&out) > pink(&img) + 2.0, "แก้มไปทางชมพู {} → {}", pink(&img), pink(&out));
+        same(&out, &[forehead, sclera, tooth, lip, brow, back]);
+
+        let out = run(&img, Look { eye_shadow: 100.0, eye_shadow_color: 0x7D5A86, ..all }, true);
+        assert!(far(&out, lid, img.get_pixel(lid.0, lid.1).0) > 15.0, "เปลือกตามีสี");
+        same(&out, &[forehead, cheek, sclera, tooth, lip, back]);
+
+        let out = run(&img, Look { eye_liner: 100.0, ..all }, true);
+        let darkest =
+            |im: &RgbImage| (at(0.29, 0.36).1..at(0.29, 0.41).1).map(|y| lum(im, (at(0.25, 0.4).0, y)) as i32).min();
+        assert!(darkest(&out) < darkest(&img).map(|v| v - 12), "{:?} → {:?}", darkest(&img), darkest(&out));
+        same(&out, &[forehead, cheek, tooth, lip, brow, back]);
+
+        let out = run(&img, Look { brows: 100.0, ..all }, true);
+        assert!(lum(&out, brow) < lum(&img, brow) - 8.0);
+        same(&out, &[forehead, cheek, sclera, tooth, lip, back]);
+
+        let out = run(&img, Look { contour: 100.0, ..all }, true);
+        let (nose, jaw) = (at(0.5, 0.54), at(0.1, 0.72));
+        assert!(lum(&out, nose) > lum(&img, nose) + 5.0 && lum(&out, jaw) < lum(&img, jaw) - 8.0);
+        same(&out, &[sclera, tooth, lip, brow, back]);
+    }
+
+    /// หน้าในเงาได้สีที่มืดลงตาม ไม่ใช่สีสดลอยออกมาจากหน้า
+    #[test]
+    fn makeup_takes_the_light_of_the_face() {
+        let mut dark = with_lashes_and_brows();
+        dark.pixels_mut().for_each(|p| p.0 = p.0.map(|v| (f64::from(v) * 0.4) as u8));
+        let look = Look { lips: 100.0, lip_color: 0xD9614F, ..Default::default() };
+        let (lit, shade) = (run(&with_lashes_and_brows(), look, true), run(&dark, look, true));
+        let lip = at(0.5, 0.835);
+        let share = |im: &RgbImage| lum(im, lip) / lum(im, at(0.5, 0.25));
+        assert!((share(&lit) - share(&shade)).abs() < 0.08, "{} {}", share(&lit), share(&shade));
+    }
+
+    /// มือหรือผ้าบังปาก แว่นดำ: ไม่มีปากและเปลือกตาให้ทา
+    #[test]
+    fn makeup_is_not_painted_on_what_covers_the_face() {
+        let p = frontal(FACE);
+        let area = |of: &[usize]| Area::new(of.iter().map(|&i| p[i]).collect());
+        let (lips, eyes) = (area(&LIPS), [area(&EYES[0]), area(&EYES[1])]);
+        let covered = |mouth: [u8; 3]| {
+            let mut img = with_lashes_and_brows();
+            for (x, y, c) in img.enumerate_pixels_mut() {
+                let q = [(f64::from(x) + 0.5) / 400.0, (f64::from(y) + 0.5) / 400.0];
+                if lips.distance(q) < 0.03 {
+                    *c = Rgb(mouth);
+                } else if eyes.iter().any(|e| e.distance(q) < 0.045) {
+                    *c = Rgb([32, 30, 34]);
+                }
+            }
+            img
+        };
+        let look = Look { lips: 100.0, eye_shadow: 100.0, eye_liner: 100.0, ..Default::default() };
+        for (what, color) in [("มือ", SKIN), ("หน้ากากขาว", [225, 230, 235])] {
+            let img = covered(color);
+            let out = run(&img, look, true);
+            let most = img.as_raw().iter().zip(out.as_raw()).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(most <= Some(3), "{what}: เปลี่ยนมากสุด {most:?}");
+        }
+        assert_eq!(run(&portrait(), look, false), portrait(), "หาจุดไม่ได้ = ไม่แต่ง");
     }
 
     /// แว่นดำหรือตาหลับ: บริเวณตาเป็นสีเดียวทั้งหมด ไม่มีตาขาวให้ทำ · ปากปิดไม่มีฟัน

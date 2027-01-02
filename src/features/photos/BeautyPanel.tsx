@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Eye, PersonStanding, Sparkles, Users } from 'lucide-react';
+import { Eye, Palette, PersonStanding, Sparkles, Users } from 'lucide-react';
 import { TIP_DELAY, Tooltip } from '@/components/ui/Overlay';
 import { cn } from '@/lib/cn';
 import { formatCount } from '@/lib/format';
@@ -12,6 +12,7 @@ import { KeySliderContext } from './keySliders';
 import {
   AUTO_LOOKS,
   EYE_ITEMS,
+  MAKEUP_ITEMS,
   NO_LOOK,
   NO_RETOUCH,
   RETOUCH_ITEMS,
@@ -25,14 +26,38 @@ import {
   lookOf,
   onBoxes,
   patchLook,
-  sameLook,
+  sameBeauty,
   setBody,
   shareLook,
   valueOf,
   type RetouchKey,
 } from './retouch';
 import { ToolGrid, ToolTile } from './ToolTile';
-import { BodyIcon, BrightIcon, ChinIcon, EvenIcon, EyeSizeIcon, EyesIcon, MouthIcon, NoseIcon, ShineIcon, SlimIcon, SmileIcon, SmoothIcon, SpotsIcon, TeethIcon, ThinIcon, UnderEyeIcon, WrinkleIcon } from './toolIcons';
+import {
+  BlushIcon,
+  BodyIcon,
+  BrightIcon,
+  BrowIcon,
+  ChinIcon,
+  ContourIcon,
+  EvenIcon,
+  EyeLinerIcon,
+  EyeShadowIcon,
+  EyeSizeIcon,
+  EyesIcon,
+  LipstickIcon,
+  MouthIcon,
+  NoseIcon,
+  ShineIcon,
+  SlimIcon,
+  SmileIcon,
+  SmoothIcon,
+  SpotsIcon,
+  TeethIcon,
+  ThinIcon,
+  UnderEyeIcon,
+  WrinkleIcon,
+} from './toolIcons';
 import { bodyReady, type FacePoints, type SubjectMapState } from './useSubjectMap';
 
 interface BeautyPanelProps {
@@ -66,16 +91,23 @@ const ICONS: Record<ToolKey, () => React.ReactNode> = {
   thin: ThinIcon,
   chinLength: ChinIcon,
   noseSlim: NoseIcon,
+  lips: LipstickIcon,
+  blush: BlushIcon,
+  eyeShadow: EyeShadowIcon,
+  eyeLiner: EyeLinerIcon,
+  brows: BrowIcon,
+  contour: ContourIcon,
   body: BodyIcon,
 };
 const BODY = { key: 'body' as const, label: 'ตัวผอม', description: 'ลำตัวแคบลงทุกคนในรูป แอปเติมฉากหลังให้' };
 type Tool = Omit<(typeof RETOUCH_ITEMS)[number], 'key'> & { key: ToolKey };
-const TOOLS: Tool[] = [...RETOUCH_ITEMS, BODY];
+const TOOLS: Tool[] = [...RETOUCH_ITEMS, ...MAKEUP_ITEMS, BODY];
 /** ค่าบนช่องและแถบ: ปรับได้สองทาง = มีเครื่องหมายบอกทาง */
 const shown = (v: number, { ways }: Tool) => (ways && v > 0 ? `+${formatCount(v)}` : formatCount(v));
 const GROUPS = [
   { id: 'skin', title: 'ผิว', icon: Sparkles, items: SKIN_ITEMS },
   { id: 'eyes', title: 'ตาและปาก', icon: Eye, items: EYE_ITEMS },
+  { id: 'makeup', title: 'เมคอัพ', icon: Palette, items: MAKEUP_ITEMS },
   { id: 'shape', title: 'รูปหน้าและรูปร่าง', icon: PersonStanding, items: SHAPE_ITEMS },
 ];
 const sliderId = (key: ToolKey) => `retouch-${key}-slider`;
@@ -83,17 +115,22 @@ const sliderId = (key: ToolKey) => `retouch-${key}-slider`;
 const HOVER_DELAY = 120;
 const HIDDEN_FEATURES = 'ไม่เห็นตากับปากชัดพอ (หันข้าง ก้ม หรือหน้าเล็ก)';
 
-/** รอดาวน์โหลดแล้วใช้ค่าที่เลือกไว้ให้เอง */
-type Want = { model: 'eyes'; look: Partial<FaceLook> } | { model: 'body'; body: number };
+/** รอดาวน์โหลดแล้วใช้ค่าที่เลือกไว้ให้เอง · `tool` = เครื่องมือที่กด (null = แบบอัตโนมัติ) */
+type Want = { model: 'eyes'; look: Partial<FaceLook>; tool: RetouchKey | null } | { model: 'body'; body: number };
+/** แตะสีโดยยังไม่ได้ตั้งความเข้ม */
+const TINT_START = 50;
+const hex = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
 /**
- * แท็บแต่งหน้า (DECISIONS ข้อ 98): กดครั้งเดียวได้ทั้งหน้า หรือเลือกเครื่องมือจากตารางแล้วปรับทีละอย่าง — มีผลกับทุกคน หรือเฉพาะคนที่เลือก
+ * แท็บแต่งหน้า (DECISIONS ข้อ 98, 100): กดครั้งเดียวได้ทั้งหน้า หรือเลือกเครื่องมือจากตารางแล้วปรับทีละอย่าง — มีผลกับทุกคน หรือเฉพาะคนที่เลือก
  * · เครื่องมือที่ต้องมีโมเดลถามดาวน์โหลดก่อน แล้วตั้งค่าที่เลือกไว้ให้เองเมื่อเสร็จ
  */
 export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subject }: BeautyPanelProps) {
   const [chosen, setTool] = useRemembered<ToolKey>('editor.beautyTool', 'smooth', (v) => TOOLS.some((t) => t.key === v));
   const [personId, setPersonId] = useState<Id | null>(null);
   const [want, setWant] = useState<Want | null>(null);
+  /** สีล่าสุดของเมคอัพแต่ละอย่าง — เลื่อนแถบหรือกดระดับโดยยังไม่ได้เลือกสีใช้สีนี้ */
+  const [tints, setTints] = useRemembered<Partial<Record<ToolKey, number>>>('editor.tints', {});
   const { choose } = useContext(KeySliderContext);
 
   // ใช้ใบหน้าของรูปตอนนี้ทุกครั้งที่ปรับ (ใบหน้าที่เพิ่ง/ลบในตัวดูภาพก็ตามทัน — ตัวผอมใช้หาคอของแต่ละคน)
@@ -123,6 +160,13 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
   const scope = person === null ? faces.map((_, i) => i) : [person];
   const seen = points.found?.length === faces.length ? scope.filter((i) => points.found![i]).length : scope.length;
 
+  // กดเครื่องมือที่อยู่ล่าง ๆ: เลื่อนแผงแค่พอให้เห็นแถบปรับทั้งกล่อง
+  const controls = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState(0);
+  useEffect(() => {
+    if (picked) controls.current?.scrollIntoView({ block: 'nearest' });
+  }, [picked]);
+
   const timer = useRef(0);
   const leave = () => {
     window.clearTimeout(timer.current);
@@ -133,13 +177,13 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
     window.clearTimeout(timer.current);
     if (ready.eyes) timer.current = window.setTimeout(() => onPreview(patchLook(retouch, boxes, person, patch)), HOVER_DELAY);
   };
-  const pickLook = (patch: Partial<FaceLook>) => {
+  const pickLook = (patch: Partial<FaceLook>, by: RetouchKey | null) => {
     leave();
     if (ready.eyes || !lookNeedsPoints(patch)) {
       setWant(null);
       apply(patch);
     } else {
-      setWant({ model: 'eyes', look: patch });
+      setWant({ model: 'eyes', look: patch, tool: by });
     }
   };
   const pickBody = (v: number) => {
@@ -170,7 +214,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
 
   const editor = () => {
     const item = TOOLS.find((t) => t.key === tool)!;
-    const { label, needs, ways } = item;
+    const { label, needs, ways, tint } = item;
     const levels = levelsOf(item);
     const isBody = tool === 'body';
     const model: Want['model'] | null = isBody ? 'body' : needs ? 'eyes' : null;
@@ -179,11 +223,18 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
         ? status.reason
         : status?.fill.state === 'unsupported' && status.fill.reason
       : needs && status?.eyes.state === 'unsupported' && status.eyes.reason;
-    const waiting = want && (want.model === 'body' ? isBody && want.body : !isBody && Object.keys(want.look).length === 1 && want.look[tool as RetouchKey]);
+    const asked = want?.model === 'eyes' && want.tool === tool ? want.look : null;
+    const waiting = want?.model === 'body' ? isBody && want.body : asked?.[tool as RetouchKey];
     const value = waiting || (isBody ? bodyAmount(current) : valueOf(look, tool as RetouchKey));
     const usable = !model || ready[model];
+    // สีที่ใช้อยู่ · ยังไม่ได้ใช้ = สีล่าสุด
+    const color = tint ? (asked?.[tint.key] ?? (value > 0 ? look[tint.key] : tints[tool]) ?? tint.standard) : 0;
+    // สีที่ผู้ช่วย AI ผสมเองไม่อยู่ในจาน — ต้องเห็นว่าใช้สีอะไรอยู่
+    const colors = !tint || value === 0 || tint.colors.some((c) => c.value === color) ? (tint?.colors ?? []) : [...tint.colors, { label: 'สีที่ใช้อยู่', value: color }];
+    const patchOf = (v: number, c = color): Partial<FaceLook> => ({ [tool]: v, ...(tint && { [tint.key]: c }) });
+    const remember = (c: number) => tint && tints[tool] !== c && setTints({ ...tints, [tool]: c });
     return (
-      <div className="space-y-2 rounded-xl bg-sunken/60 p-3" data-testid={`retouch-${tool}`}>
+      <div ref={controls} className="scroll-mb-3 space-y-2 rounded-xl bg-sunken/60 p-3" data-testid={`retouch-${tool}`}>
         {unsupported ? (
           <p className="text-[12.5px] text-muted" data-testid={isBody ? 'body-unsupported' : 'beauty-unsupported'}>
             {unsupported}
@@ -194,6 +245,34 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
           </p>
         ) : (
           <>
+            {tint && (
+              <div className="grid max-w-[252px] grid-cols-8 gap-0.5" role="group" aria-label={`สี${label}`}>
+                {colors.map((c) => {
+                  const on = value > 0 && color === c.value;
+                  const next = patchOf(on ? 0 : value || TINT_START, c.value);
+                  return (
+                    <Tooltip key={c.value} label={c.label} delay={TIP_DELAY}>
+                      <button
+                        type="button"
+                        aria-label={c.label}
+                        aria-pressed={on}
+                        disabled={!status}
+                        onClick={() => {
+                          remember(c.value);
+                          pickLook(next, tool as RetouchKey);
+                        }}
+                        onPointerEnter={() => !on && point(next)}
+                        onPointerLeave={leave}
+                        className={cn('rounded-full p-0.5 ring-2 transition-shadow disabled:cursor-not-allowed disabled:opacity-50', on ? 'ring-action' : 'ring-transparent enabled:hover:ring-line-strong')}
+                        data-testid={`retouch-${tool}-color`}
+                      >
+                        <span className="block aspect-square rounded-full border border-black/10" style={{ backgroundColor: hex(c.value) }} />
+                      </button>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            )}
             {usable && (
               <SliderRow
                 key={tool}
@@ -206,7 +285,11 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
                 defaultValue={0}
                 ends={ways}
                 format={(v) => shown(v, item)}
-                onChange={(v) => (isBody ? applyBody(v, false) : apply({ [tool]: v }, false))}
+                onChange={(v) => {
+                  if (isBody) return applyBody(v, false);
+                  remember(color);
+                  apply(patchOf(v), false);
+                }}
               />
             )}
             <div className={cn('grid gap-1', ways ? 'grid-cols-3' : 'grid-cols-4')} role="group" aria-label={`ระดับ${label}`}>
@@ -214,7 +297,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
                 <button
                   key={level.label}
                   type="button"
-                  onClick={() => (isBody ? pickBody(level.value) : pickLook({ [tool]: level.value }))}
+                  onClick={() => (isBody ? pickBody(level.value) : pickLook(patchOf(level.value), tool as RetouchKey))}
                   disabled={!!model && !status}
                   aria-pressed={value === level.value}
                   className={cn(
@@ -258,6 +341,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
         disabled={everyone || (t.needs === 'points' && seen === 0)}
         onClick={() => {
           setTool(t.key);
+          setPicked((n) => n + 1);
           choose(sliderId(t.key));
         }}
         testId={`retouch-tool-${t.key}`}
@@ -265,7 +349,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
     );
   };
 
-  const wantsLook = want?.model === 'eyes' && Object.keys(want.look).length > 1;
+  const wantsLook = want?.model === 'eyes' && want.tool === null;
   return (
     <div className="space-y-2.5" data-testid="beauty-panel">
       {noFaces ? (
@@ -277,7 +361,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
           {faces.length > 1 && <PersonRow faces={faces} current={current} selected={person} onSelect={selectPerson} onShare={(i) => onChange(shareLook(current, boxes, i), true)} />}
           <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="แต่งหน้าให้อัตโนมัติ">
             {AUTO_LOOKS.map((auto) => {
-              const on = sameLook(look, auto.look);
+              const on = sameBeauty(look, auto.look);
               const next: FaceLook = on ? { ...zeroed(), ...NO_LOOK } : { ...zeroed(), ...auto.look };
               return (
                 <button
@@ -285,7 +369,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
                   type="button"
                   aria-pressed={on}
                   disabled={!status || status.eyes.state === 'unsupported'}
-                  onClick={() => pickLook(next)}
+                  onClick={() => pickLook(next, null)}
                   onPointerEnter={() => !on && point(next)}
                   onPointerLeave={leave}
                   className={cn(
@@ -333,7 +417,7 @@ export function BeautyPanel({ retouch, faces, points, onChange, onPreview, subje
   );
 }
 
-/** ทุกแถบเป็น 0 — แทนค่าเดิมทั้งหมดเมื่อใช้แบบอัตโนมัติ */
+/** ทุกแถบยกเว้นเมคอัพเป็น 0 — แทนค่าเดิมเมื่อใช้แบบอัตโนมัติ */
 const zeroed = () => Object.fromEntries(RETOUCH_ITEMS.map(({ key }) => [key, 0])) as Partial<FaceLook>;
 
 /** แต่งให้ใคร: ทุกคน หรือทีละคน (หน้าใหญ่ก่อน) · จุดสีส้ม = ตั้งแยกไว้ */

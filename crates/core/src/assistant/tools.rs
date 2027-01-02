@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 
 const MAX_LIST: i64 = 100;
 /// แถบแต่งหน้าที่ผู้ช่วยตั้งได้ ([`crate::retouch::Look`]): ชื่อ · ชื่อในค่าที่แต่ง · ค่าต่ำสุด
-const FACE_SLIDERS: [(&str, &str, i32); 16] = [
+const FACE_SLIDERS: [(&str, &str, i32); 22] = [
     ("smooth", "smooth", 0),
     ("spots", "spots", 0),
     ("even", "even", 0),
@@ -31,7 +31,16 @@ const FACE_SLIDERS: [(&str, &str, i32); 16] = [
     ("chin_length", "chinLength", -100),
     ("mouth_size", "mouthSize", -100),
     ("smile", "smile", 0),
+    ("lips", "lips", 0),
+    ("blush", "blush", 0),
+    ("eye_shadow", "eyeShadow", 0),
+    ("eye_liner", "eyeLiner", 0),
+    ("brows", "brows", 0),
+    ("contour", "contour", 0),
 ];
+/// สีของเมคอัพที่ผู้ช่วยตั้งได้: ชื่อ · ชื่อในค่าที่แต่ง
+const FACE_COLORS: [(&str, &str); 3] =
+    [("lip_color", "lipColor"), ("blush_color", "blushColor"), ("eye_shadow_color", "eyeShadowColor")];
 const MAX_EDIT_PHOTOS: usize = 300;
 const MAX_SHOW: usize = 60;
 
@@ -272,13 +281,17 @@ impl PhotoTools {
                     bags, eyes = clearer, livelier eyes, teeth = whiter teeth, slim = slimmer jaw, thin = slimmer cheeks, eye_size = bigger \
                     eyes, nose_slim = narrower nose, smile = lift the corners of the mouth. A natural everyday look: \
                     smooth 25, spots 50, even 25, shine 20, under_eye 30, eyes 15, teeth 20. Do not change the shape of a face (slim, thin, \
-                    eye_size, nose_slim, chin_length, mouth_size, smile) unless asked.",
+                    eye_size, nose_slim, chin_length, mouth_size, smile) unless asked. Makeup: lips = lipstick, blush, eye_shadow, eye_liner, \
+                    brows = fuller, darker eyebrows, contour = light and shade that shape the face; lip_color, blush_color and \
+                    eye_shadow_color are \"#rrggbb\". Makeup goes on every face in the photo, men and monks too: use it only when the user \
+                    asks for makeup, and say that everyone in the photo gets it.",
                 input_schema: schema(
                     json!({
                         "photo_ids": { "type": "array", "items": { "type": "string" }, "maxItems": MAX_EDIT_PHOTOS },
                         "values": {
                             "type": "object",
                             "properties": FACE_SLIDERS.iter().map(|(k, _, min)| (k.to_string(), json!({ "type": "number", "minimum": min, "maximum": 100 })))
+                                .chain(FACE_COLORS.iter().map(|(k, _)| (k.to_string(), json!({ "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }))))
                                 .collect::<serde_json::Map<_, _>>(),
                             "additionalProperties": false,
                         },
@@ -961,19 +974,27 @@ impl PhotoTools {
             args.get("values").and_then(Value::as_object).filter(|v| !v.is_empty()).ok_or("values is required")?;
         let mut changes = vec![];
         for (key, value) in values {
+            if let Some((_, field)) = FACE_COLORS.iter().find(|(name, _)| name == key) {
+                let hex = value.as_str().and_then(|v| v.strip_prefix('#')).filter(|v| v.len() == 6);
+                let color = hex.and_then(|v| u32::from_str_radix(v, 16).ok());
+                // 0 = ไม่ได้เลือกสี: ดำสนิทจึงเก็บเป็นดำที่ตาแยกไม่ออก
+                let color = color.ok_or(format!("{key} must look like #c2455a"))?.max(1);
+                changes.push((*field, json!(color)));
+                continue;
+            }
             let Some((_, field, min)) = FACE_SLIDERS.iter().find(|(name, ..)| name == key) else {
                 return Err(format!("Unknown value {key}. Use: {}", FACE_SLIDERS.map(|(name, ..)| name).join(", ")));
             };
             if !value.as_f64().is_some_and(|v| (f64::from(*min)..=100.0).contains(&v)) {
                 return Err(format!("{key} must be {min}..100"));
             }
-            changes.push((*field, value));
+            changes.push((*field, value.clone()));
         }
         // ค่าที่ส่งมาทับเฉพาะแถบนั้น แถบอื่นเท่าเดิม
         let merge = |look: &Look| -> Result<Look, String> {
             let mut all = serde_json::to_value(look).map_err(|e| e.to_string())?;
             for (field, value) in &changes {
-                all[*field] = (*value).clone();
+                all[*field] = value.clone();
             }
             serde_json::from_value(all).map_err(|e| e.to_string())
         };
