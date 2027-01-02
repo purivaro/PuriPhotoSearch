@@ -357,6 +357,10 @@
     await labelFace('คุณกานต์', [0.2, 0.22, 0.4, 0.58]);
     await labelFace('คุณเมย์', [0.52, 0.24, 0.72, 0.6]);
     expect(tids('face-row').length === 2, 'สองคนในรูป');
+    // ใบหน้าที่ยืนยันแล้วขึ้นแค่ชื่อ ทั้งบนภาพและในแผงขวา (DECISIONS ข้อ 90) — สถานะอยู่ที่เครื่องหมายถูกและ aria-label
+    expect(tids('face-box').map(text).sort().join() === 'คุณกานต์,คุณเมย์', `ป้ายบนภาพมีแค่ชื่อ: ${tids('face-box').map(text).join()}`);
+    expect(tids('face-box').every((b) => b.getAttribute('aria-label').endsWith('ยืนยันแล้ว')), 'โปรแกรมอ่านหน้าจอยังรู้ว่ายืนยันแล้ว');
+    expect(!tids('face-row').some((r) => text(r).includes('ยืนยันแล้ว')), 'แถวใบหน้าในแผงไม่มีคำว่ายืนยันแล้ว');
     await stage('viewer-two-faces');
 
     // รูปถัดไปตามลำดับของ grid แล้วเลือก "คนเดิม" จากรายชื่อ

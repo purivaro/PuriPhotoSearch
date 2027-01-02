@@ -246,12 +246,11 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
         {/* ครอปของใบหน้านี้เอง ไม่ใช่ภาพตัวแทนของบุคคล */}
         <FaceAvatar asset={`face/${face.id}`} name={person?.displayName ?? ''} decorative className="size-11" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-bold text-ink">{person ? person.displayName : suggestion ? suggestedName(suggestion.level, suggestion.person.displayName) : 'ยังไม่ทราบชื่อ'}</span>
-          {person ? (
-            <StatusBadge tone="ok" icon={<CircleCheck aria-hidden />}>
-              ยืนยันแล้ว
-            </StatusBadge>
-          ) : suggestion ? (
+          <span className="flex items-center gap-1.5 text-[15px] font-bold text-ink">
+            <span className="truncate">{person ? person.displayName : suggestion ? suggestedName(suggestion.level, suggestion.person.displayName) : 'ยังไม่ทราบชื่อ'}</span>
+            {person && <CircleCheck className="size-4 shrink-0 text-ok" aria-label="ยืนยันแล้ว" />}
+          </span>
+          {suggestion ? (
             <span className="flex flex-wrap items-center gap-1">
               <StatusBadge tone="neutral" icon={<ScanFace aria-hidden />}>
                 ยังไม่ยืนยัน
