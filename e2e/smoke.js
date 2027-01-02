@@ -791,6 +791,21 @@
     const selectable = (el) => getComputedStyle(el).webkitUserSelect ?? getComputedStyle(el).userSelect;
     expect(selectable(tid('selection-count')) === 'none' && selectable(tid('search-input')) === 'text', 'ข้อความบนหน้าจอลากเลือกไม่ได้ ช่องพิมพ์เลือกได้');
     await click(tid('selection-clear'), 'ล้างที่เลือก');
+    // เมนู แก้ไข › เลือกทั้งหมด ของ macOS มาเป็น selectstart ที่ html โดยไม่มีการกดเมาส์ · คลิกข้างนอกเพื่อปิดเมนูในแอปก็ได้ selectstart ที่ html แต่มีการกด = ไม่เลือกรูป
+    {
+      const html = document.documentElement;
+      const at = (kind) => html.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 7, button: 0, pointerType: 'mouse' }));
+      const selectStart = () => html.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
+      await waitFor(() => !tid('selection-bar'), 'ล้างแล้ว');
+      at('pointerdown');
+      selectStart();
+      at('pointerup');
+      await sleep(250);
+      expect(!tid('selection-bar'), 'กดเมาส์นอกเมนู ไม่ใช่คำสั่งเลือกทั้งหมด');
+      selectStart();
+      await waitFor(() => tid('selection-count') && text(tid('selection-count')).includes('2'), 'แก้ไข › เลือกทั้งหมด เลือกครบทั้งชุดผล');
+      await click(tid('selection-clear'), 'ล้างที่เลือก');
+    }
 
     // ── "ดูรูปใหญ่" = ตัวดูภาพเต็มทันที ไม่มีมุมมองคั่นกลาง (DECISIONS ข้อ 80) · กลับเป็นตารางที่รูปเดิม เข้าใหม่ได้รูปเดิม
     // · สวิตช์ "แสดงใบหน้า" จำไว้ข้ามรูปและข้ามการเปิดปิด
