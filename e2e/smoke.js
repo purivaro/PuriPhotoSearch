@@ -1264,6 +1264,34 @@
       await waitFor(() => Math.abs(canvasMean() - dark) < 1, 'กด \\ ค้าง = ภาพก่อนปรับ');
       press('Backslash', 'ฃ', 'keyup');
       await waitFor(() => canvasMean() > dark + 10, 'ปล่อย \\ = ภาพที่ปรับ');
+      // เส้นเทียบก่อน–หลัง (DECISIONS ข้อ 94): ซ้ายของเส้นเป็นภาพก่อนปรับ · ลากได้ · ลูกศรที่เส้นไม่เปลี่ยนรูป · Y เปิดปิด · ปรับแถบแล้วฝั่งก่อนไม่เปลี่ยน
+      await click(tid('editor-compare'), 'เทียบก่อน–หลัง');
+      const cut = await see('editor-compare-line');
+      const beforeSide = await see('editor-compare-before');
+      const meanOf = (c) => {
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let sum = 0;
+        for (let k = 0; k < d.length; k += 4) sum += d[k] + d[k + 1] + d[k + 2];
+        return sum / (d.length / 4) / 3;
+      };
+      await waitFor(() => Math.abs(meanOf(beforeSide.querySelector('canvas')) - dark) < 1.5 && canvasMean() > dark + 10, 'ซ้าย = ก่อนปรับ ขวา = ที่ปรับ');
+      const cutX = () => cut.getBoundingClientRect().left + cut.getBoundingClientRect().width / 2;
+      const middle = cutX();
+      const grabLine = (kind, x) => cut.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 6, button: 0, clientX: x, clientY: at.y, pointerType: 'mouse' }));
+      const capture = Element.prototype.setPointerCapture;
+      Element.prototype.setPointerCapture = function () {}; // pointer จำลองจับไม่ได้ (NotFoundError)
+      grabLine('pointerdown', middle + 5);
+      grabLine('pointermove', middle + 65);
+      grabLine('pointerup', middle + 65);
+      Element.prototype.setPointerCapture = capture;
+      await waitFor(() => Math.abs(cutX() - middle - 60) < 1.5, 'ลากเส้นไปเท่าที่เมาส์ขยับ');
+      const onPhoto = location.hash;
+      cut.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true, cancelable: true }));
+      await waitFor(() => cutX() < middle + 59, 'ลูกศรเลื่อนเส้น');
+      expect(location.hash === onPhoto, 'ลูกศรที่เส้นไม่เปลี่ยนรูป');
+      await stage('editor-compare');
+      press('KeyY', 'ั');
+      await waitFor(() => !tid('editor-compare-line') && tid('editor-compare').getAttribute('aria-pressed') === 'false', 'Y = ปิดเส้นเทียบ');
       await stage('editor-zoom', { dpr, fitPx: Math.round(fitBox.width * dpr), can100 });
     }
 
