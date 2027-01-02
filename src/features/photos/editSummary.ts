@@ -1,6 +1,6 @@
 import { formatCount } from '@/lib/format';
-import type { PersonPart, EditMask, EditSettings } from '@/lib/ipc/types';
-import { gradingIsActive, hasCurves, hasDenoise, hasHsl, hasLevels, hasSharpen, hasVignette, type SliderKey } from './adjust';
+import type { EditMask, EditSettings, PersonPart, PhotoDetails } from '@/lib/ipc/types';
+import { gradingIsActive, hasCurves, hasDenoise, hasHsl, hasLevels, hasSharpen, hasVignette, type Adjust, type SliderKey } from './adjust';
 import { isGeometryIdentity } from './editGeometry';
 import { describeFilter } from './filters';
 import { maskIsActive } from './masks';
@@ -46,6 +46,25 @@ function list(s: EditSettings, items: [SliderKey, string][], extra: (string | fa
   const parts = items.filter(([k]) => s.adjust[k] !== 0).map(([k, label]) => `${label} ${value(k, s.adjust[k])}`);
   for (const e of extra) if (e) parts.push(e);
   return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** ค่าที่หน้าแต่งภาพของรูปนี้เริ่มต้น (null = ภาพเดิม): ค่าจาก Lightroom ของคู่ RAW ที่แต่งจาก RAW หรือค่าตั้งต้นของไฟล์ RAW */
+export const editStart = (d: PhotoDetails): EditSettings | null => (d.edit?.settings.fromRaw ? (d.rawPairInfo?.start ?? null) : d.rawStart);
+
+// ช่องของ "สี" ในการวางการแต่ง — ที่เหลือของ adjust คือ "แสง" (แบ่งเหมือน `EditParts::merge` ใน Rust)
+const COLOR_KEYS: (keyof Adjust)[] = ['temperature', 'tint', 'vibrance', 'saturation', 'hue', 'sat', 'lum', 'grading'];
+
+/** ส่วนที่แต่งต่างจากค่าตั้งต้นของรูปนั้นจริง ๆ = ส่วนที่ติ๊กไว้ให้เมื่อวางการแต่ง — ไม่ทับค่าของรูปอื่นด้วยค่าที่ผู้ใช้ไม่ได้แตะ */
+export function touchedParts(s: EditSettings, start: EditSettings | null) {
+  const d = describeEdit(s);
+  const part = (a: Adjust, color: boolean) =>
+    JSON.stringify(
+      Object.entries(a)
+        .filter(([k]) => COLOR_KEYS.includes(k as keyof Adjust) === color)
+        .sort(([x], [y]) => x.localeCompare(y)),
+    );
+  const differs = (color: boolean) => (start ? part(s.adjust, color) !== part(start.adjust, color) : Boolean(color ? d.color : d.light));
+  return { light: differs(false), color: differs(true), masks: Boolean(d.masks), retouch: Boolean(d.retouch), filter: Boolean(d.filter) };
 }
 
 /**

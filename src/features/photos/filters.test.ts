@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { coverPosition } from '@/features/events/coverFocus';
 import { IDENTITY, facesFocus, isIdentity } from './editGeometry';
-import { describeEdit } from './editSummary';
+import { describeEdit, touchedParts } from './editSummary';
 import { ALL_FILTERS, FILTER_GROUPS, describeFilter, startAmount } from './filters';
 
 describe('ฟิลเตอร์ (DECISIONS ข้อ 97)', () => {
@@ -25,6 +25,17 @@ describe('ฟิลเตอร์ (DECISIONS ข้อ 97)', () => {
     expect(describeEdit(filtered).light).toBe('ความคม · ลดนอยส์');
     const sharper = { ...filtered, adjust: { ...start.adjust, sharpen: { ...start.adjust.sharpen, amount: 70 } } };
     expect(describeEdit(sharper, start).light).toBe('ความคม');
+    expect(touchedParts(filtered, start)).toMatchObject({ light: false, color: false, filter: true });
+    expect(touchedParts(sharper, start)).toMatchObject({ light: true, color: false });
+  });
+
+  it('รูปคู่ RAW: ค่าจาก Lightroom ที่ไม่ได้แตะ ไม่ถูกติ๊กให้วางทับรูปอื่น', () => {
+    const start = { ...IDENTITY, adjust: { ...IDENTITY.adjust, exposure: 0.4, temperature: 12 } };
+    expect(touchedParts({ ...start, filter: { id: 'seoul', amount: 80 } }, start)).toMatchObject({ light: false, color: false, filter: true });
+    expect(touchedParts({ ...start, adjust: { ...start.adjust, temperature: 20 } }, start)).toMatchObject({ light: false, color: true });
+    expect(touchedParts({ ...start, adjust: { ...start.adjust, exposure: 0 } }, start).light).toBe(true);
+    // แต่งจากภาพเดิม: ค่าที่ไม่ใช่ศูนย์ = แต่ง
+    expect(touchedParts(start, null)).toMatchObject({ light: true, color: true, filter: false });
   });
 
   it('ขาวดำกดแล้วเต็มที่ แบบอื่นเผื่อให้เพิ่มได้', () => {

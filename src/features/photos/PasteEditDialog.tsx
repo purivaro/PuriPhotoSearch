@@ -9,7 +9,7 @@ import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { EditParts, SelectionSpec } from '@/lib/ipc/types';
 import { useEditClipboard, type EditSource } from '@/stores/editClipboard';
-import { describeEdit } from './editSummary';
+import { describeEdit, touchedParts } from './editSummary';
 
 interface PasteEditDialogProps {
   open: boolean;
@@ -32,16 +32,9 @@ export function PasteEditDialog({ open, onOpenChange, selection, count, source }
 
   useEffect(() => {
     if (open) {
-      // ไม่ได้แต่งแสงสี มีแค่ส่วนอื่น: ไม่ติ๊กแสง/สีไว้ก่อน (ไม่ล้างแสงสีของรูปปลายทางโดยไม่ตั้งใจ)
-      const onlyOthers = Boolean(summary?.masks || summary?.retouch || summary?.filter) && !summary?.light && !summary?.color;
-      setParts({
-        geometry: false,
-        light: Boolean(summary?.light) || (!summary?.color && !onlyOthers),
-        color: Boolean(summary?.color) || (!summary?.light && !onlyOthers),
-        masks: Boolean(summary?.masks),
-        retouch: Boolean(summary?.retouch),
-        filter: Boolean(summary?.filter),
-      });
+      // ติ๊กเฉพาะส่วนที่แต่งจริง (DECISIONS ข้อ 97) · การตัด/หมุนติ๊กให้เมื่อเป็นอย่างเดียวที่แต่ง เพราะแต่ละรูปมักตัดต่างกัน
+      const touched = copied && touchedParts(copied.settings, copied.start);
+      if (touched) setParts({ ...touched, geometry: !Object.values(touched).some(Boolean) });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
