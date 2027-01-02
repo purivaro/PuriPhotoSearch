@@ -247,6 +247,7 @@ fn preview(path: &str) {
             whole: true,
             adjust: true,
             show: None,
+            looks: vec![],
         };
         let frames = 20;
         let _ = render_image(&src, puri_core::adjust::Profile::Raw, &req);

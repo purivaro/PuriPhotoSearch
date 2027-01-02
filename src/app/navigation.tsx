@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, type Location } from 'react-router';
-import type { EditSettings, Id, PhotoFlag } from '@/lib/ipc/types';
+import type { Id, PhotoFlag } from '@/lib/ipc/types';
+import type { EditSource } from '@/stores/editClipboard';
 import { useFolderChooser } from './FolderChooser';
 
 // ── เพิ่มโฟลเดอร์ ───────────────────────────────────────────────
@@ -139,7 +140,7 @@ export interface PickedPhotos {
   clear: () => void;
   exportAll: () => void;
   /** วางการแต่งของรูปที่กำลังดูให้รูปอื่นที่เลือก */
-  matchEdit: (viewing: Id, source: { settings: EditSettings; filename: string }) => void;
+  matchEdit: (viewing: Id, source: EditSource) => void;
 }
 
 export interface ViewerSession {

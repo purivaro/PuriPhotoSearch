@@ -303,6 +303,7 @@ fn develop(
         masks: false,
         retouch: false,
         add_masks: !preset.masks.is_empty(),
+        filter: false,
     };
     let from = EditSettings { adjust: preset.adjust.clone(), masks: preset.masks.clone(), ..Default::default() };
     let boxes: Vec<[f64; 4]> = faces.iter().map(|b| [b.x, b.y, b.w, b.h]).collect();

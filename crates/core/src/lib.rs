@@ -26,6 +26,7 @@ pub mod export;
 pub mod eyes;
 pub mod face_search;
 pub mod faces;
+pub mod filters;
 pub mod history;
 pub mod import;
 pub mod jobs;

@@ -779,8 +779,17 @@ export interface EditSettings {
   retouch?: Retouch | null;
   /** ลบคน/สิ่งของ (DECISIONS ข้อ 42) — ทำก่อนทุกอย่างบนภาพเดิม */
   removals?: Removal[];
+  /** ฟิลเตอร์ (DECISIONS ข้อ 97) — ทำหลังทุกอย่าง */
+  filter?: Filter | null;
   /** แต่งจากไฟล์ RAW คู่ — แอปตั้งเองตอนบันทึก */
   fromRaw?: boolean;
+}
+
+/** ฟิลเตอร์ของรูป (ชื่อและหมวดอยู่ที่ `filters.ts` สูตรอยู่ใน Rust) */
+export interface Filter {
+  id: string;
+  /** ความแรง 0–100 */
+  amount: number;
 }
 
 /** บริเวณของการปรับเฉพาะส่วน — พิกัดเป็นสัดส่วนบนภาพเดิม (ก่อนตัด/หมุน) */
@@ -889,6 +898,8 @@ export interface PreviewRequest {
   adjust: boolean;
   /** แสดงบริเวณของ Mask นี้เป็นสีแดงทับ */
   show: string | null;
+  /** ภาพย่อของแผงฟิลเตอร์: แทนฟิลเตอร์ของรูป ได้ภาพของทุกแบบต่อกันตามลำดับ */
+  looks?: Filter[];
 }
 
 /** คำขอช่องขยาย 100% (DECISIONS ข้อ 49): ส่วน `width`×`height` พิกเซลของภาพที่แต่งเต็มขนาด รอบจุด (`x`, `y`) */
@@ -967,6 +978,8 @@ export interface EditParts {
   masks: boolean;
   /** รีทัชใบหน้า — ใช้ใบหน้าของแต่ละรูปเอง */
   retouch: boolean;
+  /** ฟิลเตอร์และความแรง */
+  filter: boolean;
   /** เพิ่ม Mask ของค่าที่วาง (แทนอันที่รหัสเดียวกัน) โดยไม่ลบ Mask อื่นของรูป — ใช้ preset ที่มี Mask ตัวคน */
   addMasks?: boolean;
 }

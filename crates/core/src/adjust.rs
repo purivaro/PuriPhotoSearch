@@ -223,7 +223,7 @@ impl Grading {
     }
 
     /// เติมสีตามน้ำหนักของช่วงความสว่างที่พิกเซลอยู่ (ไม่เปลี่ยนความสว่างของสีที่เติม — เปลี่ยนเฉพาะเมื่อปรับ lum)
-    fn apply(&self, rgb: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn apply(&self, rgb: [f64; 3]) -> [f64; 3] {
         let l = luma(rgb);
         let lp = (l + self.balance / 100.0 * 0.25).clamp(0.0, 1.0);
         let width = 0.25 + 0.5 * self.blending / 100.0;

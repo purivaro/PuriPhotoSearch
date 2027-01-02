@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import { useSelectAll, useViewer, useViewingPhotoId, type PickedPhotos } from '@/app/navigation';
+import type { EditSource } from '@/stores/editClipboard';
 import { useUi } from '@/stores/ui';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { ExportDialog } from '@/features/export/ExportDialog';
@@ -15,7 +16,7 @@ import { ApplyPresetDialog } from './ApplyPresetDialog';
 import { GenerateDialog } from '@/features/assistant/GenerateDialog';
 import { MatchStyleDialog } from '@/features/assistant/MatchStyleDialog';
 import { PasteEditDialog } from './PasteEditDialog';
-import type { Coverage, EditSettings, Id, PhotoFlag, PhotoResult } from '@/lib/ipc/types';
+import type { Coverage, Id, PhotoFlag, PhotoResult } from '@/lib/ipc/types';
 import { usePhotoList, type PhotoQuery } from '@/lib/queries';
 import { PhotoGrid } from './PhotoGrid';
 import { FLAG_LABEL, useSetPhotoFlags } from './PhotoFlags';
@@ -82,7 +83,7 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
   const [shrinking, setShrinking] = useState(false);
   const [pasting, setPasting] = useState(false);
   // "แต่งเหมือนรูปนี้" จากตัวดูภาพ: วางการแต่งของรูปนั้นให้รูปอื่นที่เลือก · null = วางการแต่งที่คัดลอกไว้
-  const [matchFrom, setMatchFrom] = useState<{ photoId: Id; source: { settings: EditSettings; filename: string } } | null>(null);
+  const [matchFrom, setMatchFrom] = useState<{ photoId: Id; source: EditSource } | null>(null);
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [matching, setMatching] = useState(false);

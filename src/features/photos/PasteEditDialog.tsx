@@ -7,8 +7,8 @@ import { Dialog } from '@/components/ui/Dialog';
 import { InlineNotice } from '@/components/ui/Feedback';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { EditParts, EditSettings, SelectionSpec } from '@/lib/ipc/types';
-import { useEditClipboard } from '@/stores/editClipboard';
+import type { EditParts, SelectionSpec } from '@/lib/ipc/types';
+import { useEditClipboard, type EditSource } from '@/stores/editClipboard';
 import { describeEdit } from './editSummary';
 
 interface PasteEditDialogProps {
@@ -18,7 +18,7 @@ interface PasteEditDialogProps {
   /** จำนวนรูปที่ผู้ใช้เห็นว่าเลือกไว้ */
   count: number;
   /** วางจากรูปนี้แทนการแต่งที่คัดลอกไว้ (“แต่งเหมือนรูปนี้” ในตัวดูภาพ) */
-  source?: { settings: EditSettings; filename: string } | null;
+  source?: EditSource | null;
 }
 
 /** วางการแต่งที่คัดลอกไว้ให้รูปที่เลือก โดยเลือกได้ว่าจะวางส่วนไหน (แบบ Paste Settings ของ Lightroom) */
@@ -26,20 +26,21 @@ export function PasteEditDialog({ open, onOpenChange, selection, count, source }
   const qc = useQueryClient();
   const clipboard = useEditClipboard((s) => s.copied);
   const copied = source ?? clipboard;
-  const summary = copied ? describeEdit(copied.settings) : null;
+  const summary = copied ? describeEdit(copied.settings, copied.start) : null;
   // ค่าเริ่มต้นแบบ Lightroom: วางแสงและสี ไม่วางการตัด/หมุน (แต่ละรูปมักตัดต่างกัน)
-  const [parts, setParts] = useState<EditParts>({ geometry: false, light: true, color: true, masks: false, retouch: false });
+  const [parts, setParts] = useState<EditParts>({ geometry: false, light: true, color: true, masks: false, retouch: false, filter: false });
 
   useEffect(() => {
     if (open) {
-      // มีแค่การปรับเฉพาะส่วน: ไม่ติ๊กแสง/สีไว้ก่อน (ไม่ล้างแสงสีของรูปปลายทางโดยไม่ตั้งใจ)
-      const onlyMasks = (Boolean(summary?.masks) || Boolean(summary?.retouch)) && !summary?.light && !summary?.color;
+      // ไม่ได้แต่งแสงสี มีแค่ส่วนอื่น: ไม่ติ๊กแสง/สีไว้ก่อน (ไม่ล้างแสงสีของรูปปลายทางโดยไม่ตั้งใจ)
+      const onlyOthers = Boolean(summary?.masks || summary?.retouch || summary?.filter) && !summary?.light && !summary?.color;
       setParts({
         geometry: false,
-        light: Boolean(summary?.light) || (!summary?.color && !onlyMasks),
-        color: Boolean(summary?.color) || (!summary?.light && !onlyMasks),
+        light: Boolean(summary?.light) || (!summary?.color && !onlyOthers),
+        color: Boolean(summary?.color) || (!summary?.light && !onlyOthers),
         masks: Boolean(summary?.masks),
         retouch: Boolean(summary?.retouch),
+        filter: Boolean(summary?.filter),
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -62,11 +63,12 @@ export function PasteEditDialog({ open, onOpenChange, selection, count, source }
   const rows: { key: keyof EditParts; label: string; detail: string | null }[] = [
     { key: 'light', label: 'แสง', detail: summary?.light ?? null },
     { key: 'color', label: 'สี', detail: summary?.color ?? null },
+    { key: 'filter', label: 'ฟิลเตอร์', detail: summary?.filter ?? null },
     { key: 'masks', label: 'ปรับเฉพาะส่วน', detail: summary?.masks ? `${summary.masks} — ใช้ใบหน้าที่แอปพบในแต่ละรูป` : null },
     { key: 'retouch', label: 'รีทัชใบหน้า', detail: summary?.retouch ? `${summary.retouch} — ใช้ใบหน้าที่แอปพบในแต่ละรูป` : null },
     { key: 'geometry', label: 'ตัด หมุน และปรับเอียง', detail: summary?.geometry ?? null },
   ];
-  const nothing = !parts.geometry && !parts.light && !parts.color && !parts.masks && !parts.retouch;
+  const nothing = !parts.geometry && !parts.light && !parts.color && !parts.masks && !parts.retouch && !parts.filter;
 
   return (
     <Dialog

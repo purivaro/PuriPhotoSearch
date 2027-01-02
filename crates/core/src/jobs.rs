@@ -368,6 +368,8 @@ fn edited_for_faces(settings_json: Option<String>) -> Option<crate::edit::EditSe
         r.body = 0.0;
     }
     light.removals.clear();
+    // ฟิลเตอร์เปลี่ยนแต่สี (บางแบบขาวดำหรือจาง) — ไม่ช่วยให้หาใบหน้าได้ดีขึ้น
+    light.filter = None;
     (!light.adjust.is_neutral() || light.has_masks() || light.has_retouch()).then_some(light)
 }
 

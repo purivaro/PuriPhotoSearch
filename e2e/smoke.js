@@ -1341,11 +1341,53 @@
     // ทุกแท็บต้องอยู่ในแถบแท็บ — แท็บ Preset เคยล้นออกนอกแผงจนมองไม่เห็น ขณะที่ el.click() ข้างล่างยังกดได้ตามปกติ
     {
       const bar = tid('editor-tab-presets').parentElement.getBoundingClientRect();
-      const outside = ['light', 'masks', 'presets'].filter((t) => {
+      const outside = ['light', 'filters', 'masks', 'presets'].filter((t) => {
         const b = tid(`editor-tab-${t}`).getBoundingClientRect();
         return b.left < bar.left - 0.5 || b.right > bar.right + 0.5;
       });
       expect(outside.length === 0, `แท็บของหน้าแต่งภาพอยู่ในแถบทั้งหมด (ล้นออกนอกแถบ: ${outside.join(', ')})`);
+    }
+    // ฟิลเตอร์ (DECISIONS ข้อ 97): ภาพย่อวาดจากรูปนี้เอง · ชี้ = ลองบนภาพใหญ่ · กด = ใช้ · กดซ้ำ = เอาออก · ความแรงและโปรดจำไว้
+    {
+      const like = (a, b, d = 1) => a.every((v, k) => Math.abs(v - b[k]) <= d);
+      const gray = (c) => Math.max(...c) - Math.min(...c) <= 2;
+      const at = [0.06, 0.08];
+      const plain = canvasAt(...at);
+      const undoOff = tid('editor-undo').disabled;
+      expect(!gray(plain), `จุดที่วัดของภาพมีสี (${plain.map(Math.round)})`);
+      await click(tid('editor-tab-filters'), 'แท็บฟิลเตอร์');
+      await click(await see('filter-view-all'), 'ฟิลเตอร์ทั้งหมด');
+      const tiles = () => all('[data-testid="editor-filters"] canvas');
+      await waitFor(() => tiles().length > 30 && tiles().every((c) => c.width > 1 && c.width !== 300), 'ภาพย่อของทุกฟิลเตอร์วาดแล้ว');
+      const center = (id) => {
+        const c = tid(`filter-${id}`).querySelector('canvas');
+        return [...c.getContext('2d').getImageData(Math.round(c.width * at[0]), Math.round(c.height * at[1]), 1, 1).data].slice(0, 3);
+      };
+      expect(like(center('none'), plain, 24) && gray(center('mono-bold')), `ภาพย่อมาจากรูปนี้ และขาวดำไม่มีสี (${center('none')} · ${center('mono-bold')} · ภาพ ${plain.map(Math.round)})`);
+      const over = (el, type) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse' }));
+      over(tid('filter-mono-bold'), 'pointerover');
+      await waitFor(() => gray(canvasAt(...at)), 'ชี้ที่ขาวดำ = ลองบนภาพใหญ่');
+      expect(tid('filter-none').getAttribute('aria-pressed') === 'true' && tid('editor-undo').disabled === undoOff, 'แค่ชี้ยังไม่ถือว่าใช้');
+      over(tid('filter-mono-bold'), 'pointerout');
+      await waitFor(() => like(canvasAt(...at), plain), 'เลิกชี้ = ภาพเดิม');
+      await click(tid('filter-mono-bold'), 'ใช้ขาวดำ');
+      await waitFor(() => tid('filter-mono-bold').getAttribute('aria-pressed') === 'true' && gray(canvasAt(...at)), 'ภาพเป็นขาวดำ');
+      expect((await see('editor-filter-amount')).value === '100', 'ขาวดำเริ่มที่ความแรงเต็ม');
+      await type(tid('editor-filter-amount'), '0');
+      await waitFor(() => like(canvasAt(...at), plain), 'ความแรง 0 = ภาพเดิม');
+      await type(tid('editor-filter-amount'), '100');
+      await click(tid('filter-mono-bold'), 'กดซ้ำ');
+      await waitFor(() => tid('filter-none').getAttribute('aria-pressed') === 'true' && like(canvasAt(...at), plain), 'กดซ้ำ = เอาออก');
+      await click(tid('editor-undo'), 'เลิกทำ');
+      await waitFor(() => tid('filter-mono-bold').getAttribute('aria-pressed') === 'true', 'เลิกทำแล้วฟิลเตอร์กลับมา');
+      await click(tid('filter-star-mono-bold'), 'เก็บไว้ในโปรด');
+      await click(tid('filter-view-starred'), 'หมวดโปรด');
+      await waitFor(() => tiles().length === 2 && tid('filter-mono-bold'), 'โปรดมีขาวดำ');
+      await stage('editor-filters');
+      await click(tid('filter-star-mono-bold'), 'เอาออกจากโปรด');
+      await click(tid('filter-view-all'), 'ฟิลเตอร์ทั้งหมด');
+      await click(await see('filter-none'), 'ไม่ใส่');
+      await waitFor(() => like(canvasAt(...at), plain), 'ไม่ใส่ฟิลเตอร์ = ภาพเดิม');
     }
     await click(tid('editor-tab-presets'), 'แท็บ Preset');
     await click(await see('preset-import'), 'นำเข้า .xmp');
@@ -1606,6 +1648,11 @@
     expect(centre1.every((v, k) => Math.abs(v - centre0[k]) <= 3), `กลางหน้าไม่ขยับ ${centre0.map(Math.round)} → ${centre1.map(Math.round)}`);
     await stage('editor-retouch');
 
+    // ฟิลเตอร์ที่เลือกบันทึกไปกับรูป และใช้ preset แล้วยังอยู่ (ตรวจข้างล่าง)
+    await click(tid('editor-tab-filters'), 'แท็บฟิลเตอร์');
+    await click(await see('filter-saffron'), 'จีวรสวย');
+    await waitFor(() => tid('filter-saffron').getAttribute('aria-pressed') === 'true', 'ใช้จีวรสวย');
+    await click(tid('editor-tab-masks'), 'แท็บเฉพาะส่วน');
     await click(tid('editor-save'), 'บันทึกการแต่ง');
     await waitFor(() => !tid('photo-editor'), 'ปิดหน้าแต่งภาพหลังบันทึก');
     const edit = (await rpc('get_photo_details', { photoId: editedId })).edit;
@@ -1615,6 +1662,7 @@
       edit.settings.masks.length === 1 && mask.area.boxes.length === 2 && mask.adjust.texture === -35 && mask.adjust.exposure === -1,
       `Mask ที่บันทึก: ${JSON.stringify(mask)}`,
     );
+    expect(edit.settings.filter?.id === 'saffron' && edit.settings.filter.amount === 80, `ฟิลเตอร์ที่บันทึก: ${JSON.stringify(edit.settings.filter)}`);
     const retouch = edit.settings.retouch;
     expect(retouch?.thin === 80 && retouch.faces.length === 2, `รีทัชที่บันทึก: ${JSON.stringify(retouch)}`);
     await waitFor(() => all('[data-testid="viewer-image-box"] img').some((i) => i.naturalWidth > 0), 'ภาพที่แต่งแล้วโหลดในตัวดูภาพ');
@@ -1634,8 +1682,8 @@
       const a = (await rpc('get_photo_details', { photoId: id })).edit?.settings.adjust;
       expect(a?.lum[1] === 45 && a.exposure === 0.4, `รูป ${id} ได้ค่าของ preset: ${JSON.stringify(a)}`);
     }
-    const kept = (await rpc('get_photo_details', { photoId: editedId })).edit.settings.masks;
-    expect(kept?.length === 1, 'ใช้ preset (แสงและสี) แล้วการปรับเฉพาะส่วนของรูปยังอยู่');
+    const kept = (await rpc('get_photo_details', { photoId: editedId })).edit.settings;
+    expect(kept.masks?.length === 1 && kept.filter?.id === 'saffron', 'ใช้ preset (แสงและสี) แล้วการปรับเฉพาะส่วนและฟิลเตอร์ของรูปยังอยู่');
     await stage('apply-preset-many', { photos: ids.length });
     await click(tid('selection-clear'), 'ล้างที่เลือก');
 
