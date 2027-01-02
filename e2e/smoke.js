@@ -653,7 +653,7 @@
       expect(back.join() === '2/0,1/0', `คืนสภาพก่อนขั้นต่อไป ${back.join()}`);
     }
 
-    // ── S15/S19: เลิกทำการแก้ใบหน้า (DECISIONS ข้อ 60) — "ไม่ใช่บุคคลนี้" ในตัวดูภาพแล้วกด "เลิกทำ" ได้คำยืนยันเดิมคืน · "ไม่ใช่ใบหน้า" ที่พลาดแถบแจ้งผล ย้อนจากรายการ
+    // ── S15/S19: เลิกทำการแก้ใบหน้า (DECISIONS ข้อ 60) — "ไม่ใช่บุคคลนี้" ในตัวดูภาพแล้วกด "เลิกทำ" ได้คำยืนยันเดิมคืน · "เอากรอบออก" ที่พลาดแถบแจ้งผล ย้อนจากรายการ
     {
       const confirmed = async () => [await rpc('get_person', { personId: kan.id }), await rpc('get_person', { personId: may.id })].map((p) => p.confirmedPhotoCount).join('/');
       const kanFaceOf = async () => (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.find((f) => f.person?.displayName === 'คุณกานต์');
@@ -683,25 +683,59 @@
       await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
       await waitFor(() => !tid('photo-viewer'), 'ปิดตัวดูภาพแล้ว');
 
-      // "ไม่ใช่ใบหน้า" แล้วไม่ได้กดเลิกทำ: กรอบหายจากรูป → ย้อนจากแท็บการแก้ข้อมูล กรอบกลับมาพร้อมชื่อ
+      // เอากรอบออกแล้วไม่ได้กดเลิกทำ: กรอบหายจากรูป → ย้อนจากแท็บการแก้ข้อมูล กรอบกลับมาพร้อมชื่อ
       const ignored = await rpc('ignore_faces', { faceIds: [kanFace] });
       expect(ignored.undoable === true && !(await kanFaceOf()) && (await confirmed()) === '1/1', 'เอากรอบออกแล้วคุณกานต์ไม่อยู่ในรูปนี้');
       location.hash = '#/activity?tab=edits';
       await see('edit-history-list', 'รายการแก้ข้อมูล');
       const rowOf = (id) => tids('edit-row').find((r) => r.dataset.operationId === id);
       const row = await waitFor(() => rowOf(ignored.operationId), 'แถวของการเอากรอบออก');
-      expect(text(tid('edit-row-title', row)) === 'แจ้งว่า 1 กรอบไม่ใช่ใบหน้า' && row.dataset.undo === 'available', `แถวของการเอากรอบออก: ${text(row)}`);
+      expect(text(tid('edit-row-title', row)) === 'เอากรอบใบหน้าออก 1 กรอบ' && row.dataset.undo === 'available', `แถวของการเอากรอบออก: ${text(row)}`);
       // การใส่ชื่อที่ถูกแก้ทับไปแล้ว (ขั้นก่อน: ใส่ชื่อคุณเมย์ แล้วใส่ชื่อคุณกานต์ทับ) บอกเหตุผล ไม่มีปุ่มย้อน
       const edited = tids('edit-row').filter((r) => r.dataset.undoBlocked === 'edited');
       expect(edited.length > 0 && edited.every((r) => !tid('edit-row-undo', r) && text(tid('edit-row-unavailable', r)).includes('ถูกแก้ต่อ')), `รายการที่ถูกแก้ต่อ: ${edited.map((r) => text(r)).join(' | ')}`);
       await click(tid('edit-row-undo', row), 'ย้อนการเอากรอบออก');
-      const ask = await waitFor(() => all('[role="alertdialog"], [role="dialog"]').find((d) => text(d).includes('นำ 1 กรอบกลับมาเป็นใบหน้า?')), 'หน้าต่างถามยืนยันนำกรอบกลับมา');
+      const ask = await waitFor(() => all('[role="alertdialog"], [role="dialog"]').find((d) => text(d).includes('นำ 1 กรอบกลับมา?')), 'หน้าต่างถามยืนยันนำกรอบกลับมา');
       await stage('edit-history-face-confirm', { states: tids('edit-row').map((r) => `${r.dataset.kind}:${r.dataset.undo}${r.dataset.undoBlocked ? `(${r.dataset.undoBlocked})` : ''}`) });
       await click(all('button', ask).find((b) => text(b) === 'นำกรอบกลับมา'), 'นำกรอบกลับมา');
       await waitFor(() => rowOf(ignored.operationId)?.dataset.undo === 'undone', 'รายการบอกว่าย้อนแล้ว');
       await waitFor(() => all('[data-sonner-toast]').some((t) => text(t).includes('นำ 1 กรอบกลับมาแล้ว')), 'แถบแจ้งว่านำกรอบกลับมาแล้ว');
       expect((await kanFaceOf())?.id === kanFace && (await confirmed()) === '2/1', `กรอบกลับมาพร้อมชื่อคุณกานต์ ${await confirmed()}`);
       await stage('edit-history-face-undone', { rows: tids('edit-row').slice(0, 4).map((r) => text(tid('edit-row-title', r))) });
+
+      // ── S15: คนที่ไม่ได้สนใจ (DECISIONS ข้อ 95) — ✕ ท้ายแถวเอากรอบออกทันที · "เอากรอบที่ไม่มีชื่อออก" เหลือเฉพาะคนที่มีชื่อ · เลิกทำครั้งเดียวได้คืน
+      const nameless = await rpc('unassign_faces', { faceIds: [kanFace] });
+      const faceIds = async () => (await rpc('get_photo_details', { photoId: sharedPhotoId })).faces.map((f) => f.id);
+      const everyone = (await faceIds()).length;
+      location.hash = `#/people/${may.id}`;
+      await waitFor(() => location.hash.startsWith(`#/people/${may.id}`) && photoCard('IMG_0248.jpg'), 'หน้าคุณเมย์พร้อมรูป');
+      await click(tid('photo-card-open', photoCard('IMG_0248.jpg')), 'เปิดรูป IMG_0248.jpg');
+      await see('photo-viewer');
+      const unknownRow = () => tids('face-row').find((r) => r.dataset.faceId === kanFace && r.dataset.faceState === 'unknown');
+      await waitFor(unknownRow, 'แถวของคนที่ไม่มีชื่อ');
+      expect(tids('face-remove-quick').length === 1, `✕ มีเฉพาะแถวที่ไม่มีชื่อ (${tids('face-remove-quick').length})`);
+      const undoToast = (words) =>
+        waitFor(() => {
+          const bar = all('[data-sonner-toast]').find((t) => text(t).includes(words));
+          return bar && all('button', bar).find((b) => text(b) === 'เลิกทำ');
+        }, `ปุ่มเลิกทำของ “${words}”`);
+      for (const [button, label] of [
+        [() => tid('face-remove-quick', unknownRow()), '✕ ท้ายแถว'],
+        [() => tid('viewer-remove-unnamed'), 'เอากรอบที่ไม่มีชื่อออก'],
+      ]) {
+        await waitFor(() => !all('[data-sonner-toast]').some((t) => text(t).includes('เอากรอบนี้ออกแล้ว')), 'ไม่มีแถบแจ้งผลของรอบก่อน', 15_000);
+        await stage('face-remove', { label, button: text(tid('viewer-remove-unnamed')) });
+        await click(button(), label);
+        await waitFor(() => !tids('face-row').some((r) => r.dataset.faceId === kanFace), `${label}: แถวหายไป`);
+        expect(!tid('viewer-remove-unnamed') && tids('face-row').length === everyone - 1, `${label}: เหลือเฉพาะคนที่มีชื่อ และไม่มีปุ่มให้กดอีก`);
+        expect((await faceIds()).length === everyone - 1, `${label}: คลังเอากรอบออกใบเดียว`);
+        await click(await undoToast('เอากรอบนี้ออกแล้ว'), 'เลิกทำ');
+        await waitFor(unknownRow, `${label}: เลิกทำแล้วกรอบกลับมา`);
+      }
+      await click(tid('viewer-close'), 'ปิดตัวดูภาพ');
+      await waitFor(() => !tid('photo-viewer'), 'ปิดตัวดูภาพแล้ว');
+      await rpc('undo_operation', { operationId: nameless.operationId });
+      expect((await confirmed()) === '2/1', `คืนชื่อก่อนขั้นต่อไป ${await confirmed()}`);
     }
 
     // ── S09: กดรูปใหญ่ในหน้าบุคคล → เลือกรูปหลักจากใบหน้าที่ยืนยันแล้ว (DECISIONS ข้อ 92)

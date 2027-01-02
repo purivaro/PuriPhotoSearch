@@ -1681,7 +1681,7 @@ export interface Commands {
   assign_faces: [{ requestId: Id; faceIds: Id[]; personId?: Id; newPersonName?: string }, FaceMutationResult];
   /** "ไม่ใช่บุคคลนี้": เพิกถอนชื่อ แต่กรอบใบหน้ายังอยู่ */
   unassign_faces: [{ faceIds: Id[] }, FaceMutationResult];
-  /** "ไม่ใช่ใบหน้า": เอากรอบออกจากการแสดงผล (เพิกถอนชื่อด้วย) */
+  /** เอากรอบออก (ไม่ใช่ใบหน้า หรือคนที่ไม่ได้สนใจ): ไม่แสดงอีก เพิกถอนชื่อด้วย */
   ignore_faces: [{ faceIds: Id[] }, FaceMutationResult];
 
   list_jobs: [{ activeOnly?: boolean; limit?: number }, JobSnapshot[]];
