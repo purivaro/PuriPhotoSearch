@@ -85,7 +85,7 @@ export function EventsPage() {
   const missing = visible.filter((event) => !event.sourceAvailable && !event.sourceOffline);
   const filesMissing = visible.filter(hasMissingPhotos);
   // โฟลเดอร์ RAW ที่เพิ่มไว้เป็นกิจกรรมก่อนมีเมนูงานแต่งภาพ (DECISIONS ข้อ 102)
-  const rawOnly = visible.filter((event) => event.rawOnly && !keptRaw.includes(event.id));
+  const rawOnly = visible.filter((event) => event.kind === 'event' && event.rawOnly && !keptRaw.includes(event.id));
   const move = useMoveEvents();
   const toggle = (id: Id) =>
     setPicked((current) => {

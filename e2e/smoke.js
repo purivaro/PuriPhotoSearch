@@ -926,9 +926,15 @@
       await choose('export-quality', '80');
       await waitFor(() => tids('export-name-part').length === 2 && settled(), 'ครบสองส่วน ตรวจแผนแล้ว');
       await stage('export-naming');
-      await click(tid('export-resize-by-bytes'), 'ขนาดไฟล์ไม่เกิน');
-      await waitFor(() => tid('export-resize-max') && !tid('export-quality') && settled(), 'จำกัดขนาดไฟล์แทนความละเอียดและคุณภาพ');
-      await click(tid('export-resize-by-pixels'), 'ความละเอียด');
+      await choose('export-resize-preset', '2048');
+      await click(tid('export-resize-limit'), 'ขนาดไฟล์ไม่เกิน');
+      await waitFor(() => tid('export-resize-max') && tid('export-quality').disabled && tid('export-resize-preset').value === '2048' && settled(), 'ความละเอียดคู่กับขนาดไฟล์ คุณภาพเป็นอัตโนมัติ');
+      await stage('export-size-limit');
+      await type(tid('export-resize-max'), '0');
+      await waitFor(() => !settled() && all('[role="alert"]', tid('export-resize')).length === 1, 'ขนาดไฟล์ผิด: บอกที่ช่อง');
+      await type(tid('export-resize-max'), '1');
+      await click(tid('export-resize-limit'), 'เลิกจำกัดขนาดไฟล์');
+      await choose('export-resize-preset', 'original');
       await choose('export-quality', '90');
       await click(tid('export-naming-mode-original'), 'ชื่อเดิม');
       await click(tid('export-folder-mode-none'), 'ไม่สร้างโฟลเดอร์');

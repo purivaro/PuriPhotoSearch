@@ -35,7 +35,7 @@ export function ExportReportView({ report, onLeave }: { report: ExportReport; on
   const navigate = useNavigate();
   const notDone = report.failed + report.unavailable + report.cancelled;
   const problems = report.items.filter((item) => item.status !== 'copied');
-  const resized = report.resize.mode !== 'original' || report.resize.quality !== undefined || report.watermark !== null || report.outputBytes !== report.sourceBytes;
+  const resized = report.resize.mode !== 'original' || report.resize.quality !== undefined || report.resize.maxBytes !== undefined || report.watermark !== null || report.outputBytes !== report.sourceBytes;
   const saved = report.sourceBytes > 0 ? Math.round((1 - report.outputBytes / report.sourceBytes) * 100) : 0;
   return (
     <div className="space-y-4" data-testid="export-report">

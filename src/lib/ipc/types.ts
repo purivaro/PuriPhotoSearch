@@ -301,7 +301,7 @@ export interface EventSummary {
   outputEventId: Id | null;
   /** ของงานแต่งภาพ: แต่งไปแล้วกี่รูป (กิจกรรม = 0 เสมอ) */
   editedPhotoCount: number;
-  /** กิจกรรมที่มีแต่ไฟล์ RAW (น่าจะเป็นงานแต่งภาพ) */
+  /** มีแต่ไฟล์ RAW (ทั้งกิจกรรมและงานแต่งภาพ) */
   rawOnly: boolean;
   title: string;
   eventDate: string | null;
@@ -1428,11 +1428,14 @@ export interface SelectionSnapshot {
   dataRevision: number;
 }
 
-/** วิธีสร้างสำเนา: คัดลอกไฟล์เดิม หรือย่อเป็น JPEG (รูปที่เล็กพออยู่แล้วคัดลอกไฟล์เดิม) */
+/** ความละเอียดของสำเนา (`max_bytes` = แบบเดิมในรายงานของงานเก่า ตอนนี้ใช้ `maxBytes` คู่กับความละเอียด) */
 export type ExportResize = { mode: 'original' } | { mode: 'long_edge'; px: number } | { mode: 'max_bytes'; bytes: number };
 
-/** ขนาดและคุณภาพ JPEG ของสำเนา (`quality` ไม่ส่ง = 90 · ไม่ใช้กับ `max_bytes`) */
-export type ExportSizing = ExportResize & { quality?: number };
+/**
+ * ขนาดของสำเนา: คัดลอกไฟล์เดิม หรือบันทึกใหม่เป็น JPEG (รูปที่เล็กพออยู่แล้วคัดลอกไฟล์เดิม)
+ * `quality` ไม่ส่ง = 90 · `maxBytes` = ขนาดไฟล์ไม่เกินต่อรูป แอปปรับคุณภาพให้เอง (`quality` ไม่มีผล)
+ */
+export type ExportSizing = ExportResize & { quality?: number; maxBytes?: number };
 
 /** โฟลเดอร์ใต้ปลายทาง: ไม่สร้าง · ชื่อเดียวกับโฟลเดอร์ของงาน (หลายงาน = โฟลเดอร์ละงาน) · ตั้งเอง */
 export type ExportFolder = { mode: 'none' } | { mode: 'source' } | { mode: 'custom'; name: string };
@@ -1607,7 +1610,7 @@ export interface ExportReport {
 /** แผนย่อไฟล์ต้นฉบับ: ต้นฉบับขนาดเต็มของรูปที่ย่อไปถังขยะ ข้อมูลในคลัง (ใบหน้า ชื่อ) อยู่ครบ */
 export interface ShrinkPlan {
   planId: Id;
-  resize: ExportResize;
+  resize: ExportSizing;
   inputCount: number;
   plannedCount: number;
   alreadySmall: number;
@@ -1628,7 +1631,7 @@ export interface ShrinkReportItem {
 
 export interface ShrinkReport {
   jobId: Id;
-  resize: ExportResize;
+  resize: ExportSizing;
   inputCount: number;
   shrunk: number;
   skipped: number;
@@ -1902,7 +1905,7 @@ export interface Commands {
   add_watermark: [{ path: string }, WatermarkInfo];
   /** คืนรายการที่เหลือ */
   delete_watermark: [{ id: Id }, WatermarkInfo[]];
-  preview_shrink: [{ selection: SelectionSpec; resize: ExportResize }, ShrinkPlan];
+  preview_shrink: [{ selection: SelectionSpec; resize: ExportSizing }, ShrinkPlan];
   start_shrink: [{ planId: Id; requestId: Id }, JobSnapshot];
   get_shrink_report: [{ jobId: Id }, ShrinkReport];
 

@@ -174,3 +174,74 @@ fn lower_quality_makes_smaller_files_and_never_bigger_ones() {
     let (small, normal, best) = (out(60), out(90), out(100));
     assert!(small < normal && normal < best, "{small} {normal} {best}");
 }
+
+/// ความละเอียดกับขนาดไฟล์ไม่เกิน ตั้งพร้อมกันได้: คงความละเอียดไว้ ปรับคุณภาพให้พอดี ไม่พอจึงลดความละเอียด (DECISIONS ข้อ 105)
+#[test]
+fn resolution_and_file_size_work_together() {
+    let lib = Lib::new();
+    let root = lib.photos().join("งานรูปใหญ่");
+    std::fs::create_dir_all(&root).unwrap();
+    // ลายละเอียดแบบรูปถ่าย: ไล่สีกว้าง ๆ ผสมนอยส์ที่เปลี่ยนทุก 3 พิกเซล
+    let noise =
+        |x: u32, y: u32| ((x / 3).wrapping_mul(7919) ^ (y / 3).wrapping_mul(104_729)).wrapping_mul(2_654_435_761) >> 27;
+    let picture = |w: u32, h: u32| {
+        image::RgbImage::from_fn(w, h, |x, y| {
+            let n = noise(x, y) as u8;
+            image::Rgb([(x * 200 / w) as u8 + n, (y * 200 / h) as u8 + n, 90 + n])
+        })
+    };
+    let save = |name: &str, w: u32, h: u32, quality: u8| {
+        let mut out = std::fs::File::create(root.join(name)).unwrap();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&picture(w, h)).unwrap();
+    };
+    save("big.jpg", 2100, 1400, 97);
+    save("small.jpg", 1100, 740, 30);
+    lib.import(&root, "single_event", |_| true);
+    let dest = lib.tmp.path().join("export");
+    std::fs::create_dir_all(&dest).unwrap();
+    let ids = [lib.photo_id("big.jpg"), lib.photo_id("small.jpg")];
+
+    let export = |name: &str, resize: Value| {
+        let options = json!({ "resize": resize, "folder": { "mode": "custom", "name": name } });
+        let p = plan(&lib, &ids, &dest, options).unwrap();
+        let report = start(&lib, &p);
+        let path = dest.join(name).join("big.jpg");
+        let (w, h) = image::image_dimensions(&path).unwrap();
+        (p, report, w.max(h), std::fs::metadata(&path).unwrap().len())
+    };
+    let (_, _, edge, plain) = export("1400 อย่างเดียว", json!({ "mode": "long_edge", "px": 1400 }));
+    assert_eq!(edge, 1400);
+
+    // งบเล็กกว่าที่คุณภาพปกติใช้: ความละเอียดเท่าเดิม ไฟล์ไม่เกิน และใช้งบคุ้ม
+    let limit = plain * 7 / 10;
+    let (p, report, edge, size) = export("คู่กัน", json!({ "mode": "long_edge", "px": 1400, "maxBytes": limit }));
+    assert_eq!(edge, 1400, "ปรับคุณภาพ ไม่ลดความละเอียด");
+    assert!(size <= limit && size * 10 > limit * 8, "{size} จากงบ {limit}");
+    assert_eq!(report["resize"], json!({ "mode": "long_edge", "px": 1400, "maxBytes": limit }));
+    assert!(p["estimatedBytes"].as_u64().unwrap() <= limit + p["sourceBytes"].as_u64().unwrap());
+    let small = std::fs::read(dest.join("คู่กัน/small.jpg")).unwrap();
+    assert_eq!(small, std::fs::read(root.join("small.jpg")).unwrap(), "เล็กพอทั้งสองอย่าง: คัดลอกไฟล์เดิม");
+
+    // งบเหลือเฟือ: ได้ความละเอียดที่ขอ คุณภาพสูงกว่าปกติ
+    let (_, _, edge, size) = export("งบเยอะ", json!({ "mode": "long_edge", "px": 1400, "maxBytes": 50_000_000 }));
+    assert!(edge == 1400 && size > plain, "{edge} {size} {plain}");
+    // งบน้อยมาก: ยอมลดความละเอียด แต่ไม่เกินขนาดไฟล์
+    let limit = plain / 5;
+    let (_, _, edge, size) = export("งบน้อย", json!({ "mode": "long_edge", "px": 1400, "maxBytes": limit }));
+    assert!(edge < 1400 && size <= limit && size * 10 > limit * 7, "{edge} {size} จากงบ {limit}");
+
+    // รูปที่แต่งแล้วถูกบันทึกใหม่เสมอ: ขนาดที่จำกัดใช้กับไฟล์ที่ได้ แม้ต้นฉบับจะเล็กกว่านั้นอยู่แล้ว
+    let source = std::fs::metadata(root.join("small.jpg")).unwrap().len();
+    lib.call("save_photo_edit", json!({ "photoId": ids[1], "settings": { "adjust": { "exposure": 0.1 } } }));
+    let limit = source + 1_000;
+    export("แต่งแล้ว", json!({ "mode": "original", "maxBytes": limit }));
+    let edited = std::fs::metadata(dest.join("แต่งแล้ว/small.jpg")).unwrap().len();
+    assert!(edited <= limit && edited > limit / 2, "{edited} (ต้นฉบับ {source})");
+    export("แต่งแล้วไม่จำกัด", json!({ "mode": "original" }));
+    let free = std::fs::metadata(dest.join("แต่งแล้วไม่จำกัด/small.jpg")).unwrap().len();
+    assert!(free > limit, "ไม่จำกัดแล้วใหญ่กว่า: {free}");
+
+    let bad = |resize: Value| plan(&lib, &ids, &dest, json!({ "resize": resize })).is_err();
+    assert!(bad(json!({ "mode": "long_edge", "px": 1400, "maxBytes": 1000 })));
+    assert!(bad(json!({ "mode": "long_edge", "px": 20, "maxBytes": 500_000 })));
+}

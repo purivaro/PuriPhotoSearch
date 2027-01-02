@@ -15,7 +15,7 @@
 //! 5. ปรับ revision และบันทึก `shrunk` ใน transaction เดียว
 
 use crate::error::{AppError, Result};
-use crate::export::{load_items, load_revision, rename_noreplace, Resize, Revision, SelectionSpec, SourceRow};
+use crate::export::{load_items, load_revision, rename_noreplace, Revision, SelectionSpec, Sizing, SourceRow};
 use crate::import::{remember, replay};
 use crate::jobs::{self, Control, JobCtx, JobSnapshot, Outcome};
 use crate::{db, media, platform, util, App};
@@ -40,7 +40,7 @@ pub(crate) struct PlanItem {
 }
 
 pub struct PlanData {
-    resize: Resize,
+    resize: Sizing,
     items: Vec<PlanItem>,
     created: Instant,
 }
@@ -49,7 +49,7 @@ pub struct PlanData {
 #[serde(rename_all = "camelCase")]
 pub struct ShrinkPlan {
     pub plan_id: String,
-    pub resize: Resize,
+    pub resize: Sizing,
     pub input_count: usize,
     /// รูปที่จะย่อ (ต้นฉบับของรูปเหล่านี้ไปถังขยะ)
     pub planned_count: usize,
@@ -61,18 +61,18 @@ pub struct ShrinkPlan {
     pub estimated_bytes: u64,
 }
 
-fn check(resize: Resize) -> Result<()> {
+fn check(resize: Sizing) -> Result<()> {
     resize.validate()?;
-    match resize {
-        Resize::Original => Err(AppError::invalid("เลือกขนาดที่จะย่อก่อน")),
-        Resize::LongEdge { px } if px < MIN_EDGE => {
-            Err(AppError::invalid("ย่อไฟล์ต้นฉบับได้ไม่ต่ำกว่าด้านยาว 1,280 พิกเซล เพื่อให้การจดจำใบหน้าแม่นเท่าเดิม"))
-        }
-        Resize::MaxBytes { bytes } if bytes < MIN_BYTES => {
-            Err(AppError::invalid("ย่อไฟล์ต้นฉบับได้ไม่ต่ำกว่า 300 KB ต่อรูป เพื่อให้ภาพยังใหญ่พอสำหรับการจดจำใบหน้า"))
-        }
-        _ => Ok(()),
+    if resize.long_edge().is_none() && resize.limit().is_none() {
+        return Err(AppError::invalid("เลือกขนาดที่จะย่อก่อน"));
     }
+    if resize.long_edge().is_some_and(|px| px < MIN_EDGE) {
+        return Err(AppError::invalid("ย่อไฟล์ต้นฉบับได้ไม่ต่ำกว่าด้านยาว 1,280 พิกเซล เพื่อให้การจดจำใบหน้าแม่นเท่าเดิม"));
+    }
+    if resize.limit().is_some_and(|bytes| bytes < MIN_BYTES) {
+        return Err(AppError::invalid("ย่อไฟล์ต้นฉบับได้ไม่ต่ำกว่า 300 KB ต่อรูป เพื่อให้ภาพยังใหญ่พอสำหรับการจดจำใบหน้า"));
+    }
+    Ok(())
 }
 
 fn is_jpeg_name(name: &str) -> bool {
@@ -83,7 +83,7 @@ fn is_jpeg_name(name: &str) -> bool {
 const NOTE_SMALL: &str = "เล็กพออยู่แล้ว";
 const NOTE_NOT_JPEG: &str = "ไม่ใช่ไฟล์ JPEG (ย่อในที่เดิมเฉพาะ JPEG เพื่อไม่ให้นามสกุลไฟล์เปลี่ยน)";
 
-pub fn preview(app: &App, selection: &SelectionSpec, resize: Resize) -> Result<ShrinkPlan> {
+pub fn preview(app: &App, selection: &SelectionSpec, resize: Sizing) -> Result<ShrinkPlan> {
     check(resize)?;
     let rows = load_items(&app.db(), selection)?;
     if rows.is_empty() {
@@ -106,7 +106,8 @@ pub fn preview(app: &App, selection: &SelectionSpec, resize: Resize) -> Result<S
         } else {
             planned += 1;
             source_bytes += row.size;
-            estimated_bytes += crate::export::estimate_bytes(fit, row.size, row.width, row.height);
+            estimated_bytes +=
+                crate::export::estimate_bytes(fit, media::EXPORT_QUALITY, row.size, row.width, row.height);
             ("planned", None)
         };
         items.push(PlanItem { row, status, note });
@@ -238,7 +239,7 @@ fn copy_file_info(src: &Path, dst: &Path, file: &File) {
 }
 
 /// อ่านต้นฉบับ ตรวจว่าตรงกับที่คลังรู้จัก แล้วเขียนไฟล์ที่ย่อลง `item.temp` — ไม่แตะฐานข้อมูล จึงทำหลายรูปพร้อมกันได้
-fn prepare(item: &Item, rev: &Revision, resize: Resize) -> Result<Step> {
+fn prepare(item: &Item, rev: &Revision, resize: Sizing) -> Result<Step> {
     let path = &item.path;
     if std::fs::symlink_metadata(path).map_err(|_| AppError::source_unavailable())?.file_type().is_symlink() {
         return Ok(Step::Skip("เป็นทางลัด (symlink) ไปยังไฟล์อื่น".into()));
@@ -416,7 +417,7 @@ pub(crate) fn run(ctx: &JobCtx) -> Result<Outcome> {
         conn.query_row("SELECT id, resize FROM shrink_runs WHERE job_id = ?1", [&ctx.job.id], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
-    let resize: Resize = serde_json::from_str(&resize)?;
+    let resize: Sizing = serde_json::from_str(&resize)?;
     let items: Vec<Item> = conn
         .prepare(
             "SELECT ord, photo_id, revision_id, filename, path FROM shrink_items
@@ -552,7 +553,7 @@ pub struct ReportItem {
 #[serde(rename_all = "camelCase")]
 pub struct ShrinkReport {
     pub job_id: String,
-    pub resize: Resize,
+    pub resize: Sizing,
     pub input_count: usize,
     pub shrunk: usize,
     pub skipped: usize,

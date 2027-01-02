@@ -61,7 +61,7 @@ export function PlanTotal({ plan, outdated }: { plan: ExportPlan; outdated: bool
       {plan.folders.length > 0 && `${formatCount(plan.folders.length)} โฟลเดอร์ · ${formatCount(plan.photoCount)} รูป · `}
       {plan.plannedOutputCount > 0 && (
         <>
-          รวม{plan.resize.mode === 'max_bytes' ? 'ไม่เกิน' : 'ราว'} <span className="text-[15px] font-bold text-ink">{formatBytes(plan.estimatedBytes)}</span>
+          รวมราว <span className="text-[15px] font-bold text-ink">{formatBytes(plan.estimatedBytes)}</span>
           {plan.copiedCount < plan.plannedOutputCount && ` จาก ${formatBytes(plan.sourceBytes)}`}
         </>
       )}

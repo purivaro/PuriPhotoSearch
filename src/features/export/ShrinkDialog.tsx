@@ -7,7 +7,7 @@ import { ErrorState, InlineNotice, LoadingBlock, ProgressBar } from '@/component
 import { jobStateLabel } from '@/features/jobs/jobText';
 import { errorMessage, formatBytes, formatCount, isErrorCode, newRequestId } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { ExportResize, Id, JobSnapshot, SelectionSpec, ShrinkPlan, ShrinkReport } from '@/lib/ipc/types';
+import type { ExportSizing, Id, JobSnapshot, SelectionSpec, ShrinkPlan, ShrinkReport } from '@/lib/ipc/types';
 import { qk } from '@/lib/queries';
 import { useSettings } from '@/stores/settings';
 import { ResizePicker, type ResizeHints } from './ResizePicker';
@@ -26,15 +26,10 @@ const FINISHED: JobSnapshot['state'][] = ['completed', 'completed_with_errors', 
 const HINTS: ResizeHints = {
   original: '',
   long_edge: 'ย่อเฉพาะรูปที่ใหญ่กว่านี้ แล้วบันทึกทับที่เดิมเป็น JPEG คุณภาพสูง พร้อมวันที่ถ่าย ข้อมูลกล้อง และโปรไฟล์สีเดิม',
-  max: 'ย่อเฉพาะรูปที่ไฟล์ใหญ่กว่านี้ ภาพต้องเหลือด้านยาวอย่างน้อย 1280 px ถ้าย่อจนต่ำกว่านั้นจะข้ามรูปนั้นไป',
+  limit: 'ปรับคุณภาพให้เองจนไฟล์ไม่เกินขนาดนี้ รูปที่ต้องย่อจนด้านยาวต่ำกว่า 1280 px จะข้ามไป',
 };
 
-function resizeKeyOf(r: ExportResize | null): string {
-  if (!r) return '';
-  if (r.mode === 'long_edge') return `edge:${r.px}`;
-  if (r.mode === 'max_bytes') return `bytes:${r.bytes}`;
-  return 'original';
-}
+const resizeKeyOf = (r: ExportSizing | null) => (r ? `${r.mode === 'long_edge' ? r.px : ''}:${r.maxBytes ?? ''}` : '');
 
 /** ย่อไฟล์ต้นฉบับในที่เดิม: ตรวจแผน → ยืนยัน → ย่อและแทนที่ (ต้นฉบับขนาดเต็มไปถังขยะ) → รายงานรายรูป */
 export function ShrinkDialog({ open, onOpenChange, selection, count }: ShrinkDialogProps) {
@@ -47,7 +42,6 @@ export function ShrinkDialog({ open, onOpenChange, selection, count }: ShrinkDia
   const setChoice = useSettings((s) => s.setShrinkResize);
   const parsed = toResize(choice, SHRINK_OPTIONS);
   const resize = 'resize' in parsed ? parsed.resize : null;
-  const resizeError = 'error' in parsed ? parsed.error : null;
 
   useEffect(() => {
     if (open) return;
@@ -58,7 +52,7 @@ export function ShrinkDialog({ open, onOpenChange, selection, count }: ShrinkDia
   }, [open]);
 
   const preview = useMutation({
-    mutationFn: (r: ExportResize) => call('preview_shrink', { selection, resize: r }),
+    mutationFn: (r: ExportSizing) => call('preview_shrink', { selection, resize: r }),
     onSuccess: (result) => setPlan(result),
   });
 
@@ -152,7 +146,7 @@ export function ShrinkDialog({ open, onOpenChange, selection, count }: ShrinkDia
         <p className="text-sm text-muted">
           แทนไฟล์ต้นฉบับของ {formatCount(count)} รูปที่เลือกด้วยไฟล์ที่ย่อแล้ว ในโฟลเดอร์เดิมและชื่อเดิม เพื่อคืนพื้นที่ดิสก์
         </p>
-        <ResizePicker value={choice} onChange={setChoice} error={resizeError} options={SHRINK_OPTIONS} hints={HINTS} label="ย่อเหลือ" />
+        <ResizePicker value={choice} onChange={setChoice} problem={'error' in parsed ? parsed : null} options={SHRINK_OPTIONS} hints={HINTS} label="ย่อเหลือ" />
         {preview.isError ? (
           <InlineNotice tone="danger" icon={<CircleAlert aria-hidden />}>
             {errorMessage(preview.error)}
@@ -165,7 +159,7 @@ export function ShrinkDialog({ open, onOpenChange, selection, count }: ShrinkDia
               <Stat label="รูปที่เลือก" value={`${formatCount(plan.inputCount)} รูป`} />
               <Stat label="จะย่อ" value={`${formatCount(plan.plannedCount)} รูป`} />
               <Stat
-                label={plan.resize.mode === 'max_bytes' ? 'ขนาดรวมหลังย่อไม่เกิน' : 'ขนาดรวมหลังย่อโดยประมาณ'}
+                label="ขนาดรวมหลังย่อโดยประมาณ"
                 value={plan.plannedCount > 0 ? formatBytes(plan.estimatedBytes) : '—'}
                 note={plan.plannedCount > 0 ? `จาก ${formatBytes(plan.sourceBytes)}` : undefined}
               />

@@ -315,8 +315,10 @@ pub fn write_cache_file(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// คุณภาพ JPEG ของสำเนาที่ส่งออก (ที่ย่อหรือแต่ง) และภาพเต็มขนาดของตัวดูภาพ: สูงพอที่ดูด้วยตาแยกจากต้นฉบับไม่ออก
 pub(crate) const EXPORT_QUALITY: u8 = 90;
-/// คุณภาพสูงสุดเมื่อไล่ใช้งบขนาดไฟล์ที่เหลือให้คุ้ม
-const EXPORT_QUALITY_MAX: u8 = 95;
+/// ช่วงคุณภาพเมื่อจำกัดขนาดไฟล์ (DECISIONS ข้อ 105): คงความละเอียดไว้แล้วปรับคุณภาพในช่วงนี้ — ต่ำสุดแล้วยังเกินจึงลด
+/// ความละเอียด (วัดกับรูปจริง: ที่ขนาดไฟล์เท่ากัน ภาพใหญ่ที่คุณภาพ 60–75 เหมือนต้นฉบับกว่าภาพเล็กที่คุณภาพ 90)
+const LIMIT_QUALITY_MIN: u8 = 70;
+pub(crate) const LIMIT_QUALITY_MAX: u8 = 95;
 /// ด้านยาวเล็กสุดที่ยอมย่อลงไปเพื่อให้ได้ขนาดไฟล์ตามที่ขอ ต่ำกว่านี้รูปใช้งานไม่ได้แล้ว
 const MIN_FIT_EDGE: u32 = 200;
 /// ไบต์ต่อพิกเซลโดยเฉลี่ยของรูปถ่ายเมื่อบันทึกเป็น JPEG คุณภาพ 90 (วัดจากรูปกิจกรรมจริง 12 รูป: 0.19–0.25)
@@ -328,8 +330,8 @@ pub enum Fit {
     Original,
     /// ด้านยาวไม่เกินกี่พิกเซล (ไม่ขยายรูปที่เล็กกว่า)
     LongEdge(u32),
-    /// ขนาดไฟล์ไม่เกินกี่ไบต์
-    MaxBytes(u64),
+    /// ขนาดไฟล์ไม่เกิน `bytes` และด้านยาวไม่เกิน `edge` (`u32::MAX` = ไม่จำกัดความละเอียด)
+    MaxBytes { edge: u32, bytes: u64 },
 }
 
 /// ลายน้ำที่พร้อมวาดลงสำเนา: โลโก้แบบ premultiplied alpha (ย่อแล้วไม่มีขอบดำรอบส่วนโปร่งใส)
@@ -407,8 +409,7 @@ pub struct ExportEdit<'a> {
 /// สำเนา JPEG ที่ย่อแล้วจาก bytes ของต้นฉบับ: หมุนให้ตั้งตรงแล้ว และเก็บ EXIF (วันถ่าย กล้อง ฯลฯ)
 /// กับโปรไฟล์สีของต้นฉบับไว้ เพื่อให้แอปรูปภาพอื่นเรียงวันที่และแสดงสีถูก
 ///
-/// ขนาดไฟล์ (แนวทางเดียวกับ PuriSlim): ย่อขนาดภาพโดยคงคุณภาพสูงไว้ แล้วจึงไล่เพิ่มคุณภาพให้เต็มงบ
-/// — ให้รูปคมกว่าการกดคุณภาพ JPEG ลงอย่างเดียว
+/// จำกัดขนาดไฟล์: คงความละเอียดที่ขอไว้แล้วหาคุณภาพสูงสุดที่ไม่เกินงบ ลดความละเอียดเมื่อคุณภาพต่ำสุดที่ยอมได้ยังเกินเท่านั้น
 ///
 /// `watermark` วาดลงหลังย่อและหมุนแล้ว ขนาดจึงเป็นสัดส่วนเดียวกันทุกขนาดสำเนา
 ///
@@ -485,7 +486,7 @@ pub fn export_jpeg_at(
             let img = finish(img, orientation, watermark);
             Ok(splice_metadata(&encode_jpeg(&img, quality)?, &meta))
         }
-        Fit::MaxBytes(max) => {
+        Fit::MaxBytes { edge, bytes: max } => {
             // EXIF ที่ใหญ่ผิดปกติ (เช่น maker note ยาว) กินงบเกินควรเมื่อขอไฟล์เล็กมาก: ยอมตัดข้อมูลแทนการย่อภาพจนเสีย
             let mut meta_len: u64 = meta.iter().map(|s| s.len() as u64).sum();
             if meta_len > max / 4 {
@@ -502,25 +503,23 @@ pub fn export_jpeg_at(
                     .into_dimensions()
                     .map_err(decode_error)?,
             };
-            let full_long = full_w.max(full_h);
-            // เดาจำนวนพิกเซลแรกจากอัตราไบต์ต่อพิกเซลของ JPEG คุณภาพ 90 กับรูปถ่ายทั่วไป
-            // (เดาจากขนาดไฟล์ต้นฉบับไม่ได้ เพราะกล้องแต่ละรุ่นบีบอัดต่างกันหลายเท่า)
-            let full_px = full_w as f64 * full_h as f64;
-            let ratio = (budget as f64 / BYTES_PER_PIXEL_GUESS / full_px.max(1.0)).sqrt().min(1.0);
-            let mut target = ((full_long as f64 * ratio) as u32).clamp(MIN_FIT_EDGE.min(full_long), full_long);
-            // ถอดเผื่อไว้ครึ่งเท่าของค่าที่เดา เผื่อขยายขึ้นได้เมื่อเดาต่ำไป (ไม่ถอดเต็มทุกพิกเซลโดยไม่จำเป็น)
-            let base = source((target.saturating_mul(3) / 2).min(full_long))?;
+            let wanted = full_w.max(full_h).min(edge);
+            // ด้านยาวที่น่าจะพอดีงบที่คุณภาพต่ำสุด เดาจากอัตราไบต์ต่อพิกเซลของรูปถ่ายทั่วไป แล้วถอดเผื่อไว้สองเท่า
+            // (ไม่ถอดเต็มทุกพิกเซลเมื่องบเล็กกว่ามาก · เดาจากขนาดไฟล์ต้นฉบับไม่ได้ เพราะกล้องแต่ละรุ่นบีบอัดต่างกันหลายเท่า)
+            let guess = (budget as f64 / BYTES_PER_PIXEL_GUESS / (full_w as f64 * full_h as f64).max(1.0)).sqrt()
+                * full_w.max(full_h) as f64;
+            let start = wanted.min((guess * 2.0) as u32).max(MIN_FIT_EDGE.min(wanted));
+            let base = source(start)?;
             drop_gray_profile(&mut meta, &base, watermark);
-            let base_long = base.width().max(base.height());
-            target = target.min(base_long);
 
-            // หาด้านยาวที่ใหญ่ที่สุดที่ยังไม่เกินงบ: เดาจากสัดส่วนขนาดไฟล์ ถ้าค่าที่เดาหลุดช่วง
+            // เริ่มที่ความละเอียดที่ขอ แล้วย่อลงเท่าที่จำเป็น: เดาจากสัดส่วนขนาดไฟล์ ถ้าค่าที่เดาหลุดช่วง
             // [ด้านที่พอดี, ด้านที่เกินงบ] ให้แบ่งครึ่งช่วงแทน
+            let mut target = start.min(base.width().max(base.height()));
             let mut best: Option<(u32, DynamicImage, Vec<u8>)> = None;
-            let mut too_big = base_long + 1;
+            let mut too_big = target + 1;
             for _ in 0..8 {
                 let img = render(&base, target, orientation, watermark);
-                let out = encode_jpeg(&img, EXPORT_QUALITY)?;
+                let out = encode_jpeg(&img, LIMIT_QUALITY_MIN)?;
                 let len = out.len();
                 if len <= budget {
                     best = Some((target, img, out));
@@ -536,7 +535,6 @@ pub fn export_jpeg_at(
                 }
                 let guess = (target as f64 * (budget as f64 / len as f64).sqrt() * 0.97) as u32;
                 let next = if guess > fits_at && guess < too_big { guess } else { (fits_at + too_big) / 2 };
-                let next = next.min(base_long);
                 if next <= fits_at || next >= too_big {
                     break;
                 }
@@ -548,7 +546,7 @@ pub fn export_jpeg_at(
             let (_, img, mut out) =
                 best.ok_or_else(|| AppError::invalid("ย่อรูปนี้ให้ได้ขนาดไฟล์ตามที่ตั้งไว้ไม่สำเร็จ ลองตั้งให้ใหญ่ขึ้น"))?;
             // ได้ขนาดภาพแล้ว: หาคุณภาพสูงสุดที่ยังไม่เกินงบ
-            let (mut lo, mut hi) = (EXPORT_QUALITY + 1, EXPORT_QUALITY_MAX);
+            let (mut lo, mut hi) = (LIMIT_QUALITY_MIN + 1, LIMIT_QUALITY_MAX);
             while lo <= hi {
                 let mid = (lo + hi) / 2;
                 let candidate = encode_jpeg(&img, mid)?;
@@ -791,12 +789,12 @@ mod tests {
     fn export_by_file_size_fits_the_budget_and_uses_it() {
         let src = camera_jpeg(2400, 1600, 1);
         for max in [150_000u64, 400_000] {
-            let out = export_jpeg(&src, Fit::MaxBytes(max), None, None).unwrap();
+            let out = export_jpeg(&src, Fit::MaxBytes { edge: u32::MAX, bytes: max }, None, None).unwrap();
             assert!(out.len() as u64 <= max, "{} > {max}", out.len());
             assert!(out.len() as u64 > max / 2, "ใช้งบให้คุ้ม ไม่ย่อจนเล็กเกินจำเป็น: {} จาก {max}", out.len());
             assert_eq!(read_exif(&out).taken_at_local.as_deref(), Some("2026-11-18T10:20:30"));
         }
-        let tiny = export_jpeg(&src, Fit::MaxBytes(2_000), None, None);
+        let tiny = export_jpeg(&src, Fit::MaxBytes { edge: u32::MAX, bytes: 2_000 }, None, None);
         assert_eq!(tiny.unwrap_err().code, "INVALID_INPUT", "ตั้งเล็กจนรูปใช้ไม่ได้: แจ้งผู้ใช้ ไม่สร้างไฟล์จิ๋ว");
     }
 
