@@ -5,6 +5,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Toaster } from 'sonner';
 import { ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { TooltipProvider } from '@/components/ui/Overlay';
+import { EditJobsPage } from '@/features/events/EditJobsPage';
 import { EventDetailPage } from '@/features/events/EventDetailPage';
 import { EventsPage } from '@/features/events/EventsPage';
 import { HomePage } from '@/features/home/HomePage';
@@ -60,7 +61,7 @@ function Boot() {
       </div>
     );
   }
-  return <Navigate to={summary.data.eventCount === 0 ? '/welcome' : '/home'} replace />;
+  return <Navigate to={summary.data.eventCount + summary.data.editJobCount === 0 ? '/welcome' : '/home'} replace />;
 }
 
 /** ส่วนที่ต้องอยู่ใน router: เฝ้างาน, แป้นลัดทั้งแอป, รับโฟลเดอร์ที่ลากมาวาง, ตรวจรุ่นใหม่ของแอป */
@@ -143,7 +144,7 @@ function AppRuntime() {
     let dispose: (() => void) | undefined;
     let cancelled = false;
     // ลากโฟลเดอร์มาวาง = ใช้ขั้นตรวจรายการชุดเดียวกับการเลือกจาก picker ไม่ข้ามหน้าตรวจสอบ
-    void onFolderDropped((path) => void startImport(path)).then((off) => {
+    void onFolderDropped((path) => void startImport({ path })).then((off) => {
       if (cancelled) off();
       else dispose = off;
     });
@@ -183,7 +184,9 @@ function AppRoutes() {
           <Route path="/people/groups" element={<PersonGroupsPage />} />
           <Route path="/people/:personId" element={<PersonDetailPage />} />
           <Route path="/events" element={<EventsPage />} />
-          <Route path="/events/:eventId" element={<EventDetailPage />} />
+          <Route path="/events/:eventId" element={<EventDetailPage kind="event" />} />
+          <Route path="/edit-jobs" element={<EditJobsPage />} />
+          <Route path="/edit-jobs/:eventId" element={<EventDetailPage kind="edit" />} />
           <Route path="/import/review" element={<ImportReviewPage />} />
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/activity" element={<ActivityPage />} />

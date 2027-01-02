@@ -99,6 +99,16 @@ export function HomePage() {
             <Link to="/people" className="hover:text-action hover:underline">
               <span className="font-bold">{formatCount(summary.data.personCount)}</span> บุคคล
             </Link>
+            {summary.data.editJobCount > 0 && (
+              <>
+                <span className="text-faint" aria-hidden>
+                  ·
+                </span>
+                <Link to="/edit-jobs" className="hover:text-action hover:underline" data-testid="home-edit-jobs">
+                  <span className="font-bold">{formatCount(summary.data.editJobCount)}</span> งานแต่งภาพที่ทำอยู่
+                </Link>
+              </>
+            )}
           </p>
         )}
       </div>

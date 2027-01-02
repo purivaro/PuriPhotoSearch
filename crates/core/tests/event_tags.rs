@@ -185,6 +185,7 @@ fn library_at_schema_v12_upgrades_and_can_use_tags() {
     // ทำให้ไฟล์คลังเป็น schema v12: ไม่มีตารางป้ายและคอลัมน์ที่ v13 เพิ่ม
     let lib = lib.reopen_after(|base| {
         let conn = rusqlite::Connection::open(base.join("data/library.sqlite")).unwrap();
+        conn.execute_batch(common::BACK_TO_V14).unwrap();
         conn.execute_batch(
             "ALTER TABLE photo_quality DROP COLUMN eyes; ALTER TABLE photo_quality DROP COLUMN eyes_version;
              DROP TABLE event_tag_links; DROP TABLE event_tags;
@@ -195,7 +196,7 @@ fn library_at_schema_v12_upgrades_and_can_use_tags() {
         .unwrap();
     });
 
-    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 14);
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 15);
     assert_eq!(lib.filenames(json!({})), names);
     assert_eq!((titles(&lib, false), titles(&lib, true)), (active, removed), "กิจกรรมในคลังและที่นำออกอยู่ตามเดิม");
     assert!(arr(&lib.call("list_events", json!({}))).iter().all(|e| arr(&e["tags"]).is_empty()));

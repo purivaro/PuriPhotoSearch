@@ -420,6 +420,35 @@ pub(crate) fn iou(a: &BBox, b: &BBox) -> f64 {
     }
 }
 
+/// กรอบที่ทับกันน้อยกว่า [`SAME_FACE_IOU`] แต่จุดกลางอยู่ในกรอบของกันและกัน: ใบหน้าเดียวกันที่กรอบหนึ่งกว้างกว่า
+/// (กรอบที่วาดเอง กรอบที่พามาจากรูปต้นทางที่เอียง หรือตัวตรวจคนละรุ่น)
+const LOOSE_FACE_IOU: f64 = 0.2;
+
+/// จับคู่กรอบสองชุดแบบหนึ่งต่อหนึ่ง คู่ที่ทับกันมากสุดก่อน — คืนลำดับใน `b` ของแต่ละกรอบใน `a`
+pub(crate) fn pair_boxes(a: &[BBox], b: &[BBox]) -> Vec<Option<usize>> {
+    let inside = |outer: &BBox, of: &BBox| {
+        let (x, y) = (of.x + of.w / 2.0, of.y + of.h / 2.0);
+        (outer.x..=outer.x + outer.w).contains(&x) && (outer.y..=outer.y + outer.h).contains(&y)
+    };
+    let mut close: Vec<(f64, usize, usize)> = vec![];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            let overlap = iou(x, y);
+            if overlap >= SAME_FACE_IOU || (overlap >= LOOSE_FACE_IOU && inside(x, y) && inside(y, x)) {
+                close.push((overlap, i, j));
+            }
+        }
+    }
+    close.sort_by(|p, q| q.0.total_cmp(&p.0).then((p.1, p.2).cmp(&(q.1, q.2))));
+    let (mut out, mut used) = (vec![None; a.len()], vec![false; b.len()]);
+    for (_, i, j) in close {
+        if out[i].is_none() && !used[j] {
+            (out[i], used[j]) = (Some(j), true);
+        }
+    }
+    out
+}
+
 /// บันทึกผลวิเคราะห์ของ revision หนึ่ง: ใบหน้าที่ตรงกับกรอบที่ผู้ใช้วาดไว้แล้วได้เวกเตอร์เพิ่ม (ไม่สร้างกรอบซ้ำ
 /// และไม่แตะคำยืนยัน) ที่เหลือเป็นใบหน้าใหม่แบบ origin = detector
 /// `crops` (ลำดับเดียวกับ `faces`; ว่างได้) คือภาพครอปที่ทำไว้ตอนวิเคราะห์ เก็บลง cache ให้คิวตรวจสอบแสดงได้ทันที
@@ -436,13 +465,15 @@ pub(crate) fn save_analysis(
         .query_map([revision_id], |r| Ok((r.get(0)?, BBox { x: r.get(1)?, y: r.get(2)?, w: r.get(3)?, h: r.get(4)? })))?
         .collect::<rusqlite::Result<_>>()?;
     let now = util::now();
+    let boxes = |list: &mut dyn Iterator<Item = BBox>| list.collect::<Vec<_>>();
+    let known = pair_boxes(&boxes(&mut faces.iter().map(|f| f.bbox)), &boxes(&mut existing.iter().map(|e| e.1)));
     for (i, face) in faces.iter().enumerate() {
         let b = face.bbox;
         if !(b.w > 0.0 && b.h > 0.0) {
             continue;
         }
-        let face_id = match existing.iter().find(|(_, e)| iou(e, &b) >= SAME_FACE_IOU) {
-            Some((id, _)) => id.clone(),
+        let face_id = match known[i] {
+            Some(at) => existing[at].0.clone(),
             None => {
                 let id = util::new_id();
                 conn.execute(

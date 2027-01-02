@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
 import { ErrorState, LoadingBlock, ProgressBar, StatusBadge } from '@/components/ui/Feedback';
 import { HelpLink } from '@/components/ui/HelpLink';
-import { ExportReportView } from '@/features/export/ExportDialog';
+import { ExportReportView } from '@/features/export/ExportReport';
 import { ShrinkReportView } from '@/features/export/ShrinkDialog';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, formatInstant } from '@/lib/format';
@@ -100,7 +100,7 @@ export function JobCard({ job, defaultExpanded = false }: { job: JobSnapshot; de
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {job.eventId && (
             <Link to={`/events/${job.eventId}`} className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink shadow-card hover:bg-sunken">
-              เปิดกิจกรรม
+              เปิดดู
             </Link>
           )}
           {(job.kind === 'export' || job.kind === 'shrink') && finished && (
@@ -196,7 +196,7 @@ function ExportReportDialog({ jobId, open, onOpenChange }: { jobId: string; open
       ) : report.isError ? (
         <ErrorState compact error={report.error} onRetry={() => void report.refetch()} />
       ) : (
-        <ExportReportView report={report.data} />
+        <ExportReportView report={report.data} onLeave={() => onOpenChange(false)} />
       )}
     </Dialog>
   );

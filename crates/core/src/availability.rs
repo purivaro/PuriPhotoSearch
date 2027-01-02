@@ -6,6 +6,7 @@
 //! [`sync`] ทำตามผล: กิจกรรมที่โฟลเดอร์ถูกลบ → นำออกจากคลังเอง (ไม่ลบแถวใด นำกลับได้) · โฟลเดอร์กลับมา → นำกลับเอง ·
 //! กิจกรรมที่โฟลเดอร์เปิดไม่ได้แต่ยังอยู่ในคลัง → จดไว้ใน `temp.unavailable_events` ให้คิวตรวจสอบใบหน้าซ่อนใบหน้าของกิจกรรมเหล่านั้น
 
+use crate::catalog::EventKind;
 use crate::error::Result;
 use crate::{db, jobs, util, App};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -130,11 +131,14 @@ pub(crate) fn classify_with(probe: &dyn Probe, folder: &Path) -> FolderState {
 pub struct SyncedEvent {
     pub event_id: String,
     pub title: String,
+    pub kind: EventKind,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceSync {
+    /// กิจกรรมที่เข้าคลังเองรอบนี้ จากโฟลเดอร์ใหม่ในโฟลเดอร์กิจกรรม (DECISIONS ข้อ 103)
+    pub added: Vec<SyncedEvent>,
     /// กิจกรรมที่รอบนี้นำออกจากคลังเพราะโฟลเดอร์ถูกลบ
     pub removed: Vec<SyncedEvent>,
     /// กิจกรรมที่เคยถูกนำออกเพราะโฟลเดอร์ถูกลบ และรอบนี้นำกลับเพราะโฟลเดอร์กลับมา
@@ -149,16 +153,24 @@ struct Row {
     archived: bool,
     keep: bool,
     folder: String,
+    kind: EventKind,
 }
 
 /// กิจกรรมที่รอบตรวจต้องดู: ที่อยู่ในคลัง และที่แอปนำออกเองเพราะโฟลเดอร์ถูกลบ (ที่ผู้ใช้นำออกเองไม่ถูกแตะ)
 const SYNC_SELECT: &str = "SELECT e.id, e.title, e.catalog_state = 'archived', e.keep_missing,
-   COALESCE((SELECT b.folder_path FROM event_source_bindings b WHERE b.event_id = e.id AND b.active = 1 LIMIT 1), '')
+   COALESCE((SELECT b.folder_path FROM event_source_bindings b WHERE b.event_id = e.id AND b.active = 1 LIMIT 1), ''), e.kind
  FROM events e
  WHERE (e.catalog_state = 'active' OR (e.catalog_state = 'archived' AND e.archived_reason = 'folder_deleted'))";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
-    Ok(Row { id: r.get(0)?, title: r.get(1)?, archived: r.get(2)?, keep: r.get(3)?, folder: r.get(4)? })
+    Ok(Row {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        archived: r.get(2)?,
+        keep: r.get(3)?,
+        folder: r.get(4)?,
+        kind: EventKind::from_db(&r.get::<_, String>(5)?),
+    })
 }
 
 /// ตรวจโฟลเดอร์ของทุกกิจกรรม แล้วทำให้คลังตรงกับที่พบ (หน้าจอเรียกตอนเปิดแอปและตอนกลับมาที่หน้าต่าง)
@@ -166,6 +178,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
 /// เขียนเฉพาะเมื่อมีอะไรเปลี่ยนจริง: รอบที่ทุกอย่างเหมือนเดิมไม่แตะฐานข้อมูลและไม่ทำให้คิวตรวจสอบใบหน้าถูกคิดใหม่
 /// ไม่แตะไฟล์ ไม่ลบแถวใด และไม่แตะคำยืนยันของผู้ใช้ — "นำออก" คือสถานะของแถวกิจกรรมเท่านั้น (แบบเดียวกับ `catalog::set_event_archived`)
 pub fn sync(app: &App) -> Result<SourceSync> {
+    // ก่อนดูว่าโฟลเดอร์ใดหายไป: โฟลเดอร์ที่แค่เปลี่ยนชื่อ กิจกรรมตามไปแล้วจึงไม่ถูกนำออก
+    let added = crate::event_root::sync(app)?;
     let rows: Vec<Row> = {
         let conn = app.db();
         let rows = conn.prepare(SYNC_SELECT)?.query_map([], row)?.collect::<rusqlite::Result<_>>()?;
@@ -192,7 +206,7 @@ pub fn sync(app: &App) -> Result<SourceSync> {
             }
             continue;
         }
-        let event = || SyncedEvent { event_id: r.id.clone(), title: r.title.clone() };
+        let event = || SyncedEvent { event_id: r.id.clone(), title: r.title.clone(), kind: r.kind };
         match (r.archived, state) {
             (false, FolderState::Available) => {
                 if r.keep {
@@ -244,7 +258,7 @@ pub fn sync(app: &App) -> Result<SourceSync> {
     } else if set_changed {
         app.notify(&["events", "people"]);
     }
-    Ok(SourceSync { removed, restored, unavailable_count: after.len() })
+    Ok(SourceSync { added, removed, restored, unavailable_count: after.len() })
 }
 
 fn unavailable(conn: &Connection) -> Result<BTreeSet<String>> {

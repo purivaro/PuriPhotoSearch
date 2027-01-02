@@ -122,3 +122,7 @@ describe('แต่งให้เลย', () => {
     expect(autoEditUndone({ ...result, kept: 0 })).toBe('เลิกทำแล้ว 118 รูปกลับเป็นยังไม่ได้แต่ง');
   });
 });
+
+it('ชื่อที่ตามไปกับรูปที่ส่งออก บอกจำนวนใบหน้าและกิจกรรมที่ได้', () => {
+  expect(operationTitle(entry('carry_names', { person: null, count: 12, changed: 12, eventTitle: 'ตักบาตร' }))).toBe('ชื่อตามไปกับรูปที่ส่งออก 12 ใบหน้า · ตักบาตร');
+});

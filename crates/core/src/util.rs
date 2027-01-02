@@ -152,6 +152,21 @@ pub fn guess_from_folder(name: &str, parent_name: Option<&str>) -> FolderGuess {
     }
 }
 
+/// เหมือน [`guess_from_folder`] แต่ไม่มีโฟลเดอร์ปีช่วยบอกปีของวันที่หกหลัก (`700101 …`): ลองทั้ง พ.ศ. และ ค.ศ.
+/// แล้วใช้วันล่าสุดที่ไม่เลยปีหน้าของ `now` (ISO)
+pub(crate) fn guess_recent(name: &str, now: &str) -> FolderGuess {
+    let plain = guess_from_folder(name, None);
+    let yy = name.trim().get(..2).filter(|y| y.bytes().all(|b| b.is_ascii_digit()));
+    let limit = now.get(..4).and_then(|y| y.parse::<i32>().ok()).map(|y| format!("{}-12-31", y + 1));
+    let (None, Some(yy), Some(limit)) = (&plain.date, yy, limit) else { return plain };
+    ["25", "20"]
+        .iter()
+        .map(|century| guess_from_folder(name, Some(&format!("{century}{yy}"))))
+        .filter(|g| g.date.as_ref().is_some_and(|d| *d <= limit))
+        .max_by(|a, b| a.date.cmp(&b.date))
+        .unwrap_or(plain)
+}
+
 fn clean_title(s: &str) -> String {
     let replaced: String = s.chars().map(|c| if c == '_' { ' ' } else { c }).collect();
     let trimmed = replaced.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '.' | '–' | '—'));
@@ -189,6 +204,21 @@ mod tests {
         // ไม่มีปีจากโฟลเดอร์แม่ หรือปีไม่ตรง → ไม่เดา และคงชื่อเดิมไว้ทั้งหมด
         assert_eq!(g("691118 งานอบรม AI", None), ("691118 งานอบรม AI".into(), None));
         assert_eq!(g("691118 งานอบรม AI", Some("2568")), ("691118 งานอบรม AI".into(), None));
+    }
+
+    #[test]
+    fn six_digits_without_a_year_folder_take_the_latest_plausible_day() {
+        let g = |name: &str| {
+            let r = guess_recent(name, "2027-01-02T10:00:00Z");
+            (r.title, r.date)
+        };
+        assert_eq!(g("700101 ตักบาตร"), ("ตักบาตร".into(), Some("2027-01-01".into())), "พ.ศ. 2570");
+        assert_eq!(g("691118 งานอบรม"), ("งานอบรม".into(), Some("2026-11-18".into())));
+        assert_eq!(g("261118 งานอบรม"), ("งานอบรม".into(), Some("2026-11-18".into())), "ค.ศ. ไม่ใช่ พ.ศ. 2526");
+        assert_eq!(g("2569-11-18 งาน").1, Some("2026-11-18".into()), "บอกปีเต็มใช้ตามนั้น");
+        assert_eq!(g("990101 งาน"), ("990101 งาน".into(), None), "ปีในอนาคตทั้งสองแบบ: ไม่เดา");
+        assert_eq!(g("งานบุญ").1, None);
+        assert_eq!(g("ก").1, None, "ตัดกลางตัวอักษรไทยไม่ได้");
     }
 
     #[test]

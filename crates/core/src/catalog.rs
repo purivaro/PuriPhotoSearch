@@ -29,11 +29,13 @@ impl PersonRef {
     }
 }
 
-/// ภาพตัวแทนของบุคคลเป็น path ของ asset: ใบหน้าที่ผู้ใช้เลือก → ใบหน้ายืนยันใบแรก → ใบหน้าตัวอย่างที่นำเข้า
+/// ภาพตัวแทนของบุคคลเป็น path ของ asset: ใบหน้าที่ผู้ใช้เลือก → ใบหน้ายืนยันใบแรก (ในกิจกรรมก่อน แล้วจึงในงานแต่งภาพ)
+/// → ใบหน้าตัวอย่างที่นำเข้า
 ///
 /// อ่านใบหน้าทุกใบของคนนั้น — ใช้ในคำสั่งที่มีหนึ่งแถวต่อคน · คำสั่งที่มีหนึ่งแถวต่อรูปให้ใช้ [`fill_covers`]
 pub const PERSON_COVER_SQL: &str = "COALESCE(\
-    'face/' || COALESCE(pe.cover_face_id, (SELECT MIN(v.face_id) FROM v_confirmed v WHERE v.person_id = pe.id)), \
+    'face/' || COALESCE(pe.cover_face_id, (SELECT MIN(v.face_id) FROM v_confirmed v WHERE v.person_id = pe.id), \
+      (SELECT MIN(v.face_id) FROM v_confirmed_all v WHERE v.person_id = pe.id)), \
     'sample/' || (SELECT MIN(s.id) FROM person_reference_samples s WHERE s.person_id = pe.id))";
 
 /// เงื่อนไข "รูปนี้มีใบหน้าที่ยืนยันแล้วของ …" เมื่อมองจากแถวรูป (ความหมายเดียวกับ view v_confirmed)
@@ -63,8 +65,11 @@ const AI_ON_PHOTO: &str = "FROM temp.ai_matches m WHERE m.revision_id = r.id";
 pub struct LibrarySummary {
     pub library_id: String,
     pub name: String,
+    /// กิจกรรมและรูปของกิจกรรม — ไม่รวมงานแต่งภาพ (DECISIONS ข้อ 102)
     pub event_count: i64,
     pub photo_count: i64,
+    /// งานแต่งภาพที่กำลังทำ (ยังไม่เสร็จ)
+    pub edit_job_count: i64,
     pub person_count: i64,
     /// ใบหน้าที่เห็นชัดและยังไม่มีชื่อ (`faces::CLEAR_FACE`) — ตัวเลขเดียวกับหน้าตรวจสอบใบหน้า
     pub unnamed_face_count: i64,
@@ -75,10 +80,15 @@ pub fn library_summary(conn: &Connection) -> Result<LibrarySummary> {
     Ok(LibrarySummary {
         library_id: db::meta_get(conn, "library_id")?.unwrap_or_default(),
         name: db::meta_get(conn, "name")?.unwrap_or_default(),
-        event_count: conn.query_row("SELECT COUNT(*) FROM events WHERE catalog_state = 'active'", [], |r| r.get(0))?,
+        event_count: conn.query_row("SELECT COUNT(*) FROM events WHERE catalog_state = 'active' AND kind = 'event'", [], |r| r.get(0))?,
+        edit_job_count: conn.query_row(
+            "SELECT COUNT(*) FROM events WHERE catalog_state = 'active' AND kind = 'edit' AND finished_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?,
         photo_count: conn.query_row(
             "SELECT COUNT(*) FROM photos p JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id
-             WHERE p.catalog_state = 'active' AND e.catalog_state = 'active'",
+             WHERE p.catalog_state = 'active' AND e.catalog_state = 'active' AND e.kind = 'event'",
             [],
             |r| r.get(0),
         )?,
@@ -88,7 +98,8 @@ pub fn library_summary(conn: &Connection) -> Result<LibrarySummary> {
                 "SELECT COUNT(*) FROM faces f
                  JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
                  JOIN photo_revisions r ON r.id = f.photo_revision_id
-                 JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
+                 JOIN event_photos ep ON ep.photo_id = p.id
+                 JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active' AND e.kind = 'event'
                  WHERE f.status = 'active' AND e.id NOT IN (SELECT event_id FROM temp.unavailable_events)
                    AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)
                    AND {}",
@@ -103,10 +114,56 @@ pub fn library_summary(conn: &Connection) -> Result<LibrarySummary> {
 
 // ───────────────────────── กิจกรรม ─────────────────────────
 
+/// แถวของตาราง `events` เป็นกิจกรรม หรือเป็นงานแต่งภาพ (โฟลเดอร์ที่เปิดมาคัดและแต่ง แล้วส่งออกไปเป็นกิจกรรม — DECISIONS ข้อ 102)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EventKind {
+    #[default]
+    Event,
+    Edit,
+}
+
+impl EventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventKind::Event => "event",
+            EventKind::Edit => "edit",
+        }
+    }
+    pub(crate) fn from_db(value: &str) -> EventKind {
+        if value == "edit" {
+            EventKind::Edit
+        } else {
+            EventKind::Event
+        }
+    }
+    pub(crate) fn other(self) -> EventKind {
+        match self {
+            EventKind::Event => EventKind::Edit,
+            EventKind::Edit => EventKind::Event,
+        }
+    }
+    /// คำเรียกในข้อความถึงผู้ใช้
+    pub(crate) fn noun(self) -> &'static str {
+        match self {
+            EventKind::Event => "กิจกรรม",
+            EventKind::Edit => "งานแต่งภาพ",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventSummary {
     pub id: String,
+    pub kind: EventKind,
+    /// ของงานแต่งภาพ: ทำเสร็จเมื่อไร (None = กำลังทำ) และกิจกรรมที่ได้จากการส่งออกครั้งล่าสุด (ถ้ายังอยู่ในคลัง)
+    pub finished_at: Option<String>,
+    pub output_event_id: Option<String>,
+    /// ของงานแต่งภาพ: แต่งไปแล้วกี่รูป (0 สำหรับกิจกรรม — ไม่นับ เพราะรายการกิจกรรมไม่ได้แสดง)
+    pub edited_photo_count: i64,
+    /// กิจกรรมที่มีแต่ไฟล์ RAW: น่าจะเป็นงานแต่งภาพ (หน้าจอเสนอให้ย้าย)
+    pub raw_only: bool,
     pub title: String,
     pub event_date: Option<String>,
     pub date_source: String,
@@ -205,8 +262,18 @@ fn event_select(archived: bool) -> String {
               WHERE ep.event_id = e.id AND p.catalog_state = 'active' AND l.available = 0),
            e.catalog_state = 'archived',
            (SELECT l.os_path FROM photo_locations l WHERE l.photo_id = {cover}),
-           e.archived_reason, e.archived_at
+           e.archived_reason, e.archived_at, e.kind, e.finished_at,
+           (SELECT o.id FROM events o WHERE o.id = e.output_event_id AND o.catalog_state = 'active'),
+           CASE WHEN e.kind = 'edit' THEN (SELECT COUNT(*) FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+              JOIN photo_edits x ON x.photo_id = p.id WHERE ep.event_id = e.id AND p.catalog_state = 'active') ELSE 0 END,
+           e.kind = 'event' AND EXISTS(SELECT 1 FROM event_source_bindings b WHERE b.event_id = e.id AND b.include_raw = 1)
+             AND EXISTS(SELECT 1 FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+                        WHERE ep.event_id = e.id AND p.catalog_state = 'active')
+             AND NOT EXISTS(SELECT 1 FROM event_photos ep JOIN photos p ON p.id = ep.photo_id
+                            JOIN photo_locations l ON l.photo_id = p.id
+                            WHERE ep.event_id = e.id AND p.catalog_state = 'active' AND NOT ({raw}))
          FROM events e WHERE e.catalog_state = '{state}'",
+        raw = crate::raw::filename_sql("l.filename_key"),
         total = count(""),
         ready = count(" AND r.thumbnail_status = 'ready'"),
         failed = count(" AND r.thumbnail_status = 'failed'"),
@@ -223,6 +290,11 @@ fn event_from_row(r: &rusqlite::Row) -> rusqlite::Result<(EventSummary, String)>
     Ok((
         EventSummary {
             id: r.get(0)?,
+            kind: EventKind::from_db(&r.get::<_, String>(19)?),
+            finished_at: r.get(20)?,
+            output_event_id: r.get(21)?,
+            edited_photo_count: r.get(22)?,
+            raw_only: r.get(23)?,
             title: r.get(1)?,
             event_date: r.get(2)?,
             date_source: r.get(3)?,
@@ -334,9 +406,14 @@ pub(crate) fn file_gone(path: &str) -> bool {
     matches!(Path::new(path).try_exists(), Ok(false))
 }
 
-/// เรียงวันกิจกรรมล่าสุดก่อน; งานไม่ทราบวันที่อยู่ท้ายเสมอ และ ID เป็นตัวตัดสินเมื่อเท่ากัน
-pub fn list_events(conn: &Connection, text: Option<&str>, archived: bool) -> Result<Vec<EventSummary>> {
-    let mut sql = event_select(archived);
+/// กิจกรรม หรืองานแต่งภาพ (ไม่ปนกัน) · เรียงวันกิจกรรมล่าสุดก่อน; งานไม่ทราบวันที่อยู่ท้ายเสมอ และ ID เป็นตัวตัดสินเมื่อเท่ากัน
+pub fn list_events(
+    conn: &Connection,
+    kind: EventKind,
+    text: Option<&str>,
+    archived: bool,
+) -> Result<Vec<EventSummary>> {
+    let mut sql = format!("{} AND e.kind = '{}'", event_select(archived), kind.as_str());
     let mut args: Vec<Value> = vec![];
     if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) {
         sql.push_str(" AND e.title_key LIKE ?1 ESCAPE '\\'");
@@ -362,7 +439,7 @@ pub fn get_event(conn: &Connection, event_id: &str) -> Result<EventDetail> {
                COUNT(DISTINCT x.photo_id) - COUNT(DISTINCT CASE WHEN x.confirmed = 1 THEN x.photo_id END),
                COUNT(DISTINCT CASE WHEN ed.photo_id IS NULL THEN x.photo_id END),
                EXISTS(SELECT 1 FROM pinned_persons pp WHERE pp.person_id = pe.id) AS pinned
-             FROM (SELECT v.person_id, v.photo_id, 1 AS confirmed FROM v_confirmed v WHERE v.event_id = ?1
+             FROM (SELECT v.person_id, v.photo_id, 1 AS confirmed FROM v_confirmed_all v WHERE v.event_id = ?1
                    UNION ALL
                    SELECT m.person_id, p.id, 0 FROM temp.ai_matches m
                      JOIN photos p ON p.current_revision_id = m.revision_id AND p.catalog_state = 'active'
@@ -816,6 +893,7 @@ pub struct PhotoDetails {
     pub photo: PhotoResult,
     pub path: String,
     pub file_size: i64,
+    pub event_kind: EventKind,
     pub event_date: Option<String>,
     pub original_available: bool,
     pub decode_error: Option<String>,
@@ -975,6 +1053,9 @@ fn build_filter(p: &SearchParams) -> Result<Filter> {
     if !events.is_empty() {
         let list: Vec<String> = events.iter().map(|id| f.arg(id.clone())).collect();
         f.sql.push_str(&format!(" AND e.id IN ({})", list.join(", ")));
+    } else {
+        // ไม่ระบุกิจกรรม = ทุกกิจกรรม: รูปในงานแต่งภาพไม่ใช่รูปของกิจกรรม และสำเนาที่ส่งออกแล้วจะซ้ำกัน (DECISIONS ข้อ 102)
+        f.sql.push_str(" AND e.kind = 'event'");
     }
 
     if let Some(d) = &p.date {
@@ -1088,7 +1169,7 @@ fn attach_people(conn: &Connection, items: &mut [PhotoResult]) -> Result<()> {
     let marks = vec!["?"; items.len()].join(", ");
     let sql = format!(
         "SELECT DISTINCT v.revision_id, pe.id, pe.display_name
-         FROM v_confirmed v JOIN persons pe ON pe.id = v.person_id
+         FROM v_confirmed_all v JOIN persons pe ON pe.id = v.person_id
          WHERE v.revision_id IN ({marks}) ORDER BY pe.name_key, pe.id"
     );
     let mut by_rev: HashMap<String, Vec<PersonRef>> = HashMap::new();
@@ -1342,7 +1423,10 @@ pub fn get_photo_details(app: &App, photo_id: &str) -> Result<PhotoDetails> {
         None => None,
     };
     let raw_start = photo.raw.then(crate::raw::start_settings);
+    let event_kind: String =
+        conn.query_row("SELECT kind FROM events WHERE id = ?1", [&photo.event_id], |r| r.get(0))?;
     Ok(PhotoDetails {
+        event_kind: EventKind::from_db(&event_kind),
         photo,
         path,
         file_size,
@@ -1427,9 +1511,9 @@ pub fn suggestions(conn: &Connection, text: &str, limit: Option<i64>) -> Result<
     let n = limit.unwrap_or(6).clamp(1, 20) as usize;
     let mut people = people::list(conn, &people::ListArgs { text: Some(text.to_string()), ..Default::default() })?;
     people.truncate(n);
-    let mut events = list_events(conn, Some(text), false)?;
+    let mut events = list_events(conn, EventKind::Event, Some(text), false)?;
     events.truncate(n);
-    let sql = format!("SELECT {PHOTO_COLS} {PHOTO_FROM} AND l.filename_key LIKE ?1 ESCAPE '\\' ORDER BY l.filename_key, p.id LIMIT ?2");
+    let sql = format!("SELECT {PHOTO_COLS} {PHOTO_FROM} AND e.kind = 'event' AND l.filename_key LIKE ?1 ESCAPE '\\' ORDER BY l.filename_key, p.id LIMIT ?2");
     let files = conn
         .prepare(&sql)?
         .query_map(params![util::like_pattern(text), n as i64], photo_from_row)?

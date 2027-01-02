@@ -159,7 +159,23 @@
     // แก้ชื่อกิจกรรมหนึ่งงานก่อนเพิ่ม (ไม่เปลี่ยนชื่อโฟลเดอร์จริง)
     const lightsRow = rows().find((r) => tid('import-draft-title', r).value === 'กิจกรรมจุดประทีป');
     await type(tid('import-draft-title', lightsRow), 'จุดประทีป ๒๕๖๙');
+    // เปิดเป็นงานแต่งภาพ (DECISIONS ข้อ 102): รวม RAW ให้เอง และคำในหน้าเปลี่ยนตาม · กลับเป็นกิจกรรมแล้วค่าเดิมกลับมา
+    expect(tid('import-kind-event')?.getAttribute('aria-selected') === 'true', 'โฟลเดอร์ที่มี JPEG เพิ่มเป็นกิจกรรม');
+    await click(tid('import-kind-edit'), 'เพิ่มเป็นงานแต่งภาพ');
+    await waitFor(() => tid('import-include-raw').getAttribute('aria-checked') === 'true' && text(tid('import-commit')).includes('งาน ·'), 'งานแต่งภาพรวม RAW ให้เอง');
+    await click(tid('import-kind-event'), 'เพิ่มเป็นกิจกรรม');
+    await waitFor(() => tid('import-include-raw').getAttribute('aria-checked') === 'false' && text(tid('import-commit')).includes('กิจกรรม'), 'กลับเป็นกิจกรรม');
     await stage('import-review', { titles });
+    // โฟลเดอร์ที่ชื่อเป็นปี: เสนอให้ผูกเป็นโฟลเดอร์กิจกรรม (DECISIONS ข้อ 103) — ดูรายการและเลือกได้ ปิดแล้วไม่มีอะไรถูกผูก
+    await click(tid('import-event-root'), 'ผูกโฟลเดอร์');
+    await waitFor(() => tids('event-root-folder').length === 3, 'โฟลเดอร์งานสามโฟลเดอร์ในปี 2569');
+    expect(text(tid('event-root-path')).endsWith('photos') && text(tid('event-root-count')).includes('3 กิจกรรม'), `ผูกโฟลเดอร์ที่เก็บปี: ${text(tid('event-root-path'))}`);
+    await click(tids('event-root-folder')[0].querySelector('[role="checkbox"]'), 'ไม่เลือกหนึ่งโฟลเดอร์');
+    await waitFor(() => text(tid('event-root-count')).includes('2 กิจกรรม') && tid('event-root-year').querySelector('[role="checkbox"]').getAttribute('aria-checked') === 'mixed', 'ปีเป็นเลือกบางส่วน');
+    await stage('event-root-dialog');
+    await click(document.querySelector('[role="dialog"] button[aria-label="ปิด"]'), 'ปิดโดยไม่ผูก');
+    await waitFor(() => !tid('event-root-path') && tid('import-review'), 'ยังอยู่หน้าตรวจรายการ');
+    expect((await rpc('get_event_root')) === null, 'ปิดแล้วไม่มีอะไรถูกผูก');
 
     // ── เพิ่มกิจกรรม
     await click(tid('import-commit'), 'ยืนยันเพิ่มกิจกรรม');
@@ -2082,6 +2098,67 @@
       }
     }
 
+    // ── งานแต่งภาพ (DECISIONS ข้อ 102): ย้ายกิจกรรมไปเป็นงานแต่งภาพ → ทำเสร็จ → กลับมาทำต่อ → กลับเป็นกิจกรรม
+    {
+      const eventsBefore = (await rpc('list_events', {})).length;
+      const before = await rpc('get_library_summary', {});
+      const undo = async () => click(await waitFor(() => all('[data-sonner-toast] button').find((b) => text(b) === 'เลิกทำ'), 'ปุ่มเลิกทำบนแถบแจ้งผล'), 'เลิกทำ');
+      location.hash = `#/events/${ai.id}?tab=info`;
+      await waitFor(() => tid('event-title') && text(tid('event-title')) === 'งานอบรม AI', 'หน้ากิจกรรมงานอบรม AI');
+      await openMenu(await see('event-more'), 'เมนูของกิจกรรม');
+      await click(await see('event-to-job'), 'ย้ายไปงานแต่งภาพ');
+      await waitFor(() => location.hash.startsWith(`#/edit-jobs/${ai.id}`) && location.hash.includes('tab=info'), 'อยู่หน้าเดิมแท็บเดิม ที่อยู่ใหม่');
+      expect(tid('nav-edit-jobs').getAttribute('aria-current') === 'page' && !tid('event-detail-tags'), 'เมนูซ้ายอยู่ที่งานแต่งภาพ และไม่มีป้าย');
+      await waitFor(async () => (await rpc('list_events', {})).length === eventsBefore - 1, 'ไม่นับเป็นกิจกรรมแล้ว');
+      const after = await rpc('get_library_summary', {});
+      expect(after.editJobCount === 1 && after.photoCount < before.photoCount, `จำนวนรูปของคลังไม่รวมงานแต่งภาพ: ${JSON.stringify(after)}`);
+      await stage('edit-job-detail');
+      await click(tid('nav-edit-jobs'), 'เมนูงานแต่งภาพ');
+      const jobCard = () => tids('event-card', tid('edit-job-grid') ?? document.createElement('i')).find((c) => c.dataset.eventId === ai.id);
+      await waitFor(jobCard, 'การ์ดงานแต่งภาพ');
+      expect(/แต่งแล้ว \d+\/\d+/.test(text(tid('job-card-progress', jobCard()))), `การ์ดบอกว่าแต่งไปกี่รูป: ${text(jobCard())}`);
+      await stage('edit-jobs');
+      await openMenu(tid('event-card-more', jobCard().parentElement), 'เมนูบนการ์ดงานแต่งภาพ');
+      await click(await see('job-finish'), 'ทำเสร็จแล้ว');
+      await waitFor(() => !tid('edit-job-grid'), 'ไม่เหลืองานที่กำลังทำ');
+      await click(tid('edit-jobs-tab-done'), 'แท็บเสร็จแล้ว');
+      await waitFor(() => jobCard() && tid('job-card-finished', jobCard()), 'งานอยู่ในแท็บเสร็จแล้ว');
+      // แท็บที่เปิดไว้ถูกจำ: ไปหน้าอื่นแล้วกลับมา
+      await click(tid('nav-home'), 'หน้าหลัก');
+      await click(tid('nav-edit-jobs'), 'กลับมางานแต่งภาพ');
+      await waitFor(() => tid('edit-jobs-tab-done')?.getAttribute('aria-selected') === 'true' && jobCard(), 'ยังอยู่แท็บเสร็จแล้ว');
+      await stage('edit-jobs-done');
+      await openMenu(tid('event-card-more', jobCard().parentElement), 'เมนูบนการ์ดงานแต่งภาพ');
+      await click(await see('job-to-event'), 'ย้ายไปกิจกรรม');
+      await waitFor(async () => (await rpc('list_events', {})).length === eventsBefore, 'กลับเป็นกิจกรรม');
+      await undo();
+      await waitFor(async () => (await rpc('list_events', { kind: 'edit' })).length === 1, 'เลิกทำ: เป็นงานแต่งภาพอีกครั้ง');
+      // ลิงก์ของกิจกรรมเดิมยังใช้ได้ พาไปที่อยู่ใหม่
+      location.hash = `#/events/${ai.id}`;
+      await waitFor(() => location.hash.startsWith(`#/edit-jobs/${ai.id}`) && tid('event-title'), 'ลิงก์เดิมพาไปงานแต่งภาพ');
+      await openMenu(await see('event-more'), 'เมนูของงานแต่งภาพ');
+      await click(await see('job-to-event'), 'ย้ายไปกิจกรรม');
+      await waitFor(() => location.hash.startsWith(`#/events/${ai.id}`), 'กลับมาเป็นกิจกรรม');
+      const restored = await rpc('get_library_summary', {});
+      expect(restored.photoCount === before.photoCount && restored.editJobCount === 0 && restored.eventCount === before.eventCount, 'จำนวนของคลังกลับมาเท่าเดิม');
+    }
+
+    // ── โฟลเดอร์กิจกรรม (DECISIONS ข้อ 103): ผูกแล้วงานที่อยู่ในคลังไม่ซ้ำ · เห็นในหน้ากิจกรรม · เลิกผูกแล้วกิจกรรมอยู่ครบ
+    {
+      const eventsBefore = (await rpc('list_events', {})).length;
+      const result = await rpc('set_event_root', { path: '__PHOTOS__', skipped: [] });
+      expect(result.added.length === 0 && result.removed.length === 0, `ทุกงานอยู่ในคลังแล้ว: ${JSON.stringify(result)}`);
+      location.hash = '#/home';
+      location.hash = '#/events';
+      const button = await waitFor(() => text(tid('event-root-button') ?? document.body).trim() === 'photos' && tid('event-root-button'), 'ปุ่มโฟลเดอร์กิจกรรมแสดงชื่อโฟลเดอร์');
+      await stage('event-root-bound');
+      await click(button, 'โฟลเดอร์กิจกรรม');
+      await waitFor(() => tids('event-root-folder').length === 3 && tids('event-root-folder').every((row) => row.dataset.state === 'in_library'), 'ทั้งสามโฟลเดอร์อยู่ในคลังแล้ว');
+      await click(await see('event-root-clear'), 'เลิกผูก');
+      await waitFor(() => text(tid('event-root-button') ?? document.body).includes('ผูกโฟลเดอร์กิจกรรม'), 'ปุ่มกลับเป็นผูกโฟลเดอร์');
+      expect((await rpc('list_events', {})).length === eventsBefore, 'กิจกรรมอยู่ครบ');
+    }
+
     // ── S12/S13: นำกิจกรรมออกจากคลังแล้วนำกลับ (DECISIONS ข้อ 62) — รูปและจำนวนรูปของบุคคลหายไปด้วย ชื่อบุคคลถูกเก็บไว้ ไฟล์ไม่ถูกแตะ (ตัวรันตรวจต้นฉบับท้ายเทสต์)
     {
       const eventsBefore = (await rpc('list_events', {})).length;
@@ -2390,6 +2467,48 @@
         `เก็บสามใบของชุดเดียว สองใบเป็นของผู้ใช้ (ได้ ${JSON.stringify(culled.map((i) => [i.filename, i.flag, i.flagAi?.reason]))})`,
       );
       await stage('cull-compare-applied');
+
+      // ส่งออกเป็นกิจกรรม (DECISIONS ข้อ 104): งานที่คัดเสร็จ → โฟลเดอร์ในปีของงาน → กิจกรรมที่มีเฉพาะรูปที่เก็บ
+      const eventsBefore = (await rpc('list_events', {})).length;
+      await rpc('set_event_root', { path: '__PHOTOS__', skipped: [] });
+      await rpc('set_event_kind', { eventIds: [eventId], kind: 'edit' });
+      location.hash = `#/edit-jobs/${eventId}`;
+      await click(await see('event-export-open'), 'ส่งออกเป็นกิจกรรม');
+      const confirmExport = () => tid('event-export-confirm');
+      const planned = (n) => waitFor(() => text(confirmExport()) === `ส่งออก ${n} รูป` && !confirmExport().disabled, `แผนส่งออก ${n} รูป`);
+      await planned(3);
+      expect(/2570$/.test(text(tid('event-export-year'))) && tid('event-export-name').value === '701201 ถ่ายต่อกัน', `ปลายทางที่เสนอ: ${text(tid('event-export-year'))} · ${tid('event-export-name').value}`);
+      expect(text(tid('event-export-event')).includes('“ถ่ายต่อกัน” · 1 ธ.ค. 2570'), `กิจกรรมที่จะได้: ${text(tid('event-export-event'))}`);
+      await stage('event-export');
+      await click(tid('event-export-photos-not_rejected'), 'ทุกรูปที่ไม่ได้คัดออก');
+      await type(tid('event-export-name'), '701201 ถ่ายรูปหมู่');
+      await waitFor(() => text(tid('event-export-event')).includes('“ถ่ายรูปหมู่”'), 'ชื่อกิจกรรมตามชื่อโฟลเดอร์');
+      // ปิดแล้วเปิดใหม่: ที่แก้ไว้ยังอยู่
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิก');
+      await waitFor(() => !tid('event-export'), 'ปิดหน้าต่าง');
+      await click(tid('event-export-open'), 'ส่งออกเป็นกิจกรรม');
+      await see('event-export-name');
+      expect(tid('event-export-name').value === '701201 ถ่ายรูปหมู่' && tid('event-export-photos-not_rejected').getAttribute('aria-checked') === 'true', 'จำชื่อและรูปที่เลือกไว้');
+      await click(tid('event-export-photos-picked'), 'ที่คัดไว้');
+      await planned(3);
+      await click(confirmExport(), 'ส่งออก');
+      await see('export-report', 'รายงานการส่งออก', 30000);
+      expect(text(tid('export-report-event')).includes('“ถ่ายรูปหมู่”'), `รายงานบอกกิจกรรม: ${text(tid('export-report'))}`);
+      await stage('event-export-report');
+      await click(tid('export-open-event'), 'เปิดกิจกรรม');
+      await waitFor(() => location.hash.startsWith('#/events/') && text(tid('event-title') ?? document.body) === 'ถ่ายรูปหมู่' && !tid('export-report'), 'หน้ากิจกรรมใหม่ ไม่มีหน้าต่างค้าง');
+      await waitFor(() => tids('photo-card').length === 3, 'มีเฉพาะสามรูปที่เก็บ', 30000);
+      await stage('event-export-event');
+      // กลับไปที่งาน: เสร็จแล้ว เปิดกิจกรรมที่ได้ได้ · ส่งออกอีกครั้ง = บอกว่าครบแล้ว
+      location.hash = `#/edit-jobs/${eventId}`;
+      await see('job-output-event', 'ลิงก์ไปกิจกรรมที่ส่งออกไว้');
+      await click(await see('event-export-open'), 'ส่งออกเป็นกิจกรรม');
+      await see('event-export-complete', 'บอกว่าส่งออกครบแล้ว');
+      expect(tid('event-export-name').value === '701201 ถ่ายรูปหมู่' && confirmExport().disabled, 'เสนอโฟลเดอร์ของกิจกรรมเดิม ไม่มีอะไรให้ส่งออก');
+      await stage('event-export-complete');
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิก');
+      expect((await rpc('list_events', {})).length === eventsBefore, 'งานแต่งภาพไม่นับเป็นกิจกรรม กิจกรรมใหม่นับหนึ่ง');
+      await rpc('clear_event_root', {});
     }
 
     expect(problems.length === 0, `มีปัญหาระหว่างรัน: ${problems.join(' | ')}`);

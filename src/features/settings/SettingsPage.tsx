@@ -2,20 +2,21 @@ import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { CircleCheck, CircleX, DatabaseBackup, Download, FileSearch, HardDrive, Info, Keyboard, Monitor, Moon, ScanFace, Sun, TriangleAlert, UsersRound } from 'lucide-react';
+import { CircleCheck, CircleX, DatabaseBackup, Download, FileSearch, FolderSync, HardDrive, Info, Keyboard, Monitor, Moon, ScanFace, Sun, TriangleAlert, UsersRound } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { useViewParams } from '@/app/useViewParams';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
 import { Tabs } from '@/components/ui/Form';
+import { useEventRootDialog } from '@/features/events/EventRootDialog';
 import { FaceModelNotice } from '@/features/faces/FaceModelNotice';
 import { UpdateSection } from '@/features/update/UpdateSection';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, newRequestId } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
 import type { Capabilities, FaceAnalysisStatus, LegacyImportResult, LegacyReport } from '@/lib/ipc/types';
-import { invalidatePeopleData, useCapabilities, useSummary } from '@/lib/queries';
+import { invalidatePeopleData, useCapabilities, useEventRoot, useSummary } from '@/lib/queries';
 import { useSettings, type ThemeChoice } from '@/stores/settings';
 import { BackupSection } from './BackupSection';
 
@@ -167,8 +168,33 @@ function LibraryTab({ capabilities }: { capabilities: Capabilities }) {
         )}
         <p className="mt-2 text-[13px] text-muted">ฐานข้อมูลเก็บชื่อบุคคล การยืนยัน และข้อมูลกิจกรรม ส่วนภาพย่อสร้างใหม่ได้เมื่อโฟลเดอร์ต้นทางพร้อม — ไฟล์รูปต้นฉบับอยู่ในโฟลเดอร์เดิมเสมอ</p>
       </section>
+      <EventRootSection />
       <BackupSection />
     </>
+  );
+}
+
+function EventRootSection() {
+  const root = useEventRoot();
+  const { pick, open, dialog } = useEventRootDialog();
+  const bound = root.data;
+  return (
+    <section className={CARD} data-testid="settings-event-root">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+            <FolderSync className="size-5 text-muted" aria-hidden /> โฟลเดอร์กิจกรรม
+          </h2>
+          <p className="mt-1 truncate text-sm text-muted" title={bound?.path}>
+            {bound ? `${bound.path}${bound.available ? '' : ' (เปิดไม่ได้ตอนนี้)'}` : 'ผูกโฟลเดอร์ที่แยกเป็นปีครั้งเดียว งานใหม่เข้าคลังเอง'}
+          </p>
+        </div>
+        <Button onClick={() => (bound?.available ? open(bound.path) : pick())} data-testid="settings-event-root-open">
+          {bound?.available ? 'ตั้งค่า' : 'เลือกโฟลเดอร์'}
+        </Button>
+      </div>
+      {dialog}
+    </section>
   );
 }
 

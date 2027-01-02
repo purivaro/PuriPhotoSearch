@@ -62,6 +62,16 @@ export function useRemovedEvents() {
   return useQuery({ queryKey: ['events', 'removed'], queryFn: () => call('list_events', { archived: true }) });
 }
 
+/** งานแต่งภาพ (DECISIONS ข้อ 102) · `removed` = ที่นำออกจากคลัง — key ขึ้นต้นด้วย 'events' จึงโหลดใหม่พร้อมกัน */
+export function useEditJobs(removed = false) {
+  return useQuery({ queryKey: ['events', 'edit-jobs', removed], queryFn: () => call('list_events', { kind: 'edit', archived: removed }) });
+}
+
+/** โฟลเดอร์กิจกรรมที่ผูกไว้ (DECISIONS ข้อ 103) · null = ยังไม่ได้ผูก */
+export function useEventRoot() {
+  return useQuery({ queryKey: ['events', 'root'], queryFn: () => call('get_event_root', {}) });
+}
+
 /** ป้ายกิจกรรมทั้งหมด (DECISIONS ข้อ 67) — key ขึ้นต้นด้วย 'events' จึงโหลดใหม่พร้อมรายการกิจกรรม */
 export function useEventTags() {
   return useQuery({ queryKey: ['events', 'tags'], queryFn: () => call('list_event_tags', {}) });

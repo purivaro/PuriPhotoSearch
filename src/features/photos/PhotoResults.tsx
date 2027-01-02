@@ -52,6 +52,8 @@ interface PhotoResultsProps {
   selectionActions?: (ctx: { photos: PhotoResult[] | null; clear: () => void }) => ReactNode;
   /** แสดงแถบปรับขนาดรูปในแถวหัว (ปิดได้เมื่อหน้านั้นวางแถบไว้ในแถบเครื่องมือของตัวเอง) */
   sizeControl?: boolean;
+  /** secondary = หน้านั้นมีปุ่มหลักของตัวเองแล้ว (งานแต่งภาพ: ส่งออกเป็นกิจกรรม) */
+  exportVariant?: 'primary' | 'secondary';
   /** "แต่งรูปของคนนี้": เมื่อผลของเงื่อนไขปัจจุบันโหลดเสร็จ เปิดรูปแรกในหน้าแต่งภาพ แล้วแจ้งว่าเปิดได้หรือไม่ (ไม่มีรูปเหลือ) */
   autoEdit?: boolean;
   onAutoEditHandled?: (opened: boolean) => void;
@@ -73,7 +75,7 @@ function clearArea(inside: Element): { top: number; bottom: number } {
  * ผลรูปหนึ่งชุด: โหลด/ผิดพลาด/ว่าง → grid → แถบเลือกหลายรูป → ส่งออก → เปิดตัวดูภาพตามลำดับผลเดิม
  * ใช้ร่วมกันในหน้ากิจกรรม บุคคล และค้นหา เพื่อให้พฤติกรรมการเลือกและเปิดรูปตรงกันทุกหน้า
  */
-export function PhotoResults({ query, label, originLabel, showEvent, selectionKey, empty, summary, selectionActions, sizeControl = true, autoEdit, onAutoEditHandled }: PhotoResultsProps) {
+export function PhotoResults({ query, label, originLabel, showEvent, selectionKey, empty, summary, selectionActions, sizeControl = true, exportVariant = 'primary', autoEdit, onAutoEditHandled }: PhotoResultsProps) {
   const list = usePhotoList(query);
   const viewer = useViewer();
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
@@ -244,7 +246,7 @@ export function PhotoResults({ query, label, originLabel, showEvent, selectionKe
           )}
           <Button
             size="sm"
-            variant="primary"
+            variant={exportVariant}
             icon={<Upload className="size-4" aria-hidden />}
             disabled={snapshot.isPending}
             onClick={selected > 0 ? exportSelected : exportEverything}

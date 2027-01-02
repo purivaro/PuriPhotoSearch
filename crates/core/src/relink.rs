@@ -204,6 +204,30 @@ pub fn preview(app: &App, event_id: &str, new_folder: &str) -> Result<RelinkPrev
     })
 }
 
+/// เปลี่ยนโฟลเดอร์ของกิจกรรม และตำแหน่งของรูปที่จับคู่ได้ (ภายใน transaction ของผู้เรียก)
+pub(crate) fn move_event(
+    conn: &Connection,
+    event_id: &str,
+    new_folder: &Path,
+    moves: &[(String, PathBuf)],
+) -> Result<()> {
+    conn.execute(
+        "UPDATE event_source_bindings SET folder_path = ?2, folder_key = ?2 WHERE event_id = ?1 AND active = 1",
+        params![event_id, util::path_key(new_folder)],
+    )?;
+    let now = util::now();
+    for (photo_id, path) in moves {
+        conn.execute(
+            "UPDATE photo_locations SET os_path = ?2, path_key = ?2, available = 1, verified_at = ?3 WHERE photo_id = ?1",
+            params![photo_id, util::path_key(path), now],
+        )?;
+    }
+    // โฟลเดอร์เปิดได้แล้ว: เลิกสถานะ "เก็บไว้ทั้งที่โฟลเดอร์ไม่อยู่" และกลับเข้าคิวตรวจสอบใบหน้า (DECISIONS ข้อ 68)
+    conn.execute("UPDATE events SET keep_missing = 0 WHERE id = ?1", [event_id])?;
+    conn.execute("DELETE FROM temp.unavailable_events WHERE event_id = ?1", [event_id])?;
+    Ok(())
+}
+
 pub fn commit(app: &App, event_id: &str, new_folder: &str, include_siblings: bool) -> Result<RelinkResult> {
     let result = {
         let mut conn = app.db();
@@ -219,21 +243,9 @@ pub fn commit(app: &App, event_id: &str, new_folder: &str, include_siblings: boo
         let now = util::now();
         let (mut relinked, mut unresolved) = (0, 0);
         for p in &all {
-            tx.execute(
-                "UPDATE event_source_bindings SET folder_path = ?2, folder_key = ?3 WHERE event_id = ?1 AND active = 1",
-                params![p.summary.event_id, p.summary.new_folder, util::path_key(Path::new(&p.summary.new_folder))],
-            )?;
-            for (photo_id, path) in &p.moves {
-                tx.execute(
-                    "UPDATE photo_locations SET os_path = ?2, path_key = ?3, available = 1, verified_at = ?4 WHERE photo_id = ?1",
-                    params![photo_id, util::path_key(path), util::path_key(path), now],
-                )?;
-            }
+            move_event(&tx, &p.summary.event_id, Path::new(&p.summary.new_folder), &p.moves)?;
             relinked += p.moves.len();
             unresolved += p.summary.photos - p.moves.len();
-            // โฟลเดอร์เปิดได้แล้ว: เลิกสถานะ "เก็บไว้ทั้งที่โฟลเดอร์ไม่อยู่" และกลับเข้าคิวตรวจสอบใบหน้า (DECISIONS ข้อ 68)
-            tx.execute("UPDATE events SET keep_missing = 0 WHERE id = ?1", [&p.summary.event_id])?;
-            tx.execute("DELETE FROM temp.unavailable_events WHERE event_id = ?1", [&p.summary.event_id])?;
         }
         // โฟลเดอร์แม่ของแหล่งรูป: ย้ายตามเมื่อกิจกรรมทุกงานของแหล่งนี้อยู่ใต้ตำแหน่งใหม่แล้ว
         let source_id = &all[0].source_id;

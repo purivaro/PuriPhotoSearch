@@ -36,7 +36,7 @@ pub fn list(conn: &Connection) -> Result<Vec<EventTagSummary>> {
         .prepare(
             "SELECT t.id, t.name, t.color,
                (SELECT COUNT(*) FROM event_tag_links l JOIN events e ON e.id = l.event_id
-                 WHERE l.tag_id = t.id AND e.catalog_state = 'active')
+                 WHERE l.tag_id = t.id AND e.catalog_state = 'active' AND e.kind = 'event')
              FROM event_tags t ORDER BY t.name_key, t.id",
         )?
         .query_map([], |r| {

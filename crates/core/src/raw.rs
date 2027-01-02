@@ -44,6 +44,12 @@ pub fn is_raw_path(path: &Path) -> bool {
     path.extension().is_some_and(|e| is_raw_ext(&e.to_string_lossy()))
 }
 
+/// เงื่อนไข SQL "ชื่อไฟล์ในคอลัมน์นี้เป็น RAW" (`column` เก็บชื่อแบบตัวพิมพ์เล็ก เช่น `filename_key`)
+pub fn filename_sql(column: &str) -> String {
+    let likes: Vec<String> = EXTS.iter().map(|ext| format!("{column} LIKE '%.{ext}'")).collect();
+    likes.join(" OR ")
+}
+
 /// bytes เป็นไฟล์ RAW หรือไม่ ดูจากหัวไฟล์ (TIFF ซึ่ง ARW NEF CR2 DNG PEF SRW ใช้, RW2, ORF, CR3, RAF) — ไม่ถอดรหัส
 /// (TIFF ธรรมดาก็ผ่านข้อนี้ แต่แอปไม่รับไฟล์ .tif ตั้งแต่ชื่อไฟล์ — ถ้าหลุดมา ตัวถอดรหัสจะแจ้งว่าเปิดไม่ได้)
 pub fn is_raw_bytes(bytes: &[u8]) -> bool {

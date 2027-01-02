@@ -20,7 +20,7 @@ import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, isErrorCode, newRequestId } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
 import type { Id, PersonSummary, ReviewFace, ReviewOverview } from '@/lib/ipc/types';
-import { invalidatePeopleData, isJobActive, qk, useActiveJobs, useCapabilities, useEvents } from '@/lib/queries';
+import { invalidatePeopleData, isJobActive, qk, useActiveJobs, useCapabilities, useEditJobs, useEvents } from '@/lib/queries';
 import { defaultTab, photoIdsOf, queueGroups, resolveGroup, selectAllFaces, selectedFaceIds, selectionCheckState, toggleFace, type QueueGroup, type ReviewTab } from './reviewModel';
 
 const VIEW = { session: ['tab', 'event'] } as const;
@@ -36,9 +36,11 @@ export function ReviewPage() {
   const tabParam = params.get('tab');
   const capabilities = useCapabilities();
   const events = useEvents('');
+  const editJobs = useEditJobs();
   // กิจกรรมที่จำไว้ถูกนำออกจากคลังไปแล้ว = ดูทุกกิจกรรม
   const wantedEvent = params.get('event');
-  const eventId = events.data && !events.data.some((event) => event.id === wantedEvent) ? null : wantedEvent;
+  const known = events.data && editJobs.data && [...events.data, ...editJobs.data];
+  const eventId = known && !known.some((event) => event.id === wantedEvent) ? null : wantedEvent;
   // คิวเป็นภาพ ณ ตอนที่โหลด: ไม่โหลดใหม่เองเมื่อสลับหน้าต่างหรือระหว่างงานวิเคราะห์ เพื่อไม่ให้รายการที่กำลังตรวจสลับตำแหน่งโดยไม่แจ้ง
   // โหลดใหม่เมื่อผู้ใช้ทำคำสั่งเอง (ยืนยัน/ปฏิเสธ) หรือกด "อัปเดตคิว"
   const overview = useQuery({
@@ -64,7 +66,7 @@ export function ReviewPage() {
 
   const face = capabilities.data?.faceAnalysis;
   const tab: ReviewTab = tabParam === 'unknown' || tabParam === 'suggested' ? tabParam : overview.data ? defaultTab(overview.data) : 'suggested';
-  const scopeEvent = eventId ? events.data?.find((e) => e.id === eventId) : undefined;
+  const scopeEvent = eventId ? known?.find((e) => e.id === eventId) : undefined;
 
   return (
     <Page>
@@ -82,6 +84,16 @@ export function ReviewPage() {
                 {event.title}
               </option>
             ))}
+            {/* คิวรวมไม่มีใบหน้าของงานแต่งภาพ (สำเนาที่ส่งออกจะขึ้นแทน) แต่เลือกดูทีละงานได้ */}
+            {editJobs.data && editJobs.data.length > 0 && (
+              <optgroup label="งานแต่งภาพ">
+                {editJobs.data.map((job) => (
+                  <option key={job.id} value={job.id}>
+                    {job.title}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </Select>
         </label>
         {overview.data && (
@@ -157,6 +169,9 @@ function PendingAnalysisNotice({ count, eventId, canAnalyze }: { count: number; 
     </InlineNotice>
   );
 }
+
+/** รูปที่ยังมีคนไม่มีชื่อ: ทั้งคลังดูที่หน้าค้นหา · งานเดียวดูในหน้าของงานนั้น (หน้าค้นหาไม่มีงานแต่งภาพ) */
+const unnamedPhotosPath = (eventId: Id | null) => (eventId ? `/events/${eventId}?face=no_person` : '/search?face=no_person');
 
 /** กลุ่มที่เปิดค้างไว้ของแต่ละขอบเขตกิจกรรม (null = ทุกกิจกรรม) */
 const lastPicked = new Map<Id | null, { tab: ReviewTab; id: Id; index: number }>();
@@ -253,7 +268,7 @@ function ReviewWorkspace({ overview, eventId, tab, onTabChange, modelReady }: { 
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
             อีก {formatCount(overview.singleFaceCount)} ใบหน้ายังไม่เข้ากลุ่มใด (พบครั้งเดียว ไม่คล้ายใบหน้าอื่นพอ หรือภาพไม่ชัดพอให้ AI จัดให้) ตั้งชื่อได้จากตัวดูภาพโดยคลิกที่กรอบใบหน้า —{' '}
-            <Link to={`/search?face=no_person${eventId ? `&e=${eventId}` : ''}`} className="font-semibold text-action hover:underline">
+            <Link to={unnamedPhotosPath(eventId)} className="font-semibold text-action hover:underline">
               ดูรูปที่ยังไม่มีชื่อบุคคล
             </Link>
           </span>
@@ -292,7 +307,7 @@ function AllDone({ overview, eventId, modelReady }: { overview: ReviewOverview; 
             </Link>
             {overview.singleFaceCount > 0 && (
               <Link
-                to={`/search?face=no_person${eventId ? `&e=${eventId}` : ''}`}
+                to={unnamedPhotosPath(eventId)}
                 className="inline-flex h-10 items-center rounded-control bg-action px-4 text-sm font-semibold text-on-action hover:bg-action-hover"
               >
                 ดูรูปที่ยังไม่มีชื่อบุคคล

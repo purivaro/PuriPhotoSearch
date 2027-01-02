@@ -1,8 +1,9 @@
-import { Link } from 'react-router';
-import { DatabaseBackup, FolderPlus, HardDrive, Info, Search, UserRoundPen } from 'lucide-react';
+import { Link, useNavigate } from 'react-router';
+import { DatabaseBackup, FolderPlus, FolderSync, HardDrive, Info, Search, UserRoundPen } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { InlineNotice } from '@/components/ui/Feedback';
 import { FaceModelNotice } from '@/features/faces/FaceModelNotice';
+import { useEventRootDialog } from '@/features/events/EventRootDialog';
 import { useCapabilities, useSummary } from '@/lib/queries';
 import { LogoMark } from './Logo';
 import { useDocumentTitle } from './PageLayout';
@@ -18,9 +19,11 @@ const STEPS = [
 export function WelcomePage() {
   useDocumentTitle('เริ่มต้นใช้งาน');
   const startImport = useStartImport();
+  const navigate = useNavigate();
+  const eventRoot = useEventRootDialog({ onSaved: () => void navigate('/events') });
   const capabilities = useCapabilities();
   const summary = useSummary();
-  const hasLibrary = (summary.data?.eventCount ?? 0) > 0;
+  const hasLibrary = (summary.data?.eventCount ?? 0) + (summary.data?.editJobCount ?? 0) > 0;
 
   return (
     <div className="scroll-thin flex h-full flex-col overflow-y-auto bg-canvas">
@@ -58,6 +61,10 @@ export function WelcomePage() {
         </p>
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm">
+          <button type="button" onClick={eventRoot.pick} className="inline-flex items-center gap-1.5 font-semibold text-action hover:underline" data-testid="welcome-event-root">
+            <FolderSync className="size-4" aria-hidden />
+            รูปแยกโฟลเดอร์ตามปีอยู่แล้ว
+          </button>
           <Link to="/settings?tab=migration" className="inline-flex items-center gap-1.5 font-semibold text-action hover:underline" data-testid="welcome-legacy">
             <DatabaseBackup className="size-4" aria-hidden />
             นำเข้าข้อมูลจากเวอร์ชัน Python
@@ -76,6 +83,7 @@ export function WelcomePage() {
             ยังเชื่อมต่อส่วนประมวลผลของแอปไม่ได้ ปุ่มเพิ่มโฟลเดอร์อาจใช้ไม่ได้จนกว่าจะเชื่อมต่อสำเร็จ
           </InlineNotice>
         )}
+        {eventRoot.dialog}
       </div>
     </div>
   );

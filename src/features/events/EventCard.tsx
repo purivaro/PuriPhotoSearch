@@ -3,16 +3,17 @@ import { Link } from 'react-router';
 import { Calendar, Check, CircleCheck, CloudOff, Image as ImageIcon, ImageOff, ScanFace, TriangleAlert } from 'lucide-react';
 import { Spinner, StatusBadge } from '@/components/ui/Feedback';
 import { cn } from '@/lib/cn';
-import { formatCount, formatThaiDate } from '@/lib/format';
+import { formatCount, formatInstant, formatThaiDate } from '@/lib/format';
 import { assetUrl } from '@/lib/ipc/client';
 import type { CoverFocus, EventSummary, Id } from '@/lib/ipc/types';
 import { useCapabilities } from '@/lib/queries';
 import { CARD_COVER_ASPECT, coverPosition } from './coverFocus';
+import { eventPath } from './eventKind';
 import { TagPills } from './EventTags';
 import { EventCardMenu, hasMissingPhotos } from './RemoveFromLibrary';
 
-/** สถานะ "ข้อมูลรูปพร้อม" ของกิจกรรม — แยกจากความพร้อมของโฟลเดอร์ต้นทาง */
-export function EventStatus({ event }: { event: EventSummary }) {
+/** สิ่งที่ยังไม่เรียบร้อยของกิจกรรม — แยกจากความพร้อมของโฟลเดอร์ต้นทาง · พร้อมครบแล้วไม่ขึ้นอะไร */
+function EventStatus({ event }: { event: EventSummary }) {
   const faceReady = useCapabilities().data?.faceAnalysis.available ?? false;
   if (event.activeJobId) {
     // ภาพย่อครบแล้วแต่งานยังเดิน = กำลังวิเคราะห์ใบหน้า (เป็นคนละสถานะกับ "ข้อมูลรูปพร้อม")
@@ -44,11 +45,7 @@ export function EventStatus({ event }: { event: EventSummary }) {
       </StatusBadge>
     );
   }
-  return (
-    <StatusBadge tone="ok" icon={<CircleCheck aria-hidden />}>
-      ข้อมูลรูปพร้อม
-    </StatusBadge>
-  );
+  return null;
 }
 
 /**
@@ -137,9 +134,10 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
     // ปุ่มเมนูอยู่นอก Link (ปุ่มซ้อนในลิงก์ไม่ได้) วางทับมุมภาพปก
     <div className="group relative h-full">
       <Link
-        to={`/events/${event.id}`}
+        to={eventPath(event)}
         data-testid="event-card"
         data-event-id={event.id}
+        data-kind={event.kind}
         title={event.folderPath}
         className={cn(
           'block h-full overflow-hidden rounded-card border bg-surface shadow-card transition-shadow hover:shadow-raised',
@@ -158,7 +156,7 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
         </div>
         <div className="px-4 pt-3 pb-3.5">
           <div className="flex items-start justify-between gap-2">
-            <h3 className="min-w-0 truncate text-[17px] font-bold text-ink">{event.title}</h3>
+            <h3 className="line-clamp-2 min-w-0 text-[17px] font-bold text-ink">{event.title}</h3>
             <span className="shrink-0">
               <EventStatus event={event} />
             </span>
@@ -174,8 +172,9 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
               {formatCount(event.photoCount)} รูป
             </span>
           </p>
-          <TagPills tags={event.tags} className="mt-2" />
-          {facePending && (
+          {event.kind === 'event' && <TagPills tags={event.tags} className="mt-2" />}
+          {event.kind === 'edit' && event.photoCount > 0 && <JobProgress event={event} />}
+          {facePending && event.kind === 'event' && (
             <p className="mt-1 flex items-center gap-1.5 text-[13px] text-muted" data-testid="event-face-progress">
               <ScanFace className="size-4" aria-hidden />
               วิเคราะห์ใบหน้า {formatCount(event.faceAnalyzedCount)}/{formatCount(event.photoCount)}
@@ -189,7 +188,7 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
           type="button"
           role="checkbox"
           aria-checked={selection.selected}
-          aria-label={`เลือกกิจกรรม ${event.title}`}
+          aria-label={`เลือก ${event.title}`}
           data-testid="event-card-select"
           onClick={selection.onToggle}
           className={cn(
@@ -202,6 +201,25 @@ export function EventCard({ event, highlighted, selection }: { event: EventSumma
         </button>
       )}
       <EventCardMenu event={event} />
+    </div>
+  );
+}
+
+/** งานแต่งภาพทำไปถึงไหน: แต่งแล้วกี่รูป หรือเสร็จเมื่อไร */
+function JobProgress({ event }: { event: EventSummary }) {
+  if (event.finishedAt) {
+    return (
+      <p className="mt-2 flex items-center gap-1.5 text-[13px] text-muted" data-testid="job-card-finished">
+        <CircleCheck className="size-4 text-ok" aria-hidden /> เสร็จเมื่อ {formatInstant(event.finishedAt)}
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2.5 flex items-center gap-2.5 text-[13px] text-muted" data-testid="job-card-progress">
+      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-sunken" aria-hidden>
+        <span className="block h-full rounded-full bg-line-strong" style={{ width: `${(event.editedPhotoCount / event.photoCount) * 100}%` }} />
+      </span>
+      แต่งแล้ว {formatCount(event.editedPhotoCount)}/{formatCount(event.photoCount)}
     </div>
   );
 }

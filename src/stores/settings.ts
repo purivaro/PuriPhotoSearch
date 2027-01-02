@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { DEFAULT_SHRINK_CHOICE, SHRINK_OPTIONS, parseResizeChoice, type ResizeChoice } from '@/features/export/resizeChoice';
 import { parseFolderChoice, parseNamingChoice, type FolderChoice, type NamingChoice } from '@/features/export/outputChoice';
+import { parseEventExport, type EventExportSettings } from '@/features/export/eventExportChoice';
 import { parseWatermarkChoice, type WatermarkChoice } from '@/features/export/watermarkChoice';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -15,8 +16,10 @@ const EXPORT_WATERMARK_KEY = 'puriphoto.exportWatermark';
 const EXPORT_DESTINATION_KEY = 'puriphoto.exportDestination';
 const EXPORT_FOLDER_KEY = 'puriphoto.exportFolder';
 const EXPORT_NAMING_KEY = 'puriphoto.exportNaming';
+const EVENT_EXPORT_KEY = 'puriphoto.eventExport';
 const CULL_VIEW_KEY = 'puriphoto.cullView';
 const SHOW_FACES_KEY = 'puriphoto.showFaces';
+const KEPT_RAW_KEY = 'puriphoto.keptRawEvents';
 
 /** มุมมองของ "AI ช่วยคัด": overview = ทุกชุดเป็นภาพย่อ · compare = ทีละชุดเป็นรูปใหญ่ */
 export type CullView = 'overview' | 'compare';
@@ -28,6 +31,15 @@ export const DEFAULT_THUMB_SIZE = 2;
 function storedThumbSize(): number {
   const value = Number(read(THUMB_SIZE_KEY));
   return read(THUMB_SIZE_KEY) !== null && Number.isInteger(value) && value >= 0 && value < THUMB_SIZES.length ? value : DEFAULT_THUMB_SIZE;
+}
+
+function storedIds(value: string | null): string[] {
+  try {
+    const list: unknown = JSON.parse(value ?? '[]');
+    return Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 const media = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -79,6 +91,9 @@ interface SettingsState {
   setTheme: (theme: ThemeChoice) => void;
   setAutoUpdate: (autoUpdate: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean | null) => void;
+  /** กิจกรรมที่มีแต่ไฟล์ RAW ซึ่งผู้ใช้เลือกไม่ย้ายไปงานแต่งภาพ (ไม่เสนออีก) */
+  keptRawEvents: string[];
+  setKeptRawEvents: (ids: string[]) => void;
   /** ระดับขนาดรูปในกริด เป็นตำแหน่งใน THUMB_SIZES */
   thumbSize: number;
   setThumbSize: (level: number) => void;
@@ -98,6 +113,9 @@ interface SettingsState {
   setExportFolder: (choice: FolderChoice) => void;
   exportNaming: NamingChoice;
   setExportNaming: (choice: NamingChoice) => void;
+  /** ตัวเลือกของ "ส่งออกเป็นกิจกรรม" แยกจากการส่งออกสำเนา */
+  eventExport: EventExportSettings;
+  setEventExport: (choice: EventExportSettings) => void;
   cullView: CullView;
   setCullView: (view: CullView) => void;
   /** กรอบและชื่อของใบหน้าในตัวดูภาพ (ค่าเริ่มต้น แสดง) */
@@ -122,6 +140,11 @@ export const useSettings = create<SettingsState>((set) => ({
   setSidebarCollapsed: (sidebarCollapsed) => {
     write(SIDEBAR_KEY, sidebarCollapsed === null ? null : sidebarCollapsed ? '1' : '0');
     set({ sidebarCollapsed });
+  },
+  keptRawEvents: storedIds(read(KEPT_RAW_KEY)),
+  setKeptRawEvents: (keptRawEvents) => {
+    write(KEPT_RAW_KEY, JSON.stringify(keptRawEvents));
+    set({ keptRawEvents });
   },
   thumbSize: storedThumbSize(),
   setThumbSize: (level) => {
@@ -158,6 +181,11 @@ export const useSettings = create<SettingsState>((set) => ({
   setExportNaming: (exportNaming) => {
     write(EXPORT_NAMING_KEY, JSON.stringify(exportNaming));
     set({ exportNaming });
+  },
+  eventExport: parseEventExport(read(EVENT_EXPORT_KEY)),
+  setEventExport: (eventExport) => {
+    write(EVENT_EXPORT_KEY, JSON.stringify(eventExport));
+    set({ eventExport });
   },
   showFaces: read(SHOW_FACES_KEY) !== '0',
   setShowFaces: (showFaces) => {

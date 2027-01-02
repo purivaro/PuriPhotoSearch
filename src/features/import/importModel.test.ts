@@ -21,6 +21,7 @@ function draft(partial: Partial<EventDraft> & { draftId: string }): EventDraft {
     unreadableReason: null,
     existingEventId: null,
     existingEventTitle: null,
+    existingEventKind: null,
     existingEventArchived: false,
     defaultSelected: true,
     hasSample: true,

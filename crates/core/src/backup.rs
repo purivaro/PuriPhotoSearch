@@ -99,7 +99,12 @@ fn backups_dir(db_path: &Path) -> PathBuf {
 fn read_counts(conn: &Connection) -> Counts {
     let n = |sql: &str| conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0);
     Counts {
-        events: n("SELECT COUNT(*) FROM events WHERE catalog_state = 'active'"),
+        // ชุดสำรองจากแอปก่อนมีงานแต่งภาพไม่มีคอลัมน์ kind: ทุกแถวเป็นกิจกรรม
+        events: conn
+            .query_row("SELECT COUNT(*) FROM events WHERE catalog_state = 'active' AND kind = 'event'", [], |r| {
+                r.get(0)
+            })
+            .unwrap_or_else(|_| n("SELECT COUNT(*) FROM events WHERE catalog_state = 'active'")),
         photos: n("SELECT COUNT(*) FROM photos WHERE catalog_state = 'active'"),
         persons: n("SELECT COUNT(*) FROM persons"),
         confirmations: n("SELECT COUNT(*) FROM face_assignments WHERE revoked_at IS NULL"),

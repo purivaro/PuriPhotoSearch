@@ -158,7 +158,7 @@ impl EditSettings {
     }
 
     /// ภาพที่ได้เท่ากัน (กรอบตัดเต็มภาพ = ไม่ตัด)
-    fn same_as(&self, other: &EditSettings) -> bool {
+    pub(crate) fn same_as(&self, other: &EditSettings) -> bool {
         let crop = |s: &EditSettings| s.crop.filter(|c| *c != FULL);
         self.rotate == other.rotate
             && self.straighten == other.straighten

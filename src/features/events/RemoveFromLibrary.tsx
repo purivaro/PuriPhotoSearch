@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { EllipsisVertical, FolderMinus, Image as ImageIcon, ImageMinus, Tag } from 'lucide-react';
+import { CircleCheck, EllipsisVertical, Folder, FolderMinus, Image as ImageIcon, ImageMinus, RotateCcw, SlidersHorizontal, Tag } from 'lucide-react';
 import { IconButton } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
 import { ConfirmDialog } from '@/components/ui/Dialog';
@@ -12,7 +12,9 @@ import { call } from '@/lib/ipc/client';
 import type { EventSummary, Id } from '@/lib/ipc/types';
 import { invalidatePeopleData } from '@/lib/queries';
 import { CoverPickerDialog } from './CoverPicker';
+import { KIND } from './eventKind';
 import { EventTagsDialog } from './EventTags';
+import { useFinishJob, useMoveEvents } from './moveEvents';
 
 /**
  * โฟลเดอร์ยังเปิดได้ แต่รู้ว่ามีรูปที่ไฟล์ไม่อยู่ที่เดิม: ไฟล์รูปปกหาย (ตรวจตอนโหลดรายการ) หรือการตรวจรูปครั้งล่าสุดไม่พบไฟล์บางรูป
@@ -40,6 +42,7 @@ export function restoreEvent(qc: QueryClient, eventId: Id, title: string) {
  * ไม่ลบไฟล์ ไม่ลบชื่อบุคคล · กิจกรรมนำกลับได้จากรายการ "กิจกรรมที่นำออก" หรือเพิ่มโฟลเดอร์เดิมอีกครั้ง
  */
 export function useRemoveFromLibrary(event: EventSummary, options: { stay?: boolean } = {}) {
+  const { noun, list } = KIND[event.kind];
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [asking, setAsking] = useState<'event' | 'missing' | null>(null);
@@ -55,7 +58,7 @@ export function useRemoveFromLibrary(event: EventSummary, options: { stay?: bool
       });
       // นำออกจากการ์ดในรายการ: อยู่หน้าเดิม (การ์ดหายไปเอง) · นำออกจากหน้าของกิจกรรมนั้น: หน้านั้นไม่มีแล้ว จึงกลับไปรายการกิจกรรม
       // (แทนที่ history ของหน้านั้น — ย้อนกลับแล้วไม่ไปเจอหน้าของกิจกรรมที่เพิ่งนำออก)
-      if (!options.stay) void navigate('/events', { replace: true });
+      if (!options.stay) void navigate(list, { replace: true });
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -70,7 +73,7 @@ export function useRemoveFromLibrary(event: EventSummary, options: { stay?: bool
       const unchecked = result.unchecked > 0 ? ` · ตรวจไฟล์ของ ${formatCount(result.unchecked)} รูปไม่ได้ (อาจไม่มีสิทธิ์อ่าน) จึงไม่ได้นำออก` : '';
       if (result.removed > 0) toast.success(`นำ ${formatCount(result.removed)} รูปที่ไม่พบไฟล์ออกจากคลังแล้ว เหลือ ${formatCount(result.remaining)} รูป${found}${unchecked}`);
       else if (result.unchecked > 0) toast.warning(`ไม่ได้นำรูปใดออก${unchecked}${found}`);
-      else toast.info(`ไม่มีรูปที่ไฟล์หาย ไฟล์ของทุกรูปในกิจกรรมนี้อยู่ครบ${found}`);
+      else toast.info(`ไม่มีรูปที่ไฟล์หาย ไฟล์ของทุกรูปใน${noun}นี้อยู่ครบ${found}`);
     },
     onError: (error) => {
       setAsking(null);
@@ -86,9 +89,18 @@ export function useRemoveFromLibrary(event: EventSummary, options: { stay?: bool
         title={`นำ “${event.title}” ออกจากคลัง?`}
         description={
           <ul className="list-disc space-y-1.5 pl-5" data-testid="event-remove-effects">
-            <li>รูป {formatCount(event.photoCount)} รูปของกิจกรรมนี้จะไม่อยู่ในผลค้นหา หน้าบุคคล และคิวตรวจสอบใบหน้า</li>
-            <li>ไม่ลบไฟล์ในเครื่อง และชื่อบุคคลที่ตั้งไว้บนรูปเหล่านี้ถูกเก็บไว้</li>
-            <li>นำกลับได้ที่ กิจกรรม › กิจกรรมที่นำออก หรือเพิ่มโฟลเดอร์เดิมอีกครั้ง</li>
+            {event.kind === 'event' ? (
+              <>
+                <li>รูป {formatCount(event.photoCount)} รูปของกิจกรรมนี้จะไม่อยู่ในผลค้นหา หน้าบุคคล และคิวตรวจสอบใบหน้า</li>
+                <li>ไม่ลบไฟล์ในเครื่อง และชื่อบุคคลที่ตั้งไว้บนรูปเหล่านี้ถูกเก็บไว้</li>
+                <li>นำกลับได้ที่ กิจกรรม › กิจกรรมที่นำออก หรือเพิ่มโฟลเดอร์เดิมอีกครั้ง</li>
+              </>
+            ) : (
+              <>
+                <li>ไม่ลบไฟล์ในเครื่อง การคัดและการแต่งที่ทำไว้ถูกเก็บไว้</li>
+                <li>นำกลับได้ที่ งานแต่งภาพ › ที่นำออก หรือเปิดโฟลเดอร์เดิมอีกครั้ง</li>
+              </>
+            )}
             {event.sourceOffline && <li>โฟลเดอร์นี้อยู่ในไดรฟ์ที่ไม่ได้ต่ออยู่ ไม่ต้องนำออก — ต่อไดรฟ์กลับแล้วใช้ได้ตามเดิม</li>}
           </ul>
         }
@@ -103,7 +115,7 @@ export function useRemoveFromLibrary(event: EventSummary, options: { stay?: bool
         title="นำรูปที่ไม่พบไฟล์ออกจากคลัง?"
         description={
           <ul className="list-disc space-y-1.5 pl-5" data-testid="event-remove-missing-effects">
-            <li>แอปจะตรวจไฟล์ของทุกรูปในกิจกรรมนี้ตอนนี้ แล้วนำออกเฉพาะรูปที่ไม่พบไฟล์ รูปที่ยังมีไฟล์ไม่ถูกแตะ</li>
+            <li>แอปจะตรวจไฟล์ของทุกรูปใน{noun}นี้ตอนนี้ แล้วนำออกเฉพาะรูปที่ไม่พบไฟล์ รูปที่ยังมีไฟล์ไม่ถูกแตะ</li>
             <li>ไม่ลบไฟล์ใด และชื่อบุคคลบนรูปที่นำออกถูกเก็บไว้</li>
             <li>ถ้าไฟล์กลับมาที่เดิม กด “ตรวจรูปใหม่” รูปจะกลับเข้าคลังพร้อมชื่อบุคคลเดิม</li>
           </ul>
@@ -132,23 +144,50 @@ export function RemoveFromLibrary({ event, children }: { event: EventSummary; ch
   );
 }
 
+/** คำสั่งที่เปลี่ยนว่าโฟลเดอร์นี้เป็นกิจกรรมหรืองานแต่งภาพ และงานเสร็จหรือยัง — ใช้ทั้งเมนูของหน้าและของการ์ด */
+function KindItems({ event }: { event: EventSummary }) {
+  const move = useMoveEvents();
+  const finish = useFinishJob();
+  if (event.kind === 'event') {
+    return (
+      <MenuItem icon={<SlidersHorizontal />} onSelect={() => move.mutate({ events: [event], kind: 'edit' })} data-testid="event-to-job">
+        ย้ายไปงานแต่งภาพ
+      </MenuItem>
+    );
+  }
+  const finished = event.finishedAt !== null;
+  return (
+    <>
+      <MenuItem icon={finished ? <RotateCcw /> : <CircleCheck />} onSelect={() => finish.mutate({ event, finished: !finished })} data-testid="job-finish">
+        {finished ? 'กลับมาทำต่อ' : 'ทำเสร็จแล้ว'}
+      </MenuItem>
+      <MenuItem icon={<Folder />} onSelect={() => move.mutate({ events: [event], kind: 'event' })} data-testid="job-to-event">
+        ย้ายไปกิจกรรม
+      </MenuItem>
+    </>
+  );
+}
+
 /** เมนู ⋮ ของหน้ากิจกรรม: คำสั่งที่ใช้ไม่บ่อยและเอาของออกจากคลัง */
 export function EventMoreMenu({ event, onRemoveEvent, onRemoveMissing }: { event: EventSummary; onRemoveEvent: () => void; onRemoveMissing: () => void }) {
+  const noun = KIND[event.kind].noun;
   return (
     <Menu>
       <MenuTrigger asChild>
-        <IconButton label="คำสั่งเพิ่มเติมของกิจกรรมนี้" data-testid="event-more">
+        <IconButton label={`คำสั่งเพิ่มเติมของ${noun}นี้`} data-testid="event-more">
           <EllipsisVertical className="size-[18px]" aria-hidden />
         </IconButton>
       </MenuTrigger>
       <MenuContent align="end">
+        <KindItems event={event} />
+        <MenuSeparator />
         {event.sourceAvailable && (
           <MenuItem icon={<ImageMinus />} onSelect={onRemoveMissing} data-testid="event-remove-missing">
             นำรูปที่ไม่พบไฟล์ออก…
           </MenuItem>
         )}
         <MenuItem tone="danger" icon={<FolderMinus />} onSelect={onRemoveEvent} data-testid="event-remove">
-          นำกิจกรรมออกจากคลัง…
+          นำ{noun}ออกจากคลัง…
         </MenuItem>
       </MenuContent>
     </Menu>
@@ -179,7 +218,7 @@ export function EventCardMenu({ event, attention, cover = true }: { event: Event
         <Menu>
           <MenuTrigger asChild>
             <IconButton
-              label={`คำสั่งของกิจกรรม ${event.title}`}
+              label={`คำสั่งของ${KIND[event.kind].noun} ${event.title}`}
               size="sm"
               data-testid="event-card-more"
               className="bg-black/60 text-white backdrop-blur-sm hover:bg-black/80 hover:text-white"
@@ -193,9 +232,12 @@ export function EventCardMenu({ event, attention, cover = true }: { event: Event
                 เปลี่ยนภาพปก…
               </MenuItem>
             )}
-            <MenuItem icon={<Tag />} onSelect={() => setTagging(true)} data-testid="event-card-tags">
-              ป้าย…
-            </MenuItem>
+            {event.kind === 'event' && (
+              <MenuItem icon={<Tag />} onSelect={() => setTagging(true)} data-testid="event-card-tags">
+                ป้าย…
+              </MenuItem>
+            )}
+            <KindItems event={event} />
             <MenuSeparator />
             {/* โฟลเดอร์ยังอยู่แต่บางรูปถูกลบ (ภาพปกหายทั้งที่ไม่มีป้าย "โฟลเดอร์ไม่พร้อม"): นำเฉพาะรูปที่ไม่พบไฟล์ออก */}
             {event.sourceAvailable && (
@@ -204,7 +246,7 @@ export function EventCardMenu({ event, attention, cover = true }: { event: Event
               </MenuItem>
             )}
             <MenuItem tone="danger" icon={<FolderMinus />} onSelect={removal.askRemoveEvent} data-testid="event-card-remove">
-              นำกิจกรรมออกจากคลัง…
+              นำ{KIND[event.kind].noun}ออกจากคลัง…
             </MenuItem>
           </MenuContent>
         </Menu>

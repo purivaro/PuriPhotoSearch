@@ -311,6 +311,23 @@ pub fn publish_fake_model(base: &Path, corrupt: bool) {
     assert!(ok, "zip");
 }
 
+/// ทำให้ไฟล์คลังที่ปิดแล้วเป็น schema v14: ไม่มีสิ่งที่ v15 เพิ่ม (เทสต์อัปเกรดต่อจากนี้ถอยไปรุ่นที่เก่ากว่าเองได้)
+#[allow(dead_code)]
+pub const BACK_TO_V14: &str = "
+    DROP VIEW v_confirmed; DROP VIEW v_confirmed_all; DROP TABLE photo_origins; DROP INDEX ix_export_items_size;
+    ALTER TABLE export_items DROP COLUMN edit; ALTER TABLE export_runs DROP COLUMN event_target;
+    ALTER TABLE event_source_bindings DROP COLUMN listing;
+    ALTER TABLE events DROP COLUMN kind; ALTER TABLE events DROP COLUMN finished_at; ALTER TABLE events DROP COLUMN output_event_id;
+    CREATE VIEW v_confirmed AS
+    SELECT a.person_id, p.id AS photo_id, ep.event_id, f.id AS face_id, f.photo_revision_id AS revision_id
+    FROM face_assignments a
+    JOIN faces f ON f.id = a.face_id AND f.status = 'active'
+    JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
+    JOIN event_photos ep ON ep.photo_id = p.id
+    JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
+    WHERE a.revoked_at IS NULL;
+    PRAGMA user_version = 14;";
+
 fn open(base: &Path, ai: bool, subject: bool) -> Arc<App> {
     std::env::set_var("PURI_DISABLE_OPEN", "1");
     // เทสต์รันขนานใน process เดียว: ช่วงที่เทสต์อื่นกำลัง fork ตัว zip/curl/unzip ลูกที่ยังไม่ exec ถือสำเนา fd ของ

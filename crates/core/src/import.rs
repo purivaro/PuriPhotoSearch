@@ -1,5 +1,6 @@
 //! เพิ่มโฟลเดอร์กิจกรรม: preview แบบไม่แตะคลัง แล้ว commit ใน transaction เดียว (Blueprint 2, 9.4)
 
+use crate::catalog::EventKind;
 use crate::error::{AppError, Result};
 use crate::media::{self, FileKind};
 use crate::util::{self, guess_from_folder};
@@ -38,6 +39,7 @@ pub struct EventDraft {
     pub unreadable_reason: Option<String>,
     pub existing_event_id: Option<String>,
     pub existing_event_title: Option<String>,
+    pub existing_event_kind: Option<EventKind>,
     /// กิจกรรมเดิมของโฟลเดอร์นี้ถูกนำออกจากคลังไว้: เพิ่มอีกครั้ง = นำกิจกรรมเดิมกลับ พร้อมชื่อบุคคลที่เคยตั้ง (DECISIONS ข้อ 62)
     pub existing_event_archived: bool,
     pub default_selected: bool,
@@ -112,21 +114,29 @@ struct Group {
     unreadable: Option<String>,
 }
 
+/// กิจกรรมหรืองานแต่งภาพที่ครอบคลุมโฟลเดอร์หนึ่งอยู่
+pub(crate) struct Covering {
+    pub id: String,
+    pub title: String,
+    pub archived: bool,
+    pub kind: EventKind,
+}
+
 /// หากิจกรรมที่ครอบคลุมโฟลเดอร์นี้อยู่แล้ว: binding ตรงตัว หรือ binding แบบรวมโฟลเดอร์ย่อยของโฟลเดอร์แม่
 /// (เพิ่ม parent แล้วเพิ่ม child → เปิดกิจกรรมเดิม ไม่สร้างกิจกรรมซ้ำ — Blueprint 2.5)
-/// รวมกิจกรรมที่ถูกนำออกจากคลัง (ค่าที่สาม = true): โฟลเดอร์และรูปของมันยังผูกกับกิจกรรมนั้น เพิ่มอีกครั้งจึงเป็นการนำกลับ ไม่ใช่สร้างใหม่
-pub(crate) fn find_covering_event(
-    conn: &Connection,
-    folder: &Path,
-    recursive: bool,
-) -> Result<Option<(String, String, bool)>> {
-    let lookup = |key: &str, rec: bool| -> Result<Option<(String, String, bool)>> {
+/// รวมกิจกรรมที่ถูกนำออกจากคลัง (`archived`): โฟลเดอร์และรูปของมันยังผูกกับกิจกรรมนั้น เพิ่มอีกครั้งจึงเป็นการนำกลับ ไม่ใช่สร้างใหม่
+pub(crate) fn find_covering_event(conn: &Connection, folder: &Path, recursive: bool) -> Result<Option<Covering>> {
+    let lookup = |key: &str, rec: bool| -> Result<Option<Covering>> {
         Ok(conn
             .query_row(
-                "SELECT e.id, e.title, e.catalog_state = 'archived' FROM event_source_bindings b JOIN events e ON e.id = b.event_id
+                "SELECT e.id, e.title, e.catalog_state = 'archived', e.kind
+                 FROM event_source_bindings b JOIN events e ON e.id = b.event_id
                  WHERE b.folder_key = ?1 AND b.recursive = ?2 AND b.active = 1",
                 params![key, rec],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| {
+                    let kind = EventKind::from_db(&r.get::<_, String>(3)?);
+                    Ok(Covering { id: r.get(0)?, title: r.get(1)?, archived: r.get(2)?, kind })
+                },
             )
             .optional()?)
     };
@@ -267,7 +277,7 @@ pub fn preview(app: &App, path: &str) -> Result<ImportPreview> {
             guess_from_folder(name, parent)
         };
         let existing = find_covering_event(&conn, folder, recursive)?;
-        let archived = existing.as_ref().is_some_and(|e| e.2);
+        let archived = existing.as_ref().is_some_and(|e| e.archived);
         let new_count = g.photos - g.existing;
         let raw_new = g.raw - g.raw_existing - g.raw_paired;
         let readable = g.unreadable.is_none();
@@ -291,8 +301,9 @@ pub fn preview(app: &App, path: &str) -> Result<ImportPreview> {
                 unreadable_reason: g.unreadable.clone(),
                 // กิจกรรมที่นำออกไว้: เลือกให้เลย — ผู้ใช้เลือกโฟลเดอร์นี้มาก็เพื่อให้มันกลับเข้าคลัง
                 default_selected: readable && (new_count > 0 || (g.photos == 0 && raw_new > 0) || archived),
-                existing_event_id: existing.as_ref().map(|e| e.0.clone()),
-                existing_event_title: existing.map(|e| e.1),
+                existing_event_id: existing.as_ref().map(|e| e.id.clone()),
+                existing_event_kind: existing.as_ref().map(|e| e.kind),
+                existing_event_title: existing.map(|e| e.title),
                 existing_event_archived: archived,
                 has_sample: g.sample.is_some() || g.raw_sample.is_some(),
             },
@@ -398,6 +409,9 @@ pub struct CommitArgs {
     /// นำไฟล์ RAW เข้าด้วย (จำไว้กับกิจกรรม ใช้ทุกครั้งที่ตรวจรูปใหม่)
     #[serde(default)]
     pub include_raw: bool,
+    /// เพิ่มเป็นกิจกรรม หรือเปิดเป็นงานแต่งภาพ — โฟลเดอร์ที่อยู่ในคลังแล้วคงเป็นอย่างเดิม
+    #[serde(default)]
+    pub kind: EventKind,
 }
 fn yes() -> bool {
     true
@@ -485,22 +499,14 @@ pub fn commit(app: &App, args: CommitArgs) -> Result<CommitResult> {
                watch_enabled = excluded.watch_enabled, analyze_faces = excluded.analyze_faces",
             params![util::new_id(), root_key, root_key, args.mode, args.watch, args.analyze_faces, now],
         )?;
-        let source_id: String =
-            tx.query_row("SELECT id FROM sources WHERE path_key = ?1", [&root_key], |r| r.get(0))?;
+        let source_id = source_id(&tx, &root_key)?;
 
         for (data, title, date) in &chosen {
             let (event_id, title) = match find_covering_event(&tx, &data.folder, data.recursive)? {
-                Some((id, existing_title, archived)) => {
+                Some(Covering { id, title: existing_title, archived, .. }) => {
                     result.reused_events += 1;
                     if archived {
-                        // นำกิจกรรมเดิมกลับเข้าคลัง: รูป ใบหน้า และชื่อบุคคลที่เคยตั้งกลับมาด้วย
-                        tx.execute(
-                            "UPDATE events SET catalog_state = 'active', archived_reason = NULL, archived_at = NULL,
-                               keep_missing = 0, record_version = record_version + 1 WHERE id = ?1",
-                            [&id],
-                        )?;
-                        tx.execute("DELETE FROM temp.unavailable_events WHERE event_id = ?1", [&id])?;
-                        db::bump_decision(&tx)?;
+                        restore_event(&tx, &id)?;
                     }
                     // เพิ่มโฟลเดอร์เดิมอีกครั้งพร้อมเลือกรวม RAW = กิจกรรมเดิมรวม RAW ตั้งแต่นี้ (ไม่มีทางกลับ — ไม่ลบรูปที่นำเข้าแล้ว)
                     if args.include_raw {
@@ -512,20 +518,23 @@ pub fn commit(app: &App, args: CommitArgs) -> Result<CommitResult> {
                     (id, existing_title)
                 }
                 None => {
-                    let id = util::new_id();
                     let date_source = match date {
                         Some(d) if data.draft.suggested_date.as_deref() == Some(d.as_str()) => "folder_name",
                         Some(_) => "user",
                         None => "none",
                     };
-                    tx.execute(
-                        "INSERT INTO events(id, title, title_key, event_date, date_source, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![id, title, util::text_key(title), date, date_source, now],
-                    )?;
-                    tx.execute(
-                        "INSERT INTO event_source_bindings(event_id, source_id, folder_path, folder_key, recursive, include_raw)
-                         VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
-                        params![id, source_id, util::path_key(&data.folder), data.recursive, args.include_raw],
+                    let id = insert_event(
+                        &tx,
+                        &NewEvent {
+                            kind: args.kind,
+                            title,
+                            date: date.as_deref(),
+                            date_source,
+                            source_id: &source_id,
+                            folder: &data.folder,
+                            recursive: data.recursive,
+                            include_raw: args.include_raw,
+                        },
                     )?;
                     result.created_events += 1;
                     (id, title.clone())
@@ -546,6 +555,52 @@ pub fn commit(app: &App, args: CommitArgs) -> Result<CommitResult> {
     app.worker.wake();
     app.notify(&["events", "jobs"]);
     Ok(result)
+}
+
+/// ชื่อกิจกรรมที่แอปตั้งจากชื่อโฟลเดอร์ ยาวไม่เกินที่ผู้ใช้ตั้งเองได้
+pub(crate) fn fit_title(title: &str) -> String {
+    title.chars().take(MAX_TITLE_CHARS).collect()
+}
+
+fn source_id(conn: &Connection, root_key: &str) -> Result<String> {
+    Ok(conn.query_row("SELECT id FROM sources WHERE path_key = ?1", [root_key], |r| r.get(0))?)
+}
+
+pub(crate) struct NewEvent<'a> {
+    pub kind: EventKind,
+    pub title: &'a str,
+    pub date: Option<&'a str>,
+    pub date_source: &'a str,
+    pub source_id: &'a str,
+    pub folder: &'a Path,
+    pub recursive: bool,
+    pub include_raw: bool,
+}
+
+/// สร้างกิจกรรม (หรืองานแต่งภาพ) ที่ผูกกับโฟลเดอร์ — ผู้เรียกตรวจแล้วว่าไม่มีรายการใดครอบคลุมโฟลเดอร์นี้ และสั่งงานสแกนต่อเอง
+pub(crate) fn insert_event(conn: &Connection, e: &NewEvent) -> Result<String> {
+    let id = util::new_id();
+    conn.execute(
+        "INSERT INTO events(id, kind, title, title_key, event_date, date_source, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![id, e.kind.as_str(), e.title, util::text_key(e.title), e.date, e.date_source, util::now()],
+    )?;
+    conn.execute(
+        "INSERT INTO event_source_bindings(event_id, source_id, folder_path, folder_key, recursive, include_raw)
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
+        params![id, e.source_id, util::path_key(e.folder), e.recursive, e.include_raw],
+    )?;
+    Ok(id)
+}
+
+/// นำกิจกรรมที่เคยออกจากคลังกลับมา: รูป ใบหน้า และชื่อบุคคลที่เคยตั้งกลับมาด้วย (โฟลเดอร์เปิดได้แล้ว)
+pub(crate) fn restore_event(conn: &Connection, event_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE events SET catalog_state = 'active', archived_reason = NULL, archived_at = NULL,
+           keep_missing = 0, record_version = record_version + 1 WHERE id = ?1",
+        [event_id],
+    )?;
+    conn.execute("DELETE FROM temp.unavailable_events WHERE event_id = ?1", [event_id])?;
+    db::bump_decision(conn)
 }
 
 /// ผลของคำสั่งที่เคยทำสำเร็จด้วย request ID นี้ (ถ้ามี)

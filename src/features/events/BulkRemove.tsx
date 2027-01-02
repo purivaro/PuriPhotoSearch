@@ -7,8 +7,9 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { errorMessage, formatCount } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { EventSummary, Id } from '@/lib/ipc/types';
+import type { EventKind, EventSummary, Id } from '@/lib/ipc/types';
 import { invalidatePeopleData } from '@/lib/queries';
+import { KIND } from './eventKind';
 import { EventTagsButton } from './EventTags';
 
 interface Outcome {
@@ -255,17 +256,20 @@ export function EventSelectionBar({
  * ยืนยันครั้งเดียว แจ้งผลครั้งเดียว · ไม่มี "เลิกทำ": การนำออกซ้ำด้วยมือทำให้กิจกรรมที่แอปนำออกให้ไม่กลับเข้าคลังเองเมื่อโฟลเดอร์กลับมา
  */
 export function RestoreSelectionBar({
+  kind = 'event',
   selected,
   totalCount,
   onSelectAll,
   onClear,
 }: {
+  kind?: EventKind;
   selected: EventSummary[];
   /** กิจกรรมที่นำออกทั้งหมดในรายการ */
   totalCount: number;
   onSelectAll: () => void;
   onClear: () => void;
 }) {
+  const { unit, noun } = KIND[kind];
   const qc = useQueryClient();
   useSelectAll(onSelectAll);
   const [asking, setAsking] = useState(false);
@@ -281,8 +285,8 @@ export function RestoreSelectionBar({
       invalidatePeopleData(qc);
       onClear();
       const failed = outcome.failed.length > 0 ? ` · นำกลับไม่สำเร็จ ${failureText(outcome.failed)}` : '';
-      if (outcome.done.length === 0) toast.error(`ไม่ได้นำกิจกรรมใดกลับ${failed}`);
-      else toast[failed ? 'warning' : 'success'](`นำ ${formatCount(outcome.done.length)} กิจกรรมกลับเข้าคลังแล้ว รูปกลับมาพร้อมชื่อบุคคลเดิม${failed}`);
+      if (outcome.done.length === 0) toast.error(`ไม่ได้นำ${unit}ใดกลับ${failed}`);
+      else toast[failed ? 'warning' : 'success'](`นำ ${formatCount(outcome.done.length)} ${unit}กลับเข้าคลังแล้ว รูปกลับมาพร้อมชื่อบุคคลเดิม${failed}`);
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -293,10 +297,10 @@ export function RestoreSelectionBar({
       <div role="region" aria-label="กิจกรรมที่เลือก" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-brand-line bg-surface px-4 py-3 shadow-pop">
         <div className="min-w-[min(100%,220px)] flex-1">
           <p className="text-[15px] font-bold text-ink" aria-live="polite" data-testid="removed-selection-count">
-            เลือก {formatCount(selected.length)} กิจกรรม
+            เลือก {formatCount(selected.length)} {unit}
           </p>
           <p className="text-[13px] text-muted">
-            รวม {formatCount(photoCount)} รูป{missing > 0 ? ` · ไม่พบโฟลเดอร์ ${formatCount(missing)} กิจกรรม` : ''}
+            รวม {formatCount(photoCount)} รูป{missing > 0 ? ` · ไม่พบโฟลเดอร์ ${formatCount(missing)} ${unit}` : ''}
           </p>
         </div>
         {selected.length < totalCount && (
@@ -314,20 +318,20 @@ export function RestoreSelectionBar({
       <ConfirmDialog
         open={asking}
         onOpenChange={(open) => !open && !restore.isPending && setAsking(false)}
-        title={`นำ ${formatCount(selected.length)} กิจกรรมกลับเข้าคลัง?`}
+        title={`นำ ${formatCount(selected.length)} ${unit}กลับเข้าคลัง?`}
         description={
           <ul className="list-disc space-y-1.5 pl-5" data-testid="removed-bulk-restore-effects">
-            <li>รูปรวม {formatCount(photoCount)} รูปกลับเข้าผลค้นหาและหน้าบุคคล พร้อมชื่อบุคคลเดิม</li>
+            <li>{kind === 'event' ? `รูปรวม ${formatCount(photoCount)} รูปกลับเข้าผลค้นหาและหน้าบุคคล พร้อมชื่อบุคคลเดิม` : `รูปรวม ${formatCount(photoCount)} รูปกลับมาพร้อมการคัดและการแต่งที่ทำไว้`}</li>
             {missing > 0 && (
               <li data-testid="removed-bulk-restore-missing">
-                <b>{formatCount(missing)} กิจกรรมไม่พบโฟลเดอร์ในเครื่อง</b> — กลับเข้าคลังพร้อมป้าย “ไม่พบโฟลเดอร์” เปิดรูปขนาดเต็มไม่ได้จนกว่าจะระบุตำแหน่งใหม่ของโฟลเดอร์ และแอปจะไม่นำกิจกรรมเหล่านี้ออกให้เองอีก
+                <b>{formatCount(missing)} {unit}ไม่พบโฟลเดอร์ในเครื่อง</b> — กลับเข้าคลังพร้อมป้าย “ไม่พบโฟลเดอร์” เปิดรูปขนาดเต็มไม่ได้จนกว่าจะระบุตำแหน่งใหม่ของโฟลเดอร์ และแอปจะไม่นำ{unit}เหล่านี้ออกให้เองอีก
               </li>
             )}
-            {offline > 0 && <li>{formatCount(offline)} กิจกรรมอยู่ในไดรฟ์ที่ไม่ได้ต่ออยู่ — ต่อไดรฟ์กลับแล้วใช้ได้ตามเดิม</li>}
-            <li>ไม่มีไฟล์ใดถูกแตะ · นำออกอีกครั้งได้จากหน้ากิจกรรม</li>
+            {offline > 0 && <li>{formatCount(offline)} {unit}อยู่ในไดรฟ์ที่ไม่ได้ต่ออยู่ — ต่อไดรฟ์กลับแล้วใช้ได้ตามเดิม</li>}
+            <li>ไม่มีไฟล์ใดถูกแตะ · นำออกอีกครั้งได้จากหน้า{noun}</li>
           </ul>
         }
-        confirmLabel={`นำกลับ ${formatCount(selected.length)} กิจกรรม`}
+        confirmLabel={`นำกลับ ${formatCount(selected.length)} ${unit}`}
         busy={restore.isPending}
         onConfirm={() => restore.mutate()}
       />

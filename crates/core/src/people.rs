@@ -111,7 +111,7 @@ fn person_select() -> String {
            (SELECT COUNT(DISTINCT v.photo_id) FROM v_confirmed v WHERE v.person_id = pe.id),
            EXISTS(SELECT 1 FROM pinned_persons pp WHERE pp.person_id = pe.id),
            pe.catalog_state = 'archived', pe.record_version,
-           (SELECT COUNT(DISTINCT m.revision_id) FROM temp.ai_matches m WHERE m.person_id = pe.id AND NOT EXISTS (
+           (SELECT COUNT(DISTINCT m.revision_id) FROM temp.ai_matches m WHERE m.person_id = pe.id AND m.in_job = 0 AND NOT EXISTS (
               SELECT 1 FROM v_confirmed v WHERE v.person_id = pe.id AND v.revision_id = m.revision_id))
          FROM persons pe"
     )
@@ -215,15 +215,33 @@ pub fn coappearances(conn: &Connection, person_id: &str, limit: i64) -> Result<V
         .collect()
 }
 
-/// รูปของบุคคลหนึ่ง (?1) แยกตามกิจกรรม: ที่ยืนยันแล้ว รวมกับที่ AI จัดให้ (`temp.ai_matches`)
-pub(crate) const PERSON_PHOTOS_CTE: &str = "WITH mine(photo_id, event_id) AS (
+/// รูปของบุคคลหนึ่ง (?1) แยกตามกิจกรรม: ที่ยืนยันแล้ว รวมกับที่ AI จัดให้ (`temp.ai_matches`) — ไม่รวมรูปในงานแต่งภาพ
+const PERSON_PHOTOS_CTE: &str = "WITH mine(photo_id, event_id) AS (
        SELECT v.photo_id, v.event_id FROM v_confirmed v WHERE v.person_id = ?1
        UNION
        SELECT p.id, ep.event_id FROM temp.ai_matches m
        JOIN photos p ON p.current_revision_id = m.revision_id AND p.catalog_state = 'active'
        JOIN event_photos ep ON ep.photo_id = p.id
-       JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
+       JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active' AND e.kind = 'event'
        WHERE m.person_id = ?1)";
+
+/// แบบเดียวกัน เฉพาะในกิจกรรมหรืองานแต่งภาพที่ระบุ (?2)
+const PERSON_PHOTOS_IN_EVENT_CTE: &str = "WITH mine(photo_id, event_id) AS (
+       SELECT v.photo_id, v.event_id FROM v_confirmed_all v WHERE v.person_id = ?1 AND v.event_id = ?2
+       UNION
+       SELECT p.id, ep.event_id FROM temp.ai_matches m
+       JOIN photos p ON p.current_revision_id = m.revision_id AND p.catalog_state = 'active'
+       JOIN event_photos ep ON ep.photo_id = p.id AND ep.event_id = ?2
+       WHERE m.person_id = ?1)";
+
+/// ตาราง `mine` ของรูปที่จะส่งออกแยกตามบุคคล: ทั้งคลัง หรือในกิจกรรม/งานแต่งภาพเดียว (ผู้เรียกผูก ?1 = บุคคล, ?2 = กิจกรรมหรือ NULL)
+pub(crate) fn person_photos_cte(in_event: bool) -> &'static str {
+    if in_event {
+        PERSON_PHOTOS_IN_EVENT_CTE
+    } else {
+        PERSON_PHOTOS_CTE
+    }
+}
 
 fn event_count(conn: &Connection, person_id: &str) -> Result<i64> {
     Ok(conn.query_row(&format!("{PERSON_PHOTOS_CTE} SELECT COUNT(DISTINCT event_id) FROM mine"), [person_id], |r| {
@@ -277,7 +295,8 @@ pub fn get(conn: &Connection, person_id: &str) -> Result<PersonDetail> {
             &format!(
                 "SELECT COUNT(DISTINCT p.id) FROM face_rejections x JOIN faces f ON f.id = x.face_id AND f.status = 'active'
                  JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
-                 JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
+                 JOIN event_photos ep ON ep.photo_id = p.id
+                 JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active' AND e.kind = 'event'
                  WHERE x.person_id = ?1 AND {}",
                 crate::catalog::REJECTION_OPEN
             ),
@@ -569,7 +588,7 @@ fn attach_unedited(conn: &Connection, people: &mut [PersonSummary]) -> Result<()
            SELECT p.id FROM temp.ai_matches m
              JOIN photos p ON p.current_revision_id = m.revision_id AND p.catalog_state = 'active'
              JOIN event_photos ep ON ep.photo_id = p.id
-             JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
+             JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active' AND e.kind = 'event'
            WHERE m.person_id = ?1) x
          WHERE NOT EXISTS (SELECT 1 FROM photo_edits ed WHERE ed.photo_id = x.photo_id)",
     )?;

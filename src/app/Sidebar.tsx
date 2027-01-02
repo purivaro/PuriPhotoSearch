@@ -1,5 +1,5 @@
 import { Link, NavLink } from 'react-router';
-import { CircleHelp, Folder, HardDrive, House, Moon, PanelLeft, ScanFace, Search, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { CircleHelp, Folder, HardDrive, House, Moon, PanelLeft, ScanFace, Search, Settings, SlidersHorizontal, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Overlay';
 import { UpdateNotice } from '@/features/update/UpdateNotice';
 import { cn } from '@/lib/cn';
@@ -26,6 +26,7 @@ const NAV: NavItem[] = [
   { to: '/search', label: 'ค้นหารูป', icon: Search, testId: 'nav-search' },
   { to: '/people', label: 'บุคคล', icon: Users, testId: 'nav-people' },
   { to: '/events', label: 'กิจกรรม', icon: Folder, also: ['/import'], testId: 'nav-events' },
+  { to: '/edit-jobs', label: 'งานแต่งภาพ', icon: SlidersHorizontal, testId: 'nav-edit-jobs' },
   { to: '/review', label: 'ตรวจสอบใบหน้า', icon: ScanFace, testId: 'nav-review' },
   { to: '/settings', label: 'ตั้งค่า', icon: Settings, testId: 'nav-settings' },
 ];
@@ -98,7 +99,8 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
                 (collapsed ? (
                   <span className="absolute top-1.5 right-2 size-2.5 rounded-full bg-brand ring-2 ring-surface" aria-hidden />
                 ) : (
-                  <span className="shrink-0 rounded-full bg-sunken px-2 py-0.5 text-[12.5px] font-bold text-ink" data-testid="nav-review-badge">
+                  // ชิดขอบกว่าช่องไฟปกติ: เลขหลักพันต้องไม่เบียดชื่อเมนูจนถูกตัด
+                  <span className="-mr-1.5 -ml-2 shrink-0 rounded-full bg-sunken px-1.5 py-0.5 text-[12.5px] font-bold text-ink" data-testid="nav-review-badge">
                     <span className="sr-only">รอตรวจ </span>
                     {formatCount(badge)}
                     <span className="sr-only"> ใบหน้า</span>
