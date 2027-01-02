@@ -334,7 +334,7 @@ function FaceRow({ face, photoId, selected, onSelect }: { face: FaceBox; photoId
               )}
               {person && (
                 <MenuItem icon={<ImageIcon />} onSelect={() => setPersonCover.mutate({ personId: person.id, faceId: face.id })}>
-                  ใช้เป็นภาพตัวแทนของ {person.displayName}
+                  ใช้เป็นรูปหลักของ {person.displayName}
                 </MenuItem>
               )}
               {canSearchByFace && (

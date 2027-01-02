@@ -23,7 +23,7 @@ export function FaceAvatar({ asset, name, className, shape = 'circle', decorativ
     return (
       <span
         role={decorative ? undefined : 'img'}
-        aria-label={decorative ? undefined : `${name} (ยังไม่มีภาพตัวแทน)`}
+        aria-label={decorative ? undefined : `${name} (ยังไม่มีรูปหลัก)`}
         aria-hidden={decorative || undefined}
         className={cn('flex shrink-0 items-center justify-center overflow-hidden bg-brand-soft font-bold text-action select-none', radius, className)}
       >

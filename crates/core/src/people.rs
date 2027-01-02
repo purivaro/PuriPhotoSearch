@@ -448,6 +448,32 @@ pub fn set_archived(app: &App, person_id: &str, archived: bool) -> Result<Person
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonFace {
+    pub face_id: String,
+    pub photo_id: String,
+    pub filename: String,
+    pub event_title: String,
+}
+
+/// ใบหน้าที่ยืนยันแล้วของบุคคล ให้เลือกเป็นรูปหลัก (DECISIONS ข้อ 92): หน้าที่เห็นชัดและใหญ่ในรูปมาก่อน
+pub fn confirmed_faces(conn: &Connection, person_id: &str) -> Result<Vec<PersonFace>> {
+    Ok(conn
+        .prepare(&format!(
+            "SELECT f.id, v.photo_id, l.filename, e.title FROM v_confirmed v
+             JOIN faces f ON f.id = v.face_id JOIN photo_revisions r ON r.id = v.revision_id
+             JOIN photo_locations l ON l.photo_id = v.photo_id JOIN events e ON e.id = v.event_id
+             WHERE v.person_id = ?1
+             ORDER BY {} DESC, COALESCE(f.score, 0.7) * MIN(f.bbox_h * r.height, 500) DESC, f.id",
+            crate::faces::CLEAR_FACE
+        ))?
+        .query_map([person_id], |r| {
+            Ok(PersonFace { face_id: r.get(0)?, photo_id: r.get(1)?, filename: r.get(2)?, event_title: r.get(3)? })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn set_cover(app: &App, person_id: &str, face_id: &str) -> Result<PersonSummary> {
     mutate(app, person_id, |conn| {
         let ok: bool = conn.query_row(
@@ -456,7 +482,7 @@ pub fn set_cover(app: &App, person_id: &str, face_id: &str) -> Result<PersonSumm
             |r| r.get(0),
         )?;
         if !ok {
-            return Err(AppError::invalid("เลือกภาพตัวแทนได้เฉพาะใบหน้าที่ยืนยันแล้วของบุคคลนี้"));
+            return Err(AppError::invalid("เลือกรูปหลักได้เฉพาะใบหน้าที่ยืนยันแล้วของบุคคลนี้"));
         }
         conn.execute(
             "UPDATE persons SET cover_face_id = ?2, record_version = record_version + 1 WHERE id = ?1",

@@ -136,6 +136,10 @@ enum Command {
         archived: bool,
     },
     #[serde(rename_all = "camelCase")]
+    ListPersonFaces {
+        person_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
     SetPersonCover {
         person_id: String,
         face_id: String,
@@ -564,6 +568,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "get_person",
     "save_person",
     "set_person_archived",
+    "list_person_faces",
     "set_person_cover",
     "list_home_people",
     "set_person_pinned",
@@ -768,6 +773,7 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         }
         SavePerson(a) => ok(people::save(app, a)?),
         SetPersonArchived { person_id, archived } => ok(people::set_archived(app, &person_id, archived)?),
+        ListPersonFaces { person_id } => ok(people::confirmed_faces(&app.db(), &person_id)?),
         SetPersonCover { person_id, face_id } => ok(people::set_cover(app, &person_id, &face_id)?),
         ListHomePeople { limit } => {
             review::ensure_matches(app)?;
