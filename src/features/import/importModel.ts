@@ -1,4 +1,4 @@
-import type { CommitImportArgs, EventDraft, Id, ImportPreview, SourceMode } from '@/lib/ipc/types';
+import type { CommitImportArgs, EventDraft, EventKind, Id, ImportPreview, SourceMode } from '@/lib/ipc/types';
 
 /** ค่าที่ผู้ใช้แก้ในหน้าตรวจรายการ ต่อหนึ่งแถว */
 export interface DraftEdit {
@@ -40,6 +40,11 @@ export function isSelectable(draft: EventDraft, includeRaw = false): boolean {
  */
 export function rawDefault(preview: ImportPreview): boolean {
   return preview.single.rawCount > 0 && preview.single.photoCount === 0;
+}
+
+/** โฟลเดอร์ที่มีแต่ RAW = เปิดมาแต่ง (ส่งออกแล้วจึงเป็นกิจกรรม) · นอกนั้นเป็นกิจกรรม (DECISIONS ข้อ 102) */
+export function kindDefault(preview: ImportPreview): EventKind {
+  return rawDefault(preview) ? 'edit' : 'event';
 }
 
 export function initialEdits(preview: ImportPreview): DraftEdits {
@@ -93,7 +98,7 @@ export function buildCommit(
   preview: ImportPreview,
   mode: SourceMode,
   edits: DraftEdits,
-  options: { requestId: Id; analyzeFaces: boolean; watch: boolean; includeRaw?: boolean },
+  options: { requestId: Id; analyzeFaces: boolean; watch: boolean; includeRaw?: boolean; kind?: EventKind },
 ): CommitImportArgs {
   const includeRaw = options.includeRaw ?? false;
   const drafts = draftsForMode(preview, mode)
@@ -102,5 +107,5 @@ export function buildCommit(
       const edit = edits[draft.draftId] as DraftEdit;
       return { draftId: draft.draftId, title: edit.title.trim(), eventDate: edit.eventDate };
     });
-  return { previewId: preview.previewId, requestId: options.requestId, mode, drafts, analyzeFaces: options.analyzeFaces, watch: options.watch, includeRaw };
+  return { previewId: preview.previewId, requestId: options.requestId, mode, drafts, analyzeFaces: options.analyzeFaces, watch: options.watch, includeRaw, kind: options.kind ?? 'event' };
 }

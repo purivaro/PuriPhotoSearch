@@ -6,8 +6,9 @@
 
 use crate::error::{AppError, Result};
 use crate::{
-    ai, assets, assistant, availability, backup, catalog, db, diagnostics, edit, export, faces, history, import, jobs,
-    legacy, media, naming, people, platform, preset, relink, review, setup, shrink, split, tags, watermark, App,
+    ai, assets, assistant, availability, backup, catalog, db, diagnostics, edit, edit_jobs, event_export, event_root,
+    export, faces, history, import, jobs, legacy, media, naming, people, platform, preset, relink, review, setup,
+    shrink, split, tags, watermark, App,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,6 +39,9 @@ enum Command {
         /// true = กิจกรรมที่ถูกนำออกจากคลัง (รายการแยก)
         #[serde(default)]
         archived: bool,
+        /// กิจกรรม (ค่าเริ่มต้น) หรืองานแต่งภาพ (DECISIONS ข้อ 102)
+        #[serde(default)]
+        kind: catalog::EventKind,
     },
     #[serde(rename_all = "camelCase")]
     SetEventArchived {
@@ -50,8 +54,29 @@ enum Command {
         event_ids: Vec<String>,
         archived: bool,
     },
+    /// กิจกรรม ↔ งานแต่งภาพ (DECISIONS ข้อ 102)
+    #[serde(rename_all = "camelCase")]
+    SetEventKind {
+        event_ids: Vec<String>,
+        kind: catalog::EventKind,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetEditJobFinished {
+        event_id: String,
+        finished: bool,
+    },
     /// ตรวจโฟลเดอร์ของทุกกิจกรรม: ที่ถูกลบ → นำออกจากคลังเอง · ที่กลับมา → นำกลับเอง (DECISIONS ข้อ 68)
     SyncSourceAvailability {},
+    /// โฟลเดอร์กิจกรรม (DECISIONS ข้อ 103): ที่ผูกไว้ · ดูก่อนผูก · ผูก (แล้วตรวจทันที) · เลิกผูก
+    GetEventRoot {},
+    PreviewEventRoot {
+        path: String,
+    },
+    SetEventRoot {
+        path: String,
+        skipped: std::collections::BTreeSet<String>,
+    },
+    ClearEventRoot {},
     #[serde(rename_all = "camelCase")]
     RemoveMissingPhotos {
         event_id: String,
@@ -371,6 +396,22 @@ enum Command {
         plan_id: String,
         request_id: String,
     },
+    /// ส่งออกงานแต่งภาพเป็นกิจกรรม (DECISIONS ข้อ 104)
+    #[serde(rename_all = "camelCase")]
+    SuggestEventExport {
+        job_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    PreviewEventExport {
+        job_id: String,
+        photos: event_export::Photos,
+        year_folder: String,
+        folder_name: String,
+        #[serde(default)]
+        resize: export::Sizing,
+        #[serde(default)]
+        naming: Option<naming::Naming>,
+    },
     #[serde(rename_all = "camelCase")]
     GetExportReport {
         job_id: String,
@@ -560,7 +601,13 @@ pub const COMMAND_NAMES: &[&str] = &[
     "list_events",
     "set_event_archived",
     "set_events_archived",
+    "set_event_kind",
+    "set_edit_job_finished",
     "sync_source_availability",
+    "get_event_root",
+    "preview_event_root",
+    "set_event_root",
+    "clear_event_root",
     "remove_missing_photos",
     "get_event",
     "update_event",
@@ -616,6 +663,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "create_selection",
     "preview_export",
     "preview_person_export",
+    "suggest_event_export",
+    "preview_event_export",
     "start_export",
     "get_export_report",
     "reveal_export_destination",
@@ -738,10 +787,16 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         }
         CommitImport(a) => ok(import::commit(app, a)?),
 
-        ListEvents { text, archived } => ok(catalog::list_events(&app.db(), text.as_deref(), archived)?),
+        ListEvents { text, archived, kind } => ok(catalog::list_events(&app.db(), kind, text.as_deref(), archived)?),
         SetEventArchived { event_id, archived } => ok(catalog::set_event_archived(app, &event_id, archived)?),
         SetEventsArchived { event_ids, archived } => ok(catalog::set_events_archived(app, &event_ids, archived)?),
+        SetEventKind { event_ids, kind } => ok(edit_jobs::set_kind(app, &event_ids, kind)?),
+        SetEditJobFinished { event_id, finished } => ok(edit_jobs::set_finished(app, &event_id, finished)?),
         SyncSourceAvailability {} => ok(availability::sync(app)?),
+        GetEventRoot {} => ok(event_root::get(app)?),
+        PreviewEventRoot { path } => ok(event_root::preview(app, &path)?),
+        SetEventRoot { path, skipped } => ok(event_root::set(app, &path, skipped)?),
+        ClearEventRoot {} => ok(event_root::clear(app)?),
         RemoveMissingPhotos { event_id } => ok(catalog::remove_missing_photos(app, &event_id)?),
         GetEvent { event_id } => {
             review::ensure_matches(app)?;
@@ -889,6 +944,12 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         DeleteWatermark { id } => {
             watermark::delete(app, &id)?;
             ok(watermark::list(&app.db())?)
+        }
+        SuggestEventExport { job_id } => ok(event_export::suggest(app, &job_id)?),
+        PreviewEventExport { job_id, photos, year_folder, folder_name, resize, naming } => {
+            let options = export::Options { sizing: resize, naming, ..Default::default() };
+            let request = event_export::Request { job_id, photos, year_folder, folder_name };
+            ok(event_export::preview(app, request, options)?)
         }
         StartExport { plan_id, request_id } => ok(export::start(app, &plan_id, &request_id)?),
         GetExportReport { job_id } => ok(export::report(&app.db(), &job_id)?),

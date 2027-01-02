@@ -55,8 +55,11 @@ export interface AppError {
 export interface LibrarySummary {
   libraryId: Id;
   name: string;
+  /** กิจกรรมและรูปของกิจกรรม — ไม่รวมงานแต่งภาพ */
   eventCount: number;
   photoCount: number;
+  /** งานแต่งภาพที่กำลังทำ (ยังไม่เสร็จ) */
+  editJobCount: number;
   /** บุคคลที่ยังไม่ถูกเก็บ (archive) */
   personCount: number;
   /** ใบหน้าที่ตรวจพบแล้วแต่ยังไม่มีชื่อที่ยืนยัน (รอตรวจสอบ) */
@@ -141,6 +144,7 @@ export interface EventDraft {
   /** มีกิจกรรมที่ผูกกับโฟลเดอร์นี้อยู่แล้ว */
   existingEventId: Id | null;
   existingEventTitle: string | null;
+  existingEventKind: EventKind | null;
   /** กิจกรรมเดิมของโฟลเดอร์นี้ถูกนำออกจากคลังไว้: เพิ่มอีกครั้ง = นำกิจกรรมเดิมกลับ พร้อมชื่อบุคคลที่เคยตั้ง */
   existingEventArchived: boolean;
   defaultSelected: boolean;
@@ -177,6 +181,8 @@ export interface CommitImportArgs {
   watch: boolean;
   /** นำไฟล์ RAW เข้าด้วย (จำไว้กับกิจกรรม ใช้ทุกครั้งที่ตรวจรูปใหม่) */
   includeRaw?: boolean;
+  /** เพิ่มเป็นกิจกรรม (ค่าเริ่มต้น) หรือเปิดเป็นงานแต่งภาพ — โฟลเดอร์ที่อยู่ในคลังแล้วคงเป็นอย่างเดิม */
+  kind?: EventKind;
 }
 
 export interface ImportCommitResult {
@@ -197,12 +203,45 @@ export interface EventArchiveResult {
 
 /** ผลของการตรวจโฟลเดอร์ของทุกกิจกรรม (`sync_source_availability`) */
 export interface SourceSync {
+  /** กิจกรรมที่เข้าคลังเองรอบนี้ จากโฟลเดอร์ใหม่ในโฟลเดอร์กิจกรรม */
+  added: { eventId: Id; title: string; kind: EventKind }[];
   /** กิจกรรมที่รอบนี้นำออกจากคลังเพราะโฟลเดอร์ถูกลบ */
-  removed: { eventId: Id; title: string }[];
+  removed: { eventId: Id; title: string; kind: EventKind }[];
   /** กิจกรรมที่เคยถูกนำออกเพราะโฟลเดอร์ถูกลบ และรอบนี้นำกลับเพราะโฟลเดอร์กลับมา */
-  restored: { eventId: Id; title: string }[];
+  restored: { eventId: Id; title: string; kind: EventKind }[];
   /** กิจกรรมในคลังที่โฟลเดอร์เปิดไม่ได้ตอนนี้ */
   unavailableCount: number;
+}
+
+/** โฟลเดอร์กิจกรรม (DECISIONS ข้อ 103): โฟลเดอร์ที่เก็บกิจกรรมทั้งหมด แยกเป็นโฟลเดอร์ปี */
+export interface EventRoot {
+  path: string;
+  /** false = เปิดโฟลเดอร์ไม่ได้ตอนนี้ */
+  available: boolean;
+}
+
+/** สิ่งที่อยู่ในโฟลเดอร์กิจกรรม และสิ่งที่จะเข้าคลัง (`preview_event_root`) */
+export interface EventRootPreview {
+  path: string;
+  years: EventRootYear[];
+}
+
+export interface EventRootYear {
+  name: string;
+  skipped: boolean;
+  folders: EventRootFolder[];
+}
+
+export interface EventRootFolder {
+  name: string;
+  /** ใช้อ้างใน `skipped` ของ set_event_root */
+  key: string;
+  photos: number;
+  raws: number;
+  /** ไฟล์ภาพที่แอปยังเปิดไม่ได้ เช่น HEIC */
+  unsupported: number;
+  state: 'in_library' | 'removed' | 'new' | 'no_photos';
+  skipped: boolean;
 }
 
 export interface RemoveMissingResult {
@@ -250,8 +289,20 @@ export interface EventTagResult {
   missing: Id[];
 }
 
+/** กิจกรรม หรืองานแต่งภาพ (โฟลเดอร์ที่เปิดมาคัดและแต่ง ไม่นับเป็นกิจกรรม — DECISIONS ข้อ 102) */
+export type EventKind = 'event' | 'edit';
+
 export interface EventSummary {
   id: Id;
+  kind: EventKind;
+  /** ของงานแต่งภาพ: ทำเสร็จเมื่อไร (null = กำลังทำ) */
+  finishedAt: string | null;
+  /** ของงานแต่งภาพ: กิจกรรมที่ได้จากการส่งออกครั้งล่าสุด (ถ้ายังอยู่ในคลัง) */
+  outputEventId: Id | null;
+  /** ของงานแต่งภาพ: แต่งไปแล้วกี่รูป (กิจกรรม = 0 เสมอ) */
+  editedPhotoCount: number;
+  /** กิจกรรมที่มีแต่ไฟล์ RAW (น่าจะเป็นงานแต่งภาพ) */
+  rawOnly: boolean;
   title: string;
   eventDate: string | null;
   dateSource: 'folder_name' | 'user' | 'none';
@@ -1098,6 +1149,7 @@ export interface FaceBox {
 export interface PhotoDetails extends PhotoResult {
   path: string;
   fileSize: number;
+  eventKind: EventKind;
   eventDate: string | null;
   /** ตรวจสด ณ เวลาที่ถาม */
   originalAvailable: boolean;
@@ -1471,7 +1523,42 @@ export interface ExportPlan {
   emptyPeople: number;
   /** รูปที่แต่งด้วย AI แต่ยังไม่มีโมเดลที่ต้องใช้ ส่งออกไม่ได้จนกว่าจะติดตั้ง (เฉพาะที่เป็น true · `subject` = ตัวแยกตัวคน) · null = ไม่มี */
   needsModels: { photoCount: number; subject: boolean; fill: boolean; parts: boolean; sky: boolean; eyes: boolean } | null;
+  /** ส่งออกเป็นกิจกรรม · null = ส่งออกสำเนา */
+  event: EventExportPlan | null;
 }
+
+export interface EventRef {
+  id: Id;
+  title: string;
+}
+
+export interface EventExportPlan {
+  title: string;
+  date: string | null;
+  /** โฟลเดอร์นี้เป็นกิจกรรมอยู่แล้ว: เพิ่มรูปลงไป */
+  existing: EventRef | null;
+  /** รูปที่ส่งออกไปโฟลเดอร์นี้แล้วและไม่ได้แต่งเพิ่ม (ไม่อยู่ในแผน) */
+  alreadyExported: number;
+  /** ในแผน: รูปที่แต่งเพิ่มหลังส่งออกครั้งก่อน ได้ไฟล์ใหม่เพิ่ม */
+  changedSince: number;
+}
+
+/** ปลายทางที่เสนอสำหรับส่งออกงานแต่งภาพเป็นกิจกรรม */
+export interface EventExportSuggestion {
+  /** โฟลเดอร์กิจกรรมที่ผูกไว้ · null = ยังไม่ผูก หรือเปิดไม่ได้ตอนนี้ */
+  root: string | null;
+  /** null = ให้ผู้ใช้เลือกเอง · ปีใหม่ที่ยังไม่มีโฟลเดอร์ก็ได้ แอปสร้างให้ */
+  yearFolder: string | null;
+  folderName: string;
+  /** กิจกรรมที่ได้จากการส่งออกครั้งก่อน */
+  previous: EventRef | null;
+  picked: number;
+  notRejected: number;
+  total: number;
+}
+
+/** รูปใดของงานที่จะส่งออก: ที่คัดไว้ หรือทุกรูปที่ไม่ได้คัดออก */
+export type EventExportPhotos = 'picked' | 'not_rejected';
 
 export interface ExportPlanFolder {
   personId: Id;
@@ -1510,6 +1597,8 @@ export interface ExportReport {
   folderCount: number;
   /** โฟลเดอร์ที่สำเนาอยู่จริง (โฟลเดอร์ย่อยเมื่อมีโฟลเดอร์เดียว) */
   outputFolder: string;
+  /** กิจกรรมที่ได้จากการส่งออกนี้ (ถ้ายังอยู่ในคลัง) */
+  event: EventRef | null;
   items: ExportReportItem[];
 }
 
@@ -1679,14 +1768,21 @@ export interface Commands {
   cancel_import_preview: [{ previewId: Id }, null];
   commit_import: [CommitImportArgs, ImportCommitResult];
 
-  /** archived: true = กิจกรรมที่ถูกนำออกจากคลัง (รายการแยก) */
-  list_events: [{ text?: string; archived?: boolean }, EventSummary[]];
+  /** archived: true = ที่ถูกนำออกจากคลัง (รายการแยก) · kind: กิจกรรม (ค่าเริ่มต้น) หรืองานแต่งภาพ */
+  list_events: [{ text?: string; archived?: boolean; kind?: EventKind }, EventSummary[]];
+  /** ย้ายไปเป็นงานแต่งภาพ หรือกลับเป็นกิจกรรม: รูป การแต่ง และชื่อบุคคลอยู่ครบ · `eventIds` ที่คืน = ที่เปลี่ยนจริง */
+  set_event_kind: [{ eventIds: Id[]; kind: EventKind }, { kind: EventKind; eventIds: Id[] }];
+  set_edit_job_finished: [{ eventId: Id; finished: boolean }, null];
   /** นำกิจกรรมออกจากคลัง / นำกลับ: ไม่ลบไฟล์ ไม่ลบชื่อบุคคล รูปของกิจกรรมหายจาก/กลับเข้าผลค้นหาและหน้าบุคคล */
   set_event_archived: [{ eventId: Id; archived: boolean }, EventArchiveResult];
   /** หลายกิจกรรมในธุรกรรมเดียว แจ้งหน้าจอครั้งเดียว · `missing` = รหัสที่ไม่พบกิจกรรม (ไม่หยุดตัวที่เหลือ) */
   set_events_archived: [{ eventIds: Id[]; archived: boolean }, { events: EventArchiveResult[]; missing: Id[] }];
   /** ตรวจโฟลเดอร์ของทุกกิจกรรม: ที่ถูกลบ → นำออกจากคลังเอง · ที่กลับมา → นำกลับเอง · เขียนเฉพาะเมื่อมีอะไรเปลี่ยน */
   sync_source_availability: [Record<string, never>, SourceSync];
+  get_event_root: [Record<string, never>, EventRoot | null];
+  preview_event_root: [{ path: string }, EventRootPreview];
+  set_event_root: [{ path: string; skipped: string[] }, SourceSync];
+  clear_event_root: [Record<string, never>, null];
   /** นำรูปที่ไม่พบไฟล์ออกจากคลัง: ตรวจดิสก์ตอนสั่ง รูปที่ยังมีไฟล์ไม่ถูกนำออก · SOURCE_UNAVAILABLE เมื่อไม่พบโฟลเดอร์ของกิจกรรม */
   remove_missing_photos: [{ eventId: Id }, RemoveMissingResult];
   get_event: [{ eventId: Id }, EventDetail];
@@ -1762,6 +1858,8 @@ export interface Commands {
   ];
   /** ส่งออกแยกโฟลเดอร์ตามบุคคล: ทุกรูปของแต่ละคน ทั้งคลัง หรือเฉพาะกิจกรรม `eventId` (ครอบด้วยโฟลเดอร์ชื่อกิจกรรม) */
   preview_person_export: [{ personIds: Id[]; eventId?: Id | null; destination: string; resize?: ExportSizing; watermark?: WatermarkSpec | null; naming?: ExportNaming | null }, ExportPlan];
+  suggest_event_export: [{ jobId: Id }, EventExportSuggestion];
+  preview_event_export: [{ jobId: Id; photos: EventExportPhotos; yearFolder: string; folderName: string; resize?: ExportSizing; naming?: ExportNaming | null }, ExportPlan];
   start_export: [{ planId: Id; requestId: Id }, JobSnapshot];
   get_export_report: [{ jobId: Id }, ExportReport];
   /** แสดงโฟลเดอร์ปลายทางของงานส่งออกในตัวจัดการไฟล์ */

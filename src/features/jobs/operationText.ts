@@ -40,6 +40,8 @@ export function operationTitle(entry: OperationEntry): string {
       return entry.others.length > 0 ? `ย้าย ${faces}จาก ${person} ไปเป็น ${personLabel(entry.others[0] ?? null)}${fresh}` : `ย้าย ${faces}ออกจาก ${person} ไปรอตั้งชื่อ`;
     case 'relink':
       return `ชี้ที่อยู่ใหม่ของโฟลเดอร์ ${formatCount(entry.count)} กิจกรรม`;
+    case 'carry_names':
+      return `ชื่อตามไปกับรูปที่ส่งออก ${faces} · ${entry.eventTitle ?? ''}`;
     case 'auto_edit':
       return `แต่งให้เลย ${formatCount(entry.count)} รูปของ “${entry.eventTitle ?? ''}” ด้วย preset “${entry.presetName ?? ''}”`;
     case 'undo_operation':

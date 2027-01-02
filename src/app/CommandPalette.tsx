@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import { useNavigate } from 'react-router';
-import { Activity, Calendar, CircleHelp, FolderPlus, House, Image as ImageIcon, Search, Settings, Users } from 'lucide-react';
+import { Activity, Calendar, CircleHelp, FolderPlus, House, Image as ImageIcon, Search, Settings, SlidersHorizontal, Users } from 'lucide-react';
 import { ErrorState, Spinner } from '@/components/ui/Feedback';
 import { WithoutHelpLinks } from '@/components/ui/HelpLink';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
@@ -179,6 +179,7 @@ export function CommandPalette() {
                 { to: '/search', label: 'ค้นหารูป', icon: ImageIcon },
                 { to: '/people', label: 'บุคคล', icon: Users },
                 { to: '/events', label: 'กิจกรรม', icon: Calendar },
+                { to: '/edit-jobs', label: 'งานแต่งภาพ', icon: SlidersHorizontal },
                 { to: '/activity', label: 'งานและประวัติ', icon: Activity },
                 { to: '/settings', label: 'ตั้งค่า', icon: Settings },
                 { to: '/help', label: 'วิธีใช้และแป้นพิมพ์ลัด', icon: CircleHelp },

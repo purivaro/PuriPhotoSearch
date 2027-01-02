@@ -7,6 +7,7 @@ import { suggestedName } from '@/features/review/reviewModel';
 import { Button, IconButton } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Dialog';
 import { InlineNotice, StatusBadge } from '@/components/ui/Feedback';
+import { eventPath, KIND } from '@/features/events/eventKind';
 import { HelpLink } from '@/components/ui/HelpLink';
 import { Menu, MenuContent, MenuItem, MenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Overlay';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
@@ -110,9 +111,9 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, showUnc
         <dl className="space-y-1.5 text-sm">
           <div className="flex items-start gap-2">
             <FolderOpen className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
-            <dt className="sr-only">กิจกรรม</dt>
+            <dt className="sr-only">{KIND[details.eventKind].noun}</dt>
             <dd className="min-w-0">
-              <Link to={`/events/${details.eventId}`} className="font-semibold text-action hover:underline">
+              <Link to={eventPath({ id: details.eventId, kind: details.eventKind })} className="font-semibold text-action hover:underline">
                 {details.eventTitle}
               </Link>
               {/* วันกิจกรรมบอกเฉพาะเมื่อไม่ตรงกับวันถ่าย (หรือไม่รู้วันถ่าย) — ตรงกันแล้วเป็นข้อมูลซ้ำ */}
@@ -158,10 +159,10 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, showUnc
           <InlineNotice tone="warn" className="mt-3">
             ไม่พบไฟล์ต้นฉบับของรูปนี้ ถ้าอยู่ในไดรฟ์ภายนอก เชื่อมต่อไดรฟ์แล้วเปิดรูปนี้อีกครั้ง ระหว่างนี้ดูภาพย่อและชื่อบุคคลได้ แต่เปิดหรือส่งออกไฟล์ต้นฉบับไม่ได้ ·
             ถ้าลบไฟล์ไปแล้ว{' '}
-            <Link to={`/events/${details.eventId}`} className="font-semibold text-action hover:underline" data-testid="viewer-missing-event">
-              เปิดกิจกรรมของรูปนี้
+            <Link to={eventPath({ id: details.eventId, kind: details.eventKind })} className="font-semibold text-action hover:underline" data-testid="viewer-missing-event">
+              เปิด{KIND[details.eventKind].noun}ของรูปนี้
             </Link>{' '}
-            แล้วนำรูปที่ไฟล์หายหรือทั้งกิจกรรมออกจากคลังได้
+            แล้วนำรูปที่ไฟล์หายหรือทั้ง{KIND[details.eventKind].noun}ออกจากคลังได้
             <HelpLink topic="folder-missing" className="mt-1.5 flex w-fit" />
           </InlineNotice>
         )}

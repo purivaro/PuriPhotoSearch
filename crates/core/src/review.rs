@@ -69,7 +69,7 @@ fn load_refs(conn: &Connection, space: &str) -> Result<Refs> {
     let mut wanted: Vec<(String, String)> = vec![];
     let mut per_person: HashMap<String, usize> = HashMap::new();
     let mut stmt = conn.prepare(
-        "SELECT v.person_id, v.face_id FROM v_confirmed v
+        "SELECT v.person_id, v.face_id FROM v_confirmed_all v
          JOIN persons pe ON pe.id = v.person_id AND pe.catalog_state = 'active'
          ORDER BY v.person_id, v.face_id DESC",
     )?;
@@ -246,7 +246,7 @@ pub struct ReviewData {
     unnamed: usize,
     suggested_clear: usize,
     suggested: Vec<(String, Vec<Suggested>)>,
-    /// ผลจับคู่ของใบหน้าในกิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้ (DECISIONS ข้อ 68): ไม่อยู่ในคิวตรวจสอบ
+    /// ผลจับคู่ของใบหน้าในกิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้ (DECISIONS ข้อ 68) และในงานแต่งภาพ (ข้อ 102): ไม่อยู่ในคิวตรวจสอบ
     /// แต่ยังนับเป็นรูปที่ AI จัดให้บุคคล (`ensure_matches`) — ถอดไดรฟ์แล้วจำนวนรูปของบุคคลไม่เปลี่ยน
     hidden_matches: Vec<(String, Vec<Suggested>)>,
     /// ใบหน้าที่ไม่ตรงกับใคร ชุดที่จะนำมาจัดกลุ่ม (ตัวตรวจมั่นใจที่สุดก่อน ไม่เกิน `MAX_REVIEW_FACES`)
@@ -308,6 +308,10 @@ pub(crate) struct MatchState {
     at: Instant,
 }
 
+/// ขอบเขตของหน้าตรวจสอบ: กิจกรรมหรืองานแต่งภาพที่ระบุ (?1) · ไม่ระบุ = ทุกกิจกรรม ไม่รวมงานแต่งภาพ (ชื่อที่ยังไม่ได้ตั้งในรูปที่กำลังแต่ง
+/// ไม่ใช่งานค้างของคลัง — สำเนาที่ส่งออกเป็นกิจกรรมแล้วจึงเข้าคิว)
+const SCOPE: &str = "(e.id = ?1 OR (?1 IS NULL AND e.kind = 'event'))";
+
 fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<ReviewData> {
     let revision = db::identity_revision(conn)?;
     let unnamed_clear: i64 = conn.query_row(
@@ -316,7 +320,7 @@ fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<Revie
          JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
          JOIN photo_revisions r ON r.id = f.photo_revision_id
          JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
-         WHERE f.status = 'active' AND (?1 IS NULL OR ep.event_id = ?1)
+         WHERE f.status = 'active' AND {SCOPE}
            AND e.id NOT IN (SELECT event_id FROM temp.unavailable_events)
            AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)
            AND {}",
@@ -358,13 +362,17 @@ fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<Revie
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
 
-    // ใบหน้าของกิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้: จับคู่ตามปกติ แต่ไม่เข้าคิวให้ผู้ใช้ตรวจ
+    // ใบหน้าของกิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้ และของงานแต่งภาพเมื่อตรวจทั้งคลัง: จับคู่ตามปกติ แต่ไม่เข้าคิวให้ผู้ใช้ตรวจ
     let hidden: HashSet<String> = conn
         .prepare(
             "SELECT f.id FROM temp.unavailable_events u JOIN event_photos ep ON ep.event_id = u.event_id
-             JOIN photos p ON p.id = ep.photo_id JOIN faces f ON f.photo_revision_id = p.current_revision_id",
+             JOIN photos p ON p.id = ep.photo_id JOIN faces f ON f.photo_revision_id = p.current_revision_id
+             UNION
+             SELECT f.id FROM events e JOIN event_photos ep ON ep.event_id = e.id
+             JOIN photos p ON p.id = ep.photo_id JOIN faces f ON f.photo_revision_id = p.current_revision_id
+             WHERE ?1 IS NULL AND e.kind = 'edit'",
         )?
-        .query_map([], |r| r.get(0))?
+        .query_map([event_id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut by_person: HashMap<usize, Vec<(&Unnamed, f32)>> = HashMap::new();
     let mut by_person_hidden: HashMap<usize, Vec<(&Unnamed, f32)>> = HashMap::new();
@@ -456,6 +464,12 @@ pub fn ensure_matches(app: &App) -> Result<()> {
             }
         }
     }
+    tx.execute(
+        "UPDATE temp.ai_matches SET in_job = 1 WHERE revision_id IN (
+           SELECT p.current_revision_id FROM events e JOIN event_photos ep ON ep.event_id = e.id
+           JOIN photos p ON p.id = ep.photo_id WHERE e.kind = 'edit')",
+        [],
+    )?;
     tx.commit()?;
     *state = Some(MatchState { identity, decisions, at: Instant::now() });
     Ok(())
@@ -497,16 +511,20 @@ pub fn overview(app: &App, event_id: Option<&str>) -> Result<ReviewOverview> {
     let data = current(app, event_id)?;
     let conn = app.db();
     let photos_pending_analysis = conn.query_row(
-        "SELECT COUNT(*) FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id
+        &format!(
+            "SELECT COUNT(*) FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id
          JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
          WHERE p.catalog_state = 'active' AND r.face_status = 'not_analyzed' AND r.thumbnail_status <> 'failed'
-           AND (?1 IS NULL OR ep.event_id = ?1)",
+           AND {SCOPE}"
+        ),
         [event_id],
         |r| r.get(0),
     )?;
     let hidden_event_count = conn.query_row(
-        "SELECT COUNT(*) FROM temp.unavailable_events u JOIN events e ON e.id = u.event_id AND e.catalog_state = 'active'
-         WHERE ?1 IS NULL OR u.event_id = ?1",
+        &format!(
+            "SELECT COUNT(*) FROM temp.unavailable_events u JOIN events e ON e.id = u.event_id AND e.catalog_state = 'active'
+             WHERE {SCOPE}"
+        ),
         [event_id],
         |r| r.get(0),
     )?;

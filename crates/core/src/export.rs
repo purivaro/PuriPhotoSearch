@@ -7,7 +7,7 @@ use crate::import::{remember, replay};
 use crate::jobs::{self, Control, JobCtx, JobSnapshot, Outcome};
 use crate::naming::{self, Folder, Naming};
 use crate::watermark::WatermarkSpec;
-use crate::{catalog, db, media, util, App};
+use crate::{catalog, db, event_export, event_root, media, util, App};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -168,7 +168,10 @@ struct PlanItem {
 }
 
 pub struct PlanData {
+    /// โฟลเดอร์ปลายทาง · ส่งออกเป็นกิจกรรม: โฟลเดอร์ปี ซึ่งยังไม่มีก็ได้ (สร้างตอนเริ่ม)
     destination: PathBuf,
+    /// ส่งออกเป็นกิจกรรม (DECISIONS ข้อ 104) — None = ส่งออกสำเนา
+    event: Option<event_export::Target>,
     sizing: Sizing,
     watermark: Option<WatermarkSpec>,
     items: Vec<PlanItem>,
@@ -236,6 +239,8 @@ pub struct ExportPlan {
     pub empty_people: usize,
     /// รูปที่แต่งด้วย AI แต่ยังไม่มีโมเดลที่ต้องใช้ — ส่งออกรูปเหล่านี้ไม่ได้จนกว่าจะติดตั้ง (None = ไม่มี)
     pub needs_models: Option<NeedsModels>,
+    /// ส่งออกเป็นกิจกรรม (None = ส่งออกสำเนา)
+    pub event: Option<event_export::EventPlan>,
 }
 
 /// โมเดลที่ต้องติดตั้งก่อนส่งออก (ตัวแยกตัวคนเสมอ + ที่ตั้งเป็น true) — ตรงกับ args ของ `install_subject_model`
@@ -308,6 +313,10 @@ fn unique_name(name: &str, taken: &mut HashSet<String>) -> String {
 /// ตัวคั่น path และอักขระต้องห้ามเป็นช่องว่าง · ไม่ขึ้นต้น/ลงท้ายด้วยจุดหรือช่องว่าง ("." ".." จึงเป็นไปไม่ได้) ·
 /// ชื่อสงวนของ Windows (CON, NUL, COM1 …) เติม "_" นำหน้า · ยาวไม่เกิน 80 ตัวอักษร · ว่าง = `fallback`
 fn folder_name(name: &str, fallback: &str) -> String {
+    folder_name_up_to(name, fallback, 80)
+}
+
+pub(crate) fn folder_name_up_to(name: &str, fallback: &str, chars: usize) -> String {
     const RESERVED: [&str; 22] = [
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
         "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -315,7 +324,7 @@ fn folder_name(name: &str, fallback: &str) -> String {
     let edge = |c: char| c == '.' || c == ' ';
     let cleaned: String = name.chars().map(|c| if naming::forbidden(c) { ' ' } else { c }).collect();
     let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short: String = joined.trim_matches(edge).chars().take(80).collect();
+    let short: String = joined.trim_matches(edge).chars().take(chars).collect();
     let mut out = short.trim_end_matches(edge).to_string();
     if out.is_empty() {
         return fallback.to_string();
@@ -375,13 +384,13 @@ pub(crate) struct SourceRow {
     pub event_id: Option<String>,
 }
 
-const ROW: &str =
+pub(crate) const ROW: &str =
     "p.id, p.current_revision_id, l.filename, l.os_path, r.size, r.width, r.height, pe.photo_id IS NOT NULL, r.taken_at_local,
         (SELECT ep.event_id FROM event_photos ep WHERE ep.photo_id = p.id)
         FROM photos p JOIN photo_locations l ON l.photo_id = p.id JOIN photo_revisions r ON r.id = p.current_revision_id
         LEFT JOIN photo_edits pe ON pe.photo_id = p.id";
 
-fn source_row(r: &rusqlite::Row) -> rusqlite::Result<SourceRow> {
+pub(crate) fn source_row(r: &rusqlite::Row) -> rusqlite::Result<SourceRow> {
     Ok(SourceRow {
         photo_id: r.get(0)?,
         revision_id: r.get(1)?,
@@ -402,7 +411,7 @@ fn person_items(conn: &Connection, person_id: &str, event_id: Option<&str>) -> R
     let sql = format!(
         "{} SELECT {ROW} WHERE p.id IN (SELECT photo_id FROM mine WHERE ?2 IS NULL OR event_id = ?2) AND {}
          ORDER BY r.taken_at_local IS NULL, r.taken_at_local, l.filename_key, p.id",
-        crate::people::PERSON_PHOTOS_CTE,
+        crate::people::person_photos_cte(event_id.is_some()),
         catalog::PHOTO_IN_LIBRARY
     );
     Ok(conn.prepare(&sql)?.query_map(params![person_id, event_id], source_row)?.collect::<rusqlite::Result<_>>()?)
@@ -448,7 +457,7 @@ pub(crate) fn load_items(conn: &Connection, selection: &SelectionSpec) -> Result
     }
 }
 
-/// โฟลเดอร์ที่คลังติดตามอยู่ทั้งหมด
+/// โฟลเดอร์ที่คลังติดตามอยู่ทั้งหมด รวมโฟลเดอร์ปีใต้โฟลเดอร์กิจกรรม (โฟลเดอร์ใหม่ในนั้นเป็นกิจกรรมเอง — ข้อ 103)
 fn tracked_folders(conn: &Connection) -> Result<Vec<String>> {
     let mut roots: Vec<String> = conn
         .prepare("SELECT root_path FROM sources WHERE catalog_state = 'active'")?
@@ -459,6 +468,7 @@ fn tracked_folders(conn: &Connection) -> Result<Vec<String>> {
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?,
     );
+    roots.extend(event_root::year_folders(conn)?);
     Ok(roots)
 }
 
@@ -468,7 +478,7 @@ pub(crate) fn inside_tracked_source(conn: &Connection, dest: &Path) -> Result<bo
 }
 
 /// path ของโฟลเดอร์ใต้ปลายทาง — มีอยู่แล้ว = ตัวพิมพ์ตามที่อยู่บนดิสก์จริง จะได้เทียบกับโฟลเดอร์ที่คลังติดตามได้
-fn folder_path(dest: &Path, dir: &[String]) -> PathBuf {
+pub(crate) fn folder_path(dest: &Path, dir: &[String]) -> PathBuf {
     let path = dir.iter().fold(dest.to_path_buf(), |p, c| p.join(c));
     if path.is_dir() {
         util::canonical(&path).unwrap_or(path)
@@ -478,26 +488,39 @@ fn folder_path(dest: &Path, dir: &[String]) -> PathBuf {
 }
 
 /// ชื่อโฟลเดอร์ที่เก็บรูปของงาน (โฟลเดอร์ที่ผูกกับกิจกรรม ไม่ใช่โฟลเดอร์กล้องข้างใน) · หาไม่ได้ = ชื่อกิจกรรม
-struct SourceFolders(HashMap<String, (String, Vec<PathBuf>)>);
+pub(crate) struct SourceFolders {
+    folders: HashMap<String, (String, Vec<PathBuf>)>,
+    edit_jobs: HashSet<String>,
+}
 
 impl SourceFolders {
-    fn load(conn: &Connection) -> Result<Self> {
+    pub(crate) fn load(conn: &Connection) -> Result<Self> {
         let mut map: HashMap<String, (String, Vec<PathBuf>)> = HashMap::new();
+        let mut edit_jobs = HashSet::new();
         let mut stmt = conn.prepare(
-            "SELECT e.id, e.title, b.folder_path FROM events e
+            "SELECT e.id, e.title, b.folder_path, e.kind = 'edit' FROM events e
              LEFT JOIN event_source_bindings b ON b.event_id = e.id AND b.active = 1",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let entry = map.entry(r.get(0)?).or_insert((r.get(1)?, vec![]));
             entry.1.extend(r.get::<_, Option<String>>(2)?.map(PathBuf::from));
+            if r.get(3)? {
+                edit_jobs.insert(r.get(0)?);
+            }
         }
-        Ok(SourceFolders(map))
+        Ok(SourceFolders { folders: map, edit_jobs })
+    }
+
+    fn is_edit_job(&self, row: &SourceRow) -> bool {
+        row.event_id.as_ref().is_some_and(|id| self.edit_jobs.contains(id))
     }
 
     fn of(&self, row: &SourceRow) -> String {
         const FALLBACK: &str = "รูปภาพ";
-        let Some((title, paths)) = row.event_id.as_ref().and_then(|id| self.0.get(id)) else { return FALLBACK.into() };
+        let Some((title, paths)) = row.event_id.as_ref().and_then(|id| self.folders.get(id)) else {
+            return FALLBACK.into();
+        };
         let name = paths
             .iter()
             .filter(|p| Path::new(&row.source_path).starts_with(p))
@@ -508,12 +531,17 @@ impl SourceFolders {
     }
 }
 
+pub(crate) fn check_options(app: &App, options: &Options) -> Result<()> {
+    options.sizing.validate()?;
+    match &options.watermark {
+        Some(w) => w.validate(&app.db()),
+        None => Ok(()),
+    }
+}
+
 /// ตรวจตัวเลือกและปลายทางของแผน: คืน path จริงของปลายทาง
 fn check_request(app: &App, destination: &str, options: &Options) -> Result<PathBuf> {
-    options.sizing.validate()?;
-    if let Some(w) = &options.watermark {
-        w.validate(&app.db())?;
-    }
+    check_options(app, options)?;
     let dest = util::canonical(destination)
         .map_err(|_| AppError::new("SOURCE_UNAVAILABLE", "ไม่พบโฟลเดอร์ปลายทาง กรุณาเลือกโฟลเดอร์อีกครั้ง"))?;
     if !dest.is_dir() {
@@ -523,10 +551,10 @@ fn check_request(app: &App, destination: &str, options: &Options) -> Result<Path
 }
 
 /// รูปชุดหนึ่งที่ลงโฟลเดอร์เดียวกัน: `dir` ว่าง = วางที่ปลายทางตรง ๆ
-struct Group {
-    dir: Vec<String>,
-    person_id: Option<String>,
-    rows: Vec<SourceRow>,
+pub(crate) struct Group {
+    pub dir: Vec<String>,
+    pub person_id: Option<String>,
+    pub rows: Vec<SourceRow>,
 }
 
 pub fn preview(app: &App, selection: &SelectionSpec, destination: &str, options: Options) -> Result<ExportPlan> {
@@ -563,7 +591,7 @@ pub fn preview(app: &App, selection: &SelectionSpec, destination: &str, options:
             groups
         }
     };
-    plan(app, dest, sources, groups, 0, options)
+    plan(app, dest, sources, groups, 0, options, None)
 }
 
 /// แผนส่งออกแยกโฟลเดอร์ตามบุคคล: โฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล ใส่ทุกรูปของคนนั้น (ยืนยันแล้ว + ที่ AI จัดให้)
@@ -620,18 +648,20 @@ pub fn preview_people(
             "บุคคลที่เลือกยังไม่มีรูปในคลัง"
         }));
     }
-    plan(app, dest, sources, groups, empty, options)
+    plan(app, dest, sources, groups, empty, options, None)
 }
 
-fn plan(
+/// `event` = ส่งออกเป็นกิจกรรม: ปลายทางอยู่ในคลังได้ (ผู้เรียกตรวจโฟลเดอร์แล้ว) และ `dest` ยังไม่มีก็ได้
+pub(crate) fn plan(
     app: &App,
     dest: PathBuf,
     sources: SourceFolders,
     groups: Vec<Group>,
     empty_people: usize,
     Options { sizing, watermark, naming, .. }: Options,
+    event: Option<(event_export::Target, event_export::EventPlan)>,
 ) -> Result<ExportPlan> {
-    let tracked = tracked_folders(&app.db())?;
+    let tracked = if event.is_some() { vec![] } else { tracked_folders(&app.db())? };
     let in_library = |path: &Path| tracked.iter().any(|root| path.starts_with(root));
     let inside = in_library(&dest);
     let (mut inside_folder, mut job_folders, mut existing_folders) = (None, Vec::new(), 0usize);
@@ -641,6 +671,7 @@ fn plan(
     let (mut bytes, mut source_bytes) = (0u64, 0u64);
     let mut photos = HashSet::new();
     let mut edited_photos = HashSet::new();
+    let from_job = groups.iter().flat_map(|g| &g.rows).any(|row| sources.is_edit_job(row));
     for Group { dir, person_id, mut rows } in groups {
         // ชื่อไฟล์ไม่ชนกันภายในโฟลเดอร์เดียวกัน และไม่ทับไฟล์ที่โฟลเดอร์นั้นมีอยู่แล้ว (โฟลเดอร์ยังไม่มี = ยังไม่มีชื่อที่ถูกใช้)
         let folder = folder_path(&dest, &dir);
@@ -656,7 +687,7 @@ fn plan(
                 existing_folders += exists as usize;
             }
         }
-        let mut namer = match &naming {
+        let mut namer = match naming.as_ref().filter(|_| !rows.is_empty()) {
             Some(n) => {
                 n.validate(rows.len())?;
                 // เลขรันไล่ตามเวลาที่ถ่าย (ค่าเริ่มต้น) หรือชื่อไฟล์ ไม่ใช่ลำดับที่คลิกเลือก
@@ -747,13 +778,19 @@ fn plan(
     samples.sort_by_key(|s| !s.0);
     let samples: Vec<SampleName> = samples.into_iter().take(5).map(|s| s.1).collect();
 
-    let blocked_reason = if inside {
+    let blocked_reason = if from_job && (inside || inside_folder.is_some()) {
+        // ตั้งใจให้เป็นกิจกรรมอยู่แล้ว แค่กดคนละปุ่ม
+        Some("ปลายทางอยู่ในโฟลเดอร์กิจกรรม ใช้ปุ่ม “ส่งออกเป็นกิจกรรม” ในหน้างานแต่งภาพ หรือเลือกโฟลเดอร์อื่น".to_string())
+    } else if inside {
         Some("ปลายทางอยู่ในโฟลเดอร์ที่คลังติดตามอยู่ กรุณาเลือกโฟลเดอร์อื่น เพื่อไม่ให้สำเนาถูกเพิ่มกลับเข้าคลังซ้ำ".to_string())
+    } else if items.is_empty() {
+        // เฉพาะส่งออกเป็นกิจกรรม: รูปที่ส่งออกไปแล้วและไม่ได้แต่งเพิ่มไม่อยู่ในแผน
+        Some("ส่งออกไปที่โฟลเดอร์นี้ครบแล้ว".to_string())
     } else if let Some(folder) = inside_folder {
         Some(format!("โฟลเดอร์ “{folder}” อยู่ในคลังแล้ว ตั้งชื่อโฟลเดอร์อื่น หรือเลือกปลายทางอื่น เพื่อไม่ให้สำเนาถูกเพิ่มกลับเข้าคลังซ้ำ"))
     } else if planned == 0 {
         Some("ต้นฉบับของรูปที่เลือกไม่พร้อมใช้งาน เชื่อมต่อโฟลเดอร์ต้นทางก่อนส่งออก".to_string())
-    } else if let Err(e) = probe_writable(&dest) {
+    } else if let Err(e) = probe_writable(dest.ancestors().find(|p| p.is_dir()).unwrap_or(&dest)) {
         Some(e.message)
     } else {
         None
@@ -783,12 +820,21 @@ fn plan(
         empty_people,
         needs_models: needs_models(app, &edited_photos)?,
         folders,
+        event: event.as_ref().map(|(_, plan)| plan.clone()),
     };
     let mut plans = app.export_plans.lock().unwrap_or_else(|e| e.into_inner());
     plans.retain(|_, p| p.created.elapsed() < PLAN_TTL);
     plans.insert(
         plan.plan_id.clone(),
-        PlanData { destination: dest, sizing, watermark, items, folders: plan.folders.len(), created: Instant::now() },
+        PlanData {
+            destination: dest,
+            event: event.map(|(target, _)| target),
+            sizing,
+            watermark,
+            items,
+            folders: plan.folders.len(),
+            created: Instant::now(),
+        },
     );
     Ok(plan)
 }
@@ -816,7 +862,15 @@ pub fn start(app: &App, plan_id: &str, request_id: &str) -> Result<JobSnapshot> 
                 AppError::new("PREVIEW_STALE", "แผนส่งออกหมดอายุแล้ว กรุณาตรวจแผนอีกครั้ง").next("refresh_preview")
             })?;
         let tx = conn.transaction()?;
-        let tracked = tracked_folders(&tx)?;
+        let tracked = match &plan.event {
+            // ปลายทางอยู่ในคลังได้ แต่ระหว่างที่ดูแผน โฟลเดอร์นั้นอาจถูกเปิดเป็นงานแต่งภาพไปแล้ว
+            Some(target) => {
+                event_export::check_folder(&tx, Path::new(&target.folder))?;
+                std::fs::create_dir_all(&plan.destination)?;
+                vec![]
+            }
+            None => tracked_folders(&tx)?,
+        };
         let dirs: HashSet<&str> = plan.items.iter().map(|i| i.dir.as_str()).collect();
         let inside = |dir: &&str| {
             let parts: Vec<String> = dir.split('/').filter(|c| !c.is_empty()).map(String::from).collect();
@@ -837,19 +891,32 @@ pub fn start(app: &App, plan_id: &str, request_id: &str) -> Result<JobSnapshot> 
             (false, true) => format!("ส่งออกสำเนาใส่ลายน้ำ {planned} รูป"),
             (true, true) => format!("ส่งออกสำเนาแบบย่อขนาดและใส่ลายน้ำ {planned} รูป"),
         };
+        if let Some(target) = &plan.event {
+            title = format!("ส่งออกเป็นกิจกรรม “{}” {planned} รูป", target.title);
+        }
         if plan.folders > 0 {
             title.push_str(&format!(" แยกตามบุคคล {} โฟลเดอร์", plan.folders));
         }
         tx.execute(
-            "INSERT INTO jobs(id, kind, state, stage, title, dedup_key, total, skipped, total_known, created_at, updated_at)
-             VALUES (?1, 'export', 'queued', 'copy', ?2, ?3, ?4, ?5, 1, ?6, ?6)",
-            params![job_id, title, format!("export:{run_id}"), planned as i64, (plan.items.len() - planned) as i64, now],
+            "INSERT INTO jobs(id, kind, state, stage, title, event_id, dedup_key, total, skipped, total_known, created_at, updated_at)
+             VALUES (?1, 'export', 'queued', 'copy', ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7)",
+            params![
+                job_id,
+                title,
+                plan.event.as_ref().map(|t| &t.job_id),
+                format!("export:{run_id}"),
+                planned as i64,
+                (plan.items.len() - planned) as i64,
+                now
+            ],
         )?;
         let resize = (plan.sizing != Sizing::default()).then(|| serde_json::to_string(&plan.sizing)).transpose()?;
         let watermark = plan.watermark.as_ref().map(serde_json::to_string).transpose()?;
+        let event = plan.event.as_ref().map(serde_json::to_string).transpose()?;
         tx.execute(
-            "INSERT INTO export_runs(id, job_id, destination, created_at, resize, watermark) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![run_id, job_id, plan.destination.to_string_lossy(), now, resize, watermark],
+            "INSERT INTO export_runs(id, job_id, destination, created_at, resize, watermark, event_target)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![run_id, job_id, plan.destination.to_string_lossy(), now, resize, watermark, event],
         )?;
         for (ord, item) in plan.items.iter().enumerate() {
             tx.execute(
@@ -875,7 +942,7 @@ pub fn start(app: &App, plan_id: &str, request_id: &str) -> Result<JobSnapshot> 
         job_id
     };
     app.worker.wake();
-    app.notify(&["jobs"]);
+    app.notify(&["jobs", "events"]);
     jobs::get(&app.db(), &job_id)
 }
 
@@ -1148,11 +1215,18 @@ pub(crate) fn run(ctx: &JobCtx) -> Result<Outcome> {
             ctx.progress(total, done, failed, ctx.job.skipped, true)?;
             return Ok(JobCtx::outcome_for(c));
         }
+        // การแต่งที่สำเนานี้ใช้ — จำไว้กับสำเนา เพราะผู้ใช้แต่งต่อหลังส่งออกได้
+        let mut edits: Vec<String> = Vec::with_capacity(chunk.len());
         // revision และการแต่ง อ่านในเธรดนี้ (ฐานข้อมูลอยู่เธรดเดียว) ก่อนแบ่งงานย่อ
         let prepared: Vec<Result<(Revision, Option<Edit>)>> = chunk
             .iter()
             .map(|item| {
-                let mut edit = Edit::load(conn, &item.photo_id)?;
+                let loaded = Edit::load(conn, &item.photo_id);
+                edits.push(match &loaded {
+                    Ok(Some(e)) => serde_json::to_string(&e.settings).unwrap_or_else(|_| UNEDITED.into()),
+                    _ => UNEDITED.into(),
+                });
+                let mut edit = loaded?;
                 // Mask ตัวคน (DECISIONS ข้อ 40) ตัวผอม (ข้อ 41) และลบคน/สิ่งของ (ข้อ 42): คิดภาพน้ำหนักและฉากที่เติมก่อน ทีละรูป
                 // — คิดไม่ได้ = ส่งออกรูปนี้ไม่ได้ ดีกว่าได้ภาพที่ขาดส่วนที่แต่งไว้โดยไม่รู้ตัว
                 if let Some(e) = edit.as_mut() {
@@ -1190,14 +1264,15 @@ pub(crate) fn run(ctx: &JobCtx) -> Result<Outcome> {
                 })
                 .collect()
         });
-        for (item, result) in chunk.iter().zip(results) {
+        for ((item, edit), result) in chunk.iter().zip(edits).zip(results) {
             match result {
                 Ok((path, written)) => {
                     done += 1;
                     conn.execute(
-                    "UPDATE export_items SET status = 'copied', output_path = ?3, output_bytes = ?4 WHERE run_id = ?1 AND ord = ?2",
-                    params![run_id, item.ord, path.to_string_lossy(), written as i64],
-                )?;
+                        "UPDATE export_items SET status = 'copied', output_path = ?3, output_bytes = ?4, edit = ?5
+                         WHERE run_id = ?1 AND ord = ?2",
+                        params![run_id, item.ord, path.to_string_lossy(), written as i64, edit],
+                    )?;
                 }
                 Err(e) => {
                     failed += 1;
@@ -1215,8 +1290,12 @@ pub(crate) fn run(ctx: &JobCtx) -> Result<Outcome> {
         }
     }
     ctx.progress(total, done, failed, ctx.job.skipped, true)?;
+    event_export::finish(ctx, &run_id)?;
     Ok(Outcome::Done)
 }
+
+/// `export_items.edit` ของสำเนาที่ไม่ได้แต่ง
+const UNEDITED: &str = "{}";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1249,6 +1328,8 @@ pub struct ExportReport {
     pub folder_count: usize,
     /// โฟลเดอร์ที่ “เปิดโฟลเดอร์ปลายทาง” พาไป: โฟลเดอร์ย่อยเมื่อมีโฟลเดอร์เดียวและถูกสร้างแล้ว
     pub output_folder: String,
+    /// กิจกรรมที่ได้จากการส่งออกนี้ (ถ้ายังอยู่ในคลัง)
+    pub event: Option<event_export::EventRef>,
     pub items: Vec<ReportItem>,
 }
 
@@ -1309,6 +1390,7 @@ pub fn report(conn: &Connection, job_id: &str) -> Result<ExportReport> {
         output_bytes: output_bytes as u64,
         folder_count: folders.len(),
         output_folder,
+        event: event_export::result(conn, &run_id)?,
         items,
     })
 }

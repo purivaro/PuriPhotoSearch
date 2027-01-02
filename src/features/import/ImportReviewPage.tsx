@@ -2,21 +2,24 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { Aperture, Calendar, Check, CircleAlert, Folder, FolderPlus, FolderSearch, Image as ImageIcon, Info, Lock, Pencil, ScanFace, SlidersHorizontal, SquareArrowOutUpRight, TriangleAlert } from 'lucide-react';
+import { Aperture, Calendar, Check, CircleAlert, Folder, FolderPlus, FolderSearch, FolderSync, Image as ImageIcon, Info, Lock, Pencil, ScanFace, SlidersHorizontal, SquareArrowOutUpRight, TriangleAlert } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
 import { useStartImport, type ImportLocationState } from '@/app/navigation';
 import { Button } from '@/components/ui/Button';
 import { DateField } from '@/components/ui/DateField';
 import { EmptyState, ErrorState, InlineNotice, Spinner, StatusBadge } from '@/components/ui/Feedback';
-import { Checkbox, Switch, TextInput } from '@/components/ui/Form';
+import { Checkbox, Switch, Tabs, TextInput } from '@/components/ui/Form';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Overlay';
 import { cn } from '@/lib/cn';
 import { errorMessage, formatCount, formatThaiDate, isErrorCode, middleEllipsis, newRequestId } from '@/lib/format';
 import { assetUrl, call } from '@/lib/ipc/client';
-import type { EventDraft, FaceAnalysisStatus, ImportPreview, SourceMode } from '@/lib/ipc/types';
+import type { EventDraft, EventKind, FaceAnalysisStatus, ImportPreview, SourceMode } from '@/lib/ipc/types';
+import { eventPath, KIND } from '@/features/events/eventKind';
+import { useEventRootDialog } from '@/features/events/EventRootDialog';
+import { isYearName } from '@/features/events/eventRootLogic';
 import { FaceModelNotice } from '@/features/faces/FaceModelNotice';
-import { invalidateCatalog, useCapabilities } from '@/lib/queries';
-import { buildCommit, draftsForMode, initialEdits, isSelectable, rawDefault, summarize, type DraftEdit, type DraftEdits } from './importModel';
+import { invalidateCatalog, useCapabilities, useEventRoot } from '@/lib/queries';
+import { buildCommit, draftsForMode, initialEdits, isSelectable, kindDefault, rawDefault, summarize, type DraftEdit, type DraftEdits } from './importModel';
 
 /** S02–S03 — เพิ่มโฟลเดอร์: เลือกแหล่งรูป แล้วตรวจสอบและยืนยัน (สองขั้นเท่านั้น) */
 export function ImportReviewPage() {
@@ -24,7 +27,7 @@ export function ImportReviewPage() {
   const location = useLocation();
   const state = location.state as ImportLocationState | null;
   if (!state?.path) return <SelectFolderStep />;
-  return <ReviewStep key={state.nonce} path={state.path} nonce={state.nonce} />;
+  return <ReviewStep key={state.nonce} path={state.path} nonce={state.nonce} wantedKind={state.kind} />;
 }
 
 function Stepper({ step }: { step: 1 | 2 }) {
@@ -77,7 +80,7 @@ function SelectFolderStep() {
   );
 }
 
-function ReviewStep({ path, nonce }: { path: string; nonce: string }) {
+function ReviewStep({ path, nonce, wantedKind }: { path: string; nonce: string; wantedKind?: EventKind }) {
   const navigate = useNavigate();
   const startImport = useStartImport();
   const qc = useQueryClient();
@@ -113,7 +116,7 @@ function ReviewStep({ path, nonce }: { path: string; nonce: string }) {
 
   const leave = () => {
     if (window.history.length > 1) navigate(-1);
-    else navigate('/events');
+    else navigate(KIND[wantedKind ?? 'event'].list);
   };
 
   const pathBar = (
@@ -122,7 +125,7 @@ function ReviewStep({ path, nonce }: { path: string; nonce: string }) {
       <p className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink" title={path} data-testid="import-root-path">
         {middleEllipsis(path, 90)}
       </p>
-      <button type="button" onClick={() => void startImport()} className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold text-action hover:underline" data-testid="import-change-folder">
+      <button type="button" onClick={() => void startImport({ kind: wantedKind })} className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold text-action hover:underline" data-testid="import-change-folder">
         <SquareArrowOutUpRight className="size-4" aria-hidden />
         เปลี่ยนโฟลเดอร์
       </button>
@@ -131,7 +134,7 @@ function ReviewStep({ path, nonce }: { path: string; nonce: string }) {
 
   return (
     <Page>
-      <PageHeader title="ตรวจสอบก่อนเพิ่ม" subtitle="เลือกกิจกรรมที่ต้องการ แล้วแก้ชื่อได้ก่อนเริ่ม" hideAddFolder />
+      <PageHeader title="ตรวจสอบก่อนเพิ่ม" subtitle="เลือกรายการที่ต้องการ แก้ชื่อได้ก่อนเริ่ม" hideAddFolder />
       <Stepper step={2} />
       {pathBar}
       {preview.isPending ? (
@@ -150,7 +153,7 @@ function ReviewStep({ path, nonce }: { path: string; nonce: string }) {
             title="ตรวจรายการในโฟลเดอร์นี้ไม่สำเร็จ"
             onRetry={() => void preview.refetch()}
             extraAction={
-              <Button size="sm" onClick={() => void startImport()}>
+              <Button size="sm" onClick={() => void startImport({ kind: wantedKind })}>
                 เลือกโฟลเดอร์ใหม่
               </Button>
             }
@@ -159,18 +162,19 @@ function ReviewStep({ path, nonce }: { path: string; nonce: string }) {
       ) : (
         <ReviewForm
           preview={preview.data}
+          wantedKind={wantedKind}
           faceState={capabilities.data?.faceAnalysis.state ?? null}
           faceAnalysisReason={capabilities.data?.faceAnalysis.reason ?? ''}
           folderWatchAvailable={capabilities.data?.folderWatch.available ?? false}
           folderWatchReason={capabilities.data?.folderWatch.reason ?? ''}
           onCancel={leave}
-          onRefresh={() => navigate('/import/review', { replace: true, state: { path, nonce: crypto.randomUUID() } satisfies ImportLocationState })}
-          onCommitted={(eventIds) => {
+          onRefresh={() => navigate('/import/review', { replace: true, state: { path, kind: wantedKind, nonce: crypto.randomUUID() } satisfies ImportLocationState })}
+          onCommitted={(eventIds, kind) => {
             committed.current = true;
             invalidateCatalog(qc);
             const first = eventIds[0];
-            if (eventIds.length === 1 && first) navigate(`/events/${first}`, { replace: true });
-            else navigate(`/events?new=${eventIds.join(',')}`, { replace: true });
+            if (eventIds.length === 1 && first) navigate(eventPath({ id: first, kind }), { replace: true });
+            else navigate(kind === 'edit' ? KIND.edit.list : `/events?new=${eventIds.join(',')}`, { replace: true });
           }}
         />
       )}
@@ -180,6 +184,8 @@ function ReviewStep({ path, nonce }: { path: string; nonce: string }) {
 
 interface ReviewFormProps {
   preview: ImportPreview;
+  /** เปิดมาจากหน้างานแต่งภาพ */
+  wantedKind?: EventKind;
   /** สถานะตัววิเคราะห์ใบหน้าจาก Rust; null = ยังไม่ทราบ */
   faceState: FaceAnalysisStatus['state'] | null;
   faceAnalysisReason: string;
@@ -187,11 +193,12 @@ interface ReviewFormProps {
   folderWatchReason: string;
   onCancel: () => void;
   onRefresh: () => void;
-  onCommitted: (eventIds: string[]) => void;
+  onCommitted: (eventIds: string[], kind: EventKind) => void;
 }
 
 function ReviewForm({
   preview,
+  wantedKind,
   faceState,
   faceAnalysisReason,
   folderWatchAvailable,
@@ -202,19 +209,24 @@ function ReviewForm({
 }: ReviewFormProps) {
   const [mode, setMode] = useState<SourceMode>(preview.suggestedMode);
   const [edits, setEdits] = useState<DraftEdits>(() => initialEdits(preview));
+  const [kind, setKind] = useState<EventKind>(wantedKind ?? kindDefault(preview));
+  const { noun, unit } = KIND[kind];
   // หาคนในรูปเลย / แต่งก่อน สแกนใบหน้าทีหลัง (หลวงพี่เลือก 21 พ.ย. 2569) — ส่งความตั้งใจนี้ไปเสมอ ยังไม่มีโมเดลก็ตาม
   // (ดาวน์โหลดเสร็จแล้วแอปวิเคราะห์เฉพาะกิจกรรมที่เลือก "หาคนเลย") · เครื่องที่วิเคราะห์ไม่ได้เลย = ไม่มีตัวเลือก
   const [analyzeFaces, setAnalyzeFaces] = useState(true);
   const faceAnalysisAvailable = faceState !== null && faceState !== 'unsupported';
   const [watch, setWatch] = useState(true);
   // ไฟล์ RAW ที่ไม่มี JPEG คู่: เปิดไว้เมื่อโฟลเดอร์มีแต่ RAW · มี JPEG ด้วยปิดไว้ก่อน (DECISIONS ข้อ 25–26) · RAW ที่เป็นคู่รวมกับ JPEG เสมอ
-  const [includeRaw, setIncludeRaw] = useState(() => rawDefault(preview));
+  const [includeRaw, setIncludeRaw] = useState(() => rawDefault(preview) || wantedKind === 'edit');
   const rawTotal = preview.single.rawCount;
   const rawPaired = preview.single.rawPairedCount;
   const [showTitleErrors, setShowTitleErrors] = useState(false);
   // requestId เดียวต่อการยืนยันชุดเดิม: กดซ้ำ/ลองใหม่ไม่สร้างกิจกรรมซ้ำ; แก้รายการแล้วจึงเป็นคำขอใหม่
   const requestId = useRef<string | null>(null);
 
+  const navigate = useNavigate();
+  const bound = useEventRoot().data;
+  const eventRoot = useEventRootDialog({ onSaved: () => void navigate('/events', { replace: true }) });
   const rows = useMemo(() => draftsForMode(preview, mode), [preview, mode]);
   const summary = useMemo(() => summarize(rows, edits, includeRaw), [rows, edits, includeRaw]);
   const selectable = rows.filter((d) => isSelectable(d, includeRaw));
@@ -240,6 +252,13 @@ function ReviewForm({
     setMode(next);
   };
 
+  const changeKind = (next: EventKind) => {
+    requestId.current = null;
+    setKind(next);
+    // เปิดมาแต่ง = อยากได้ไฟล์ RAW ด้วยเสมอ
+    setIncludeRaw(next === 'edit' || rawDefault(preview));
+  };
+
   const commit = useMutation({
     mutationFn: () => {
       requestId.current ??= newRequestId();
@@ -250,21 +269,22 @@ function ReviewForm({
           analyzeFaces: analyzeFaces && faceAnalysisAvailable,
           watch: watch && folderWatchAvailable,
           includeRaw: includeRaw && rawTotal > 0,
+          kind,
         }),
       );
     },
     onSuccess: (result) => {
       const parts = [];
-      if (result.createdEvents > 0) parts.push(`เพิ่ม ${formatCount(result.createdEvents)} กิจกรรม`);
-      if (result.reusedEvents > 0) parts.push(`ตรวจรูปใหม่ใน ${formatCount(result.reusedEvents)} กิจกรรมเดิม`);
+      if (result.createdEvents > 0) parts.push(`เพิ่ม ${formatCount(result.createdEvents)} ${unit}`);
+      if (result.reusedEvents > 0) parts.push(`ตรวจรูปใหม่ใน ${formatCount(result.reusedEvents)} รายการเดิม`);
       toast.success(
         faceState === 'ready' && analyzeFaces
-          ? 'เพิ่มกิจกรรมแล้ว กำลังวิเคราะห์ใบหน้า ใช้รูปที่พร้อมได้ทันที'
+          ? `เพิ่ม${noun}แล้ว กำลังวิเคราะห์ใบหน้า ใช้รูปที่พร้อมได้ทันที`
           : faceAnalysisAvailable && !analyzeFaces
-            ? `${parts.join(' · ') || 'เพิ่มกิจกรรมแล้ว'} — คัดและแต่งรูปได้เลย แต่งเสร็จกด “สแกนใบหน้า” ในหน้ากิจกรรม`
-            : `${parts.join(' · ') || 'เพิ่มกิจกรรมแล้ว'} กำลังเตรียมข้อมูลรูป ใช้รูปที่พร้อมได้ทันที`,
+            ? `${parts.join(' · ') || `เพิ่ม${noun}แล้ว`} — คัดและแต่งรูปได้เลย แต่งเสร็จกด “สแกนใบหน้า” ในหน้า${noun}`
+            : `${parts.join(' · ') || `เพิ่ม${noun}แล้ว`} กำลังเตรียมข้อมูลรูป ใช้รูปที่พร้อมได้ทันที`,
       );
-      onCommitted(result.eventIds);
+      onCommitted(result.eventIds, kind);
     },
   });
 
@@ -280,37 +300,70 @@ function ReviewForm({
   const stale = isErrorCode(commit.error, 'PREVIEW_STALE');
   const confirmLabel =
     summary.eventCount === 0
-      ? 'เลือกกิจกรรมที่จะเพิ่ม'
+      ? `เลือก${noun}ที่จะเพิ่ม`
       : summary.newPhotos === 0 && summary.restored === summary.eventCount
-        ? `นำ ${formatCount(summary.restored)} กิจกรรมกลับเข้าคลัง`
+        ? `นำ ${formatCount(summary.restored)} ${unit}กลับเข้าคลัง`
         : summary.newPhotos === 0
           ? `เชื่อม ${formatCount(summary.eventCount)} โฟลเดอร์ไว้รอรูป`
-          : `เพิ่ม ${formatCount(summary.eventCount)} กิจกรรม · ${formatCount(summary.newPhotos)} รูป`;
+          : `เพิ่ม ${formatCount(summary.eventCount)} ${unit} · ${formatCount(summary.newPhotos)} รูป`;
+
+  // โฟลเดอร์ที่แยกเป็นปี: ผูกเป็นโฟลเดอร์กิจกรรมดีกว่าเพิ่มทีละปี (DECISIONS ข้อ 103)
+  const byYear = kind === 'event' && (isYearName(preview.rootName) ? hasChildren : preview.children.some((child) => isYearName(child.folderName)));
 
   return (
     <div data-testid="import-review">
+      {byYear && (
+        <InlineNotice
+          tone="brand"
+          icon={<FolderSync aria-hidden />}
+          className="mb-3"
+          action={
+            <Button size="sm" onClick={() => eventRoot.open(preview.rootPath)} data-testid="import-event-root">
+              ผูกโฟลเดอร์
+            </Button>
+          }
+        >
+          <span className="font-semibold">โฟลเดอร์นี้แยกเป็นปี</span> ผูกครั้งเดียว งานใหม่ทุกปีเข้าคลังเอง
+        </InlineNotice>
+      )}
+      {eventRoot.dialog}
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="text-sm font-semibold text-ink">เพิ่มเป็น</span>
+        <Tabs<EventKind>
+          label="เพิ่มเป็นกิจกรรมหรืองานแต่งภาพ"
+          variant="pill"
+          testId="import-kind"
+          value={kind}
+          onChange={changeKind}
+          items={[
+            { value: 'event', label: 'กิจกรรม' },
+            { value: 'edit', label: 'งานแต่งภาพ' },
+          ]}
+        />
+        {kind === 'edit' && <p className="text-sm text-muted">เปิดมาคัดและแต่ง ยังไม่นับเป็นกิจกรรม</p>}
+      </div>
       <fieldset className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2">
-        <legend className="sr-only">วิธีแบ่งกิจกรรมจากโฟลเดอร์นี้</legend>
+        <legend className="sr-only">วิธีแบ่งโฟลเดอร์นี้</legend>
         <ModeRadio value="single_event" current={mode} onChange={changeMode} label="งานเดียว" testId="import-mode-single" />
         <ModeRadio value="child_events" current={mode} onChange={changeMode} label="หลายงาน" disabled={!hasChildren} testId="import-mode-children" />
         <p className="border-l border-line-strong pl-4 text-sm text-muted">
           {mode === 'single_event'
-            ? 'กิจกรรมเดียว — รวมรูปในโฟลเดอร์ย่อย'
-            : 'แยกโฟลเดอร์ย่อยเป็นหลายกิจกรรม — รูปในชั้นลึกกว่านั้นอยู่ในกิจกรรมของโฟลเดอร์ชั้นแรก'}
+            ? 'รวมรูปในโฟลเดอร์ย่อยเป็นรายการเดียว'
+            : 'หนึ่งโฟลเดอร์ย่อยเป็นหนึ่งรายการ รูปในชั้นลึกกว่านั้นอยู่กับโฟลเดอร์ชั้นแรก'}
           {!hasChildren && ' · โฟลเดอร์นี้ไม่มีโฟลเดอร์ย่อย'}
         </p>
       </fieldset>
 
       {mode === 'single_event' && hasChildren && preview.suggestedMode === 'child_events' && (
         <InlineNotice tone="info" icon={<Info aria-hidden />} className="mb-3">
-          พบ {formatCount(preview.children.length)} โฟลเดอร์ย่อยในโฟลเดอร์นี้ ถ้าแต่ละโฟลเดอร์เป็นคนละงาน เลือก “หลายงาน” เพื่อแยกเป็นหลายกิจกรรม
+          พบ {formatCount(preview.children.length)} โฟลเดอร์ย่อยในโฟลเดอร์นี้ ถ้าแต่ละโฟลเดอร์เป็นคนละงาน เลือก “หลายงาน” เพื่อแยกกัน
         </InlineNotice>
       )}
 
       <div className="overflow-hidden rounded-card border border-line bg-surface shadow-card">
         <div className="grid grid-cols-[44px_132px_minmax(180px,1.5fr)_minmax(140px,1fr)_170px_128px] items-center gap-x-4 border-b border-line bg-canvas px-4 py-2.5 text-[13.5px] font-bold text-ink max-[1100px]:grid-cols-[44px_104px_minmax(160px,1fr)_150px_112px]">
           <Checkbox
-            label="เลือกทุกกิจกรรม"
+            label="เลือกทุกรายการ"
             testId="import-select-all"
             checked={selectable.length > 0 && selectedCount === selectable.length ? true : selectedCount > 0 ? 'indeterminate' : false}
             onCheckedChange={(checked) => setAll(checked)}
@@ -318,10 +371,10 @@ function ReviewForm({
           />
           <span>ตัวอย่างภาพ</span>
           <span>
-            ชื่อกิจกรรม <span className="font-normal text-muted">(แก้ไขได้)</span>
+            ชื่อ{kind === 'edit' ? 'งาน' : 'กิจกรรม'} <span className="font-normal text-muted">(แก้ไขได้)</span>
           </span>
           <span className="max-[1100px]:hidden">โฟลเดอร์จริง</span>
-          <span>วันที่กิจกรรม</span>
+          <span>วันที่{kind === 'edit' ? 'ถ่ายงาน' : 'กิจกรรม'}</span>
           <span className="text-right">จำนวนรูป</span>
         </div>
         {rows.length === 0 ? (
@@ -389,10 +442,12 @@ function ReviewForm({
           label="ตรวจหารูปใหม่ขณะเปิดแอป"
           description={folderWatchAvailable ? 'เฉพาะรูปที่เพิ่มในกิจกรรมเดิม และตรวจซ้ำเมื่อเปิดแอปครั้งต่อไป' : folderWatchReason || 'รุ่นนี้ยังไม่ติดตามรูปใหม่อัตโนมัติ'}
         />
-        <p className="flex items-center gap-1.5 pt-0.5 text-sm text-muted">
-          <Info className="size-4 shrink-0" aria-hidden />
-          โฟลเดอร์งานใหม่ภายหลัง ต้องเลือกเพิ่มกิจกรรมเอง
-        </p>
+        {!bound && (
+          <p className="flex items-center gap-1.5 pt-0.5 text-sm text-muted">
+            <Info className="size-4 shrink-0" aria-hidden />
+            โฟลเดอร์งานใหม่ภายหลัง ต้องเลือกเพิ่มกิจกรรมเอง
+          </p>
+        )}
       </div>
       {(faceState === 'not_installed' || faceState === 'installing') && <FaceModelNotice variant="bar" className="mt-3" />}
 
@@ -416,7 +471,7 @@ function ReviewForm({
       <div className="sticky bottom-3 z-10 mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-card border border-brand-line bar-brand px-5 py-3.5 shadow-raised" data-testid="import-summary">
         <div className="min-w-0 flex-1">
           <p className="text-lg font-bold text-ink" aria-live="polite">
-            เลือก {formatCount(summary.eventCount)} กิจกรรม · {formatCount(summary.newPhotos)} รูปที่จะเพิ่มใหม่
+            เลือก {formatCount(summary.eventCount)} {unit} · {formatCount(summary.newPhotos)} รูปที่จะเพิ่มใหม่
           </p>
           <p className="text-[13.5px] text-muted">
             {[
@@ -429,7 +484,7 @@ function ReviewForm({
           </p>
           {showTitleErrors && summary.missingTitles > 0 && (
             <p role="alert" className="text-[13.5px] font-semibold text-danger">
-              มี {formatCount(summary.missingTitles)} กิจกรรมที่ยังไม่มีชื่อ กรุณาตั้งชื่อก่อนเพิ่ม
+              มี {formatCount(summary.missingTitles)} รายการที่ยังไม่มีชื่อ กรุณาตั้งชื่อก่อนเพิ่ม
             </p>
           )}
         </div>
@@ -537,9 +592,9 @@ function DraftRow({
           )}
           {existing && !draft.existingEventArchived && (
             <>
-              <StatusBadge tone="info">อยู่ในคลังแล้ว</StatusBadge>
-              <Link to={`/events/${draft.existingEventId}`} className="font-semibold text-action hover:underline">
-                เปิดกิจกรรมเดิม
+              <StatusBadge tone="info">{draft.existingEventKind === 'edit' ? 'อยู่ในงานแต่งภาพแล้ว' : 'อยู่ในคลังแล้ว'}</StatusBadge>
+              <Link to={eventPath({ id: draft.existingEventId ?? '', kind: draft.existingEventKind ?? 'event' })} className="font-semibold text-action hover:underline">
+                เปิด{KIND[draft.existingEventKind ?? 'event'].unit}เดิม
               </Link>
             </>
           )}

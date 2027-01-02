@@ -1,7 +1,7 @@
 import type { ErrorCode } from '@/lib/ipc/types';
 
 /** หัวข้อคำถามที่พบบ่อยในหน้าวิธีใช้ (S22) — เปิดตรงหัวข้อได้ด้วย `/help?topic=<id>` */
-export type HelpTopic = 'folder-missing' | 'new-photos' | 'no-faces' | 'wrong-person' | 'same-name' | 'slow-scan' | 'restore-backup' | 'shortcuts';
+export type HelpTopic = 'folder-missing' | 'new-photos' | 'edit-jobs' | 'no-faces' | 'wrong-person' | 'same-name' | 'slow-scan' | 'restore-backup' | 'shortcuts';
 
 /** ข้อผิดพลาดที่มีหัวข้อวิธีแก้ในหน้าวิธีใช้ */
 const TOPIC_FOR_ERROR: Partial<Record<ErrorCode, HelpTopic>> = {

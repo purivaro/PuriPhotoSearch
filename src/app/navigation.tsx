@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, type Location } from 'react-router';
-import type { Id, PhotoFlag } from '@/lib/ipc/types';
+import type { EventKind, Id, PhotoFlag } from '@/lib/ipc/types';
 import type { EditSource } from '@/stores/editClipboard';
 import { useFolderChooser } from './FolderChooser';
 
@@ -10,6 +10,8 @@ export interface ImportLocationState {
   path: string;
   /** เปลี่ยนทุกครั้งที่เลือกโฟลเดอร์ เพื่อให้ตรวจรายการใหม่แม้เลือก path เดิม */
   nonce: string;
+  /** เปิดเป็นงานแต่งภาพ (มาจากหน้างานแต่งภาพ) — ไม่ระบุ = หน้าตรวจรายการเลือกให้จากชนิดไฟล์ในโฟลเดอร์ */
+  kind?: EventKind;
 }
 
 /** เริ่มขั้นที่ 1 ของการเพิ่มโฟลเดอร์: เลือก (หรือรับ path ที่ลากมาวาง) แล้วไปหน้าตรวจรายการ */
@@ -17,15 +19,16 @@ export function useStartImport() {
   const choose = useFolderChooser();
   const navigate = useNavigate();
   return useCallback(
-    async (droppedPath?: string) => {
+    async ({ path: given, kind }: { path?: string; kind?: EventKind } = {}) => {
       const path =
-        droppedPath ??
-        (await choose({
-          title: 'เลือกโฟลเดอร์กิจกรรม',
-          hint: 'เลือกโฟลเดอร์งานเดียว หรือโฟลเดอร์ที่รวมหลายงานก็ได้',
-        }));
+        given ??
+        (await choose(
+          kind === 'edit'
+            ? { title: 'เลือกโฟลเดอร์ที่จะแต่ง', hint: 'โฟลเดอร์ RAW หรือ JPEG ก็ได้ รูปต้นฉบับไม่ถูกแก้ไข' }
+            : { title: 'เลือกโฟลเดอร์กิจกรรม', hint: 'เลือกโฟลเดอร์งานเดียว หรือโฟลเดอร์ที่รวมหลายงานก็ได้' },
+        ));
       if (!path) return;
-      const state: ImportLocationState = { path, nonce: crypto.randomUUID() };
+      const state: ImportLocationState = { path, kind, nonce: crypto.randomUUID() };
       navigate('/import/review', { state });
     },
     [choose, navigate],

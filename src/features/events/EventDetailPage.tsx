@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router';
+import { Link, Navigate, useParams } from 'react-router';
 import { toast } from 'sonner';
 import { Check, CircleCheck, CloudOff, Copy, FolderMinus, FolderOpen, FolderSearch, Image as ImageIcon, ImageMinus, ImageOff, Pin, RefreshCw, ScanFace, Search, SlidersHorizontal, Sparkles, TriangleAlert, Upload, UserRoundSearch } from 'lucide-react';
 import { Page, PageHeader, useDocumentTitle } from '@/app/PageLayout';
@@ -10,6 +10,7 @@ import { DateField } from '@/components/ui/DateField';
 import { EmptyState, ErrorState, InlineNotice, LoadingBlock, StatusBadge } from '@/components/ui/Feedback';
 import { Field, Select, Tabs, TextArea, TextInput } from '@/components/ui/Form';
 import { HelpLink } from '@/components/ui/HelpLink';
+import { EventExportDialog } from '@/features/export/EventExportDialog';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { JobCard, JobStrip } from '@/features/jobs/JobCard';
 import { FaceAvatar } from '@/features/people/FaceAvatar';
@@ -22,14 +23,15 @@ import { CullDialog } from '@/features/photos/CullDialog';
 import { PhotoResults } from '@/features/photos/PhotoResults';
 import { parseEditFilter, parseFaceFilter, parseFlagFilter, parseSort } from '@/features/search/searchParams';
 import { cn } from '@/lib/cn';
-import { errorMessage, formatCount, formatThaiDate, isErrorCode, middleEllipsis, newRequestId } from '@/lib/format';
+import { errorMessage, formatCount, formatInstant, formatThaiDate, isErrorCode, middleEllipsis, newRequestId } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { EditFilter, EventDetail, FlagFilter, Id, SearchParams } from '@/lib/ipc/types';
+import type { EditFilter, EventDetail, EventKind, FlagFilter, Id, SearchParams } from '@/lib/ipc/types';
 import { isJobActive, PHOTO_PAGE_SIZE, qk, useActiveJobs, useCapabilities, useEvent, type PhotoQuery } from '@/lib/queries';
 import { FILE_MANAGER } from '@/lib/platform';
 import { useFolderChooser } from '@/app/FolderChooser';
 import { CoverPickerDialog } from './CoverPicker';
 import { EventCover } from './EventCard';
+import { eventPath, KIND } from './eventKind';
 import { EventPersonSelect, useEventPeopleSearch } from './EventPersonSelect';
 import { EventTagsButton, TagPill } from './EventTags';
 import { RelinkDialog } from './RelinkDialog';
@@ -40,8 +42,9 @@ type EventTab = 'photos' | 'people' | 'info' | 'history';
 const VIEW = { always: ['sort'], kept: ['person', 'face', 'ed', 'fl'], session: ['tab', 'pq'] } as const;
 
 /** S13 — รายละเอียดกิจกรรม: รูปและคนในงานเดียว พร้อมความเชื่อมโยงกับโฟลเดอร์จริง */
-export function EventDetailPage() {
+export function EventDetailPage({ kind }: { kind: EventKind }) {
   const { eventId = '' } = useParams();
+  const { noun, list } = KIND[kind];
   const [params, patchParams] = useViewParams(`event:${eventId}`, VIEW);
   const event = useEvent(eventId);
   const activeJobs = useActiveJobs();
@@ -53,6 +56,7 @@ export function EventDetailPage() {
   // แต่งตามคน (DECISIONS ข้อ 32): เลือกคนในงาน → เปิดรูปแรกของเขาที่ยังไม่แต่งในหน้าแต่งภาพ (ค่า = คนที่จะแต่ง)
   const [autoEdit, setAutoEdit] = useState<string | null>(null);
   const [pickingCover, setPickingCover] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const reveal = useMutation({
     mutationFn: () => call('reveal_event_folder', { eventId }),
@@ -98,22 +102,22 @@ export function EventDetailPage() {
   if (event.isPending) {
     return (
       <Page>
-        <PageHeader breadcrumb={[{ label: 'กิจกรรม', to: '/events' }, { label: 'กำลังโหลด…' }]} />
-        <LoadingBlock label="กำลังโหลดกิจกรรม…" />
+        <PageHeader breadcrumb={[{ label: noun, to: list }, { label: 'กำลังโหลด…' }]} />
+        <LoadingBlock label={`กำลังโหลด${noun}…`} />
       </Page>
     );
   }
   if (event.isError) {
     return (
       <Page>
-        <PageHeader breadcrumb={[{ label: 'กิจกรรม', to: '/events' }, { label: 'เปิดกิจกรรมไม่ได้' }]} />
+        <PageHeader breadcrumb={[{ label: noun, to: list }, { label: `เปิด${noun}ไม่ได้` }]} />
         <ErrorState
           error={event.error}
-          title={isErrorCode(event.error, 'NOT_FOUND') ? 'ไม่พบกิจกรรมนี้ในคลัง' : 'โหลดกิจกรรมไม่สำเร็จ'}
+          title={isErrorCode(event.error, 'NOT_FOUND') ? `ไม่พบ${noun}นี้ในคลัง` : `โหลด${noun}ไม่สำเร็จ`}
           onRetry={() => void event.refetch()}
           extraAction={
-            <Link to="/events" className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink hover:bg-sunken">
-              กลับไปรายการกิจกรรม
+            <Link to={list} className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink hover:bg-sunken">
+              กลับไปรายการ{noun}
             </Link>
           }
         />
@@ -122,6 +126,8 @@ export function EventDetailPage() {
   }
 
   const data = event.data;
+  // ย้ายไปอีกเมนูแล้ว หรือลิงก์เดิมชี้มาที่เมนูเก่า: ไปที่อยู่ของมันโดยคงแท็บและตัวกรองไว้
+  if (data.kind !== kind) return <Navigate to={{ pathname: eventPath(data), search: params.size > 0 ? `?${params}` : '' }} replace />;
   const job = (activeJobs.data ?? []).find((j) => j.eventId === data.id && (isJobActive(j) || j.state === 'paused')) ?? data.jobs.find((j) => isJobActive(j) || j.state === 'paused');
   const date = formatThaiDate(data.eventDate);
   const faceReady = capabilities.data?.faceAnalysis.available ?? false;
@@ -131,7 +137,7 @@ export function EventDetailPage() {
     <RemoveFromLibrary event={data}>
       {(removal) => (
     <Page>
-      <PageHeader breadcrumb={[{ label: 'กิจกรรม', to: '/events' }, { label: data.title }]} />
+      <PageHeader breadcrumb={[{ label: noun, to: list }, { label: data.title }]} hideAddFolder={kind === 'edit'} />
 
       <div className="mb-4 flex flex-wrap items-start gap-5">
         <div className="relative aspect-[16/10] w-[250px] shrink-0 overflow-hidden rounded-card bg-sunken">
@@ -155,7 +161,7 @@ export function EventDetailPage() {
           <p className="mt-1 text-[16px] text-muted">
             {date ?? 'ยังไม่ระบุวันที่'} · <span data-testid="event-photo-count">{formatCount(data.photoCount)} รูป</span>
           </p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="mt-2.5 flex items-center gap-x-3 [&>*:not(:last-child)]:shrink-0">
             {data.sourceAvailable ? (
               <StatusBadge tone="ok" icon={<FolderOpen aria-hidden />}>
                 ต้นทางพร้อมใช้
@@ -170,12 +176,15 @@ export function EventDetailPage() {
               {middleEllipsis(data.folderPath, 64)}
             </span>
           </div>
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5" data-testid="event-detail-tags">
-            {data.tags.map((tag) => (
-              <TagPill key={tag.id} tag={tag} className="max-w-[240px]" />
-            ))}
-            <EventTagsButton events={[data]}>{data.tags.length > 0 ? 'ป้าย' : 'ติดป้าย'}</EventTagsButton>
-          </div>
+          {kind === 'event' && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5" data-testid="event-detail-tags">
+              {data.tags.map((tag) => (
+                <TagPill key={tag.id} tag={tag} className="max-w-[240px]" />
+              ))}
+              <EventTagsButton events={[data]}>{data.tags.length > 0 ? 'ป้าย' : 'ติดป้าย'}</EventTagsButton>
+            </div>
+          )}
+          {data.finishedAt && <FinishedLine event={data} finishedAt={data.finishedAt} />}
           {faceReady && data.photoCount > 0 && data.faceAnalyzedCount === 0 && !job ? (
             // แต่งก่อน สแกนทีหลัง (หลวงพี่เลือก 21 พ.ย. 2569): ยังไม่ได้สแกนทั้งงาน — สแกนจากภาพที่แต่งในคลัง ไม่สร้างไฟล์ใหม่
             <div className="mt-3 flex max-w-[640px] flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-brand-line bg-brand-soft/70 px-4 py-3" data-testid="event-scan-prompt">
@@ -221,16 +230,28 @@ export function EventDetailPage() {
             เปิดใน {FILE_MANAGER}
           </Button>
           <Button
-            variant="primary"
+            variant={kind === 'edit' ? 'secondary' : 'primary'}
             icon={<RefreshCw className="size-[18px]" aria-hidden />}
             onClick={() => rescan.mutate()}
             busy={rescan.isPending}
             disabled={!data.sourceAvailable || Boolean(job)}
-            title={job ? 'มีงานของกิจกรรมนี้กำลังทำอยู่' : undefined}
+            title={job ? `กำลังทำงานเบื้องหลังของ${noun}นี้อยู่` : undefined}
             data-testid="event-rescan"
           >
             ตรวจรูปใหม่
           </Button>
+          {kind === 'edit' && (
+            <Button
+              variant="primary"
+              icon={<Upload className="size-[18px]" aria-hidden />}
+              onClick={() => setExporting(true)}
+              // ยังอ่านรูปไม่ครบ หรือกำลังส่งออกอยู่: รอให้เสร็จก่อน
+              disabled={!data.sourceAvailable || data.photoCount === 0 || job?.kind === 'export' || (job?.kind === 'catalog' && job.stage === 'discovery')}
+              data-testid="event-export-open"
+            >
+              ส่งออกเป็นกิจกรรม
+            </Button>
+          )}
           <EventMoreMenu event={data} onRemoveEvent={removal.askRemoveEvent} onRemoveMissing={removal.askRemoveMissing} />
         </div>
       </div>
@@ -277,6 +298,7 @@ export function EventDetailPage() {
           </span>
         </InlineNotice>
       )}
+      {exporting && <EventExportDialog jobId={data.id} onClose={() => setExporting(false)} />}
       <RelinkDialog preview={relinkPreview.data ?? null} onClose={() => relinkPreview.reset()} />
 
       {job && (
@@ -286,14 +308,14 @@ export function EventDetailPage() {
       )}
 
       <Tabs<EventTab>
-        label="ส่วนของกิจกรรม"
+        label={`ส่วนของ${noun}`}
         testId="event-tab"
         value={tab}
         onChange={(value) => patchParams({ tab: value === 'photos' ? null : value })}
         items={[
           { value: 'photos', label: 'รูปภาพ' },
           { value: 'people', label: `บุคคลที่พบ${data.people.length ? ` (${formatCount(data.people.length)})` : ''}` },
-          { value: 'info', label: 'ข้อมูลกิจกรรม' },
+          { value: 'info', label: kind === 'event' ? 'ข้อมูลกิจกรรม' : 'ข้อมูลงาน' },
           { value: 'history', label: 'ประวัติการประมวลผล' },
         ]}
         className="mb-4"
@@ -336,6 +358,21 @@ export function EventDetailPage() {
     </Page>
       )}
     </RemoveFromLibrary>
+  );
+}
+
+function FinishedLine({ event, finishedAt }: { event: EventDetail; finishedAt: string }) {
+  return (
+    <p className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted" data-testid="job-finished">
+      <span className="inline-flex items-center gap-1.5">
+        <CircleCheck className="size-4 text-ok" aria-hidden /> เสร็จเมื่อ {formatInstant(finishedAt)}
+      </span>
+      {event.outputEventId && (
+        <Link to={`/events/${event.outputEventId}`} className="font-semibold text-action hover:underline" data-testid="job-output-event">
+          เปิดกิจกรรมที่ส่งออกไว้
+        </Link>
+      )}
+    </p>
   );
 }
 
@@ -446,9 +483,10 @@ function PhotosTab({
       </div>
       <PhotoResults
         sizeControl={false}
+        exportVariant={event.kind === 'edit' ? 'secondary' : 'primary'}
         query={query}
-        label={`รูปในกิจกรรม ${event.title}`}
-        originLabel="กลับไปกิจกรรม"
+        label={`รูปใน${KIND[event.kind].noun} ${event.title}`}
+        originLabel={`กลับไป${KIND[event.kind].noun}`}
         selectionKey={`${event.id}|${personId ?? ''}|${faceFilter}|${editFilter}|${flagFilter}`}
         autoEdit={autoEdit}
         onAutoEditHandled={onAutoEditHandled}
@@ -478,13 +516,13 @@ function PhotosTab({
             <EmptyState
               icon={<UserRoundSearch aria-hidden />}
               title="ไม่มีรูปที่ตรงกับตัวกรองนี้ในงานนี้"
-              description="ลองล้างตัวกรองเพื่อดูรูปทั้งหมดของกิจกรรม"
+              description="ลองล้างตัวกรองเพื่อดูรูปทั้งหมด"
               action={<Button onClick={clearFilters}>ล้างตัวกรอง</Button>}
             />
           ) : scanning ? (
             <LoadingBlock label="กำลังตรวจรายการไฟล์ในโฟลเดอร์ รูปจะปรากฏที่นี่เมื่อพบ…" />
           ) : (
-            <EmptyState icon={<ImageOff aria-hidden />} title="โฟลเดอร์นี้ยังไม่มีรูป" description="เมื่อมีรูปเพิ่มในโฟลเดอร์ กด “ตรวจรูปใหม่” เพื่อนำเข้ามาในกิจกรรมนี้" />
+            <EmptyState icon={<ImageOff aria-hidden />} title="โฟลเดอร์นี้ยังไม่มีรูป" description="เมื่อมีรูปเพิ่มในโฟลเดอร์ กด “ตรวจรูปใหม่” เพื่อนำเข้ามา" />
           )
         }
       />
@@ -701,6 +739,7 @@ function PeopleTab({
 const infoDrafts = new Map<Id, { version: number; title: string; eventDate: string; notes: string }>();
 
 function InfoTab({ event }: { event: EventDetail }) {
+  const { noun } = KIND[event.kind];
   const qc = useQueryClient();
   const stored = infoDrafts.get(event.id);
   const draft = stored?.version === event.recordVersion ? stored : undefined;
@@ -713,7 +752,7 @@ function InfoTab({ event }: { event: EventDetail }) {
     if (dirty) infoDrafts.set(event.id, { version: event.recordVersion, title, eventDate, notes });
     else infoDrafts.delete(event.id);
   }, [dirty, event.id, event.recordVersion, title, eventDate, notes]);
-  const titleError = touched && !title.trim() ? 'กรุณากรอกชื่อกิจกรรม' : null;
+  const titleError = touched && !title.trim() ? `กรุณากรอกชื่อ${noun}` : null;
 
   const save = useMutation({
     mutationFn: () => call('update_event', { eventId: event.id, expectedVersion: event.recordVersion, title: title.trim(), eventDate: eventDate || null, notes: notes.trim() }),
@@ -721,7 +760,7 @@ function InfoTab({ event }: { event: EventDetail }) {
       qc.setQueryData(qk.event(event.id), updated);
       void qc.invalidateQueries({ queryKey: ['events'] });
       void qc.invalidateQueries({ queryKey: ['photos'] });
-      toast.success('บันทึกข้อมูลกิจกรรมแล้ว ชื่อโฟลเดอร์จริงไม่เปลี่ยน');
+      toast.success(`บันทึกข้อมูล${noun}แล้ว ชื่อโฟลเดอร์จริงไม่เปลี่ยน`);
     },
   });
   const conflict = isErrorCode(save.error, 'VERSION_CONFLICT');
@@ -745,11 +784,11 @@ function InfoTab({ event }: { event: EventDetail }) {
         save.mutate();
       }}
     >
-      <Field label="ชื่อกิจกรรม" error={titleError} hint="แก้เฉพาะชื่อที่แสดงในแอป ไม่เปลี่ยนชื่อโฟลเดอร์จริง">
+      <Field label={`ชื่อ${noun}`} error={titleError} hint="แก้เฉพาะชื่อที่แสดงในแอป ไม่เปลี่ยนชื่อโฟลเดอร์จริง">
         {(props) => <TextInput {...props} value={title} invalid={Boolean(titleError)} onChange={(e) => setTitle(e.target.value)} onBlur={() => setTouched(true)} data-testid="event-title-input" />}
       </Field>
       <Field
-        label="วันที่กิจกรรม"
+        label={event.kind === 'event' ? 'วันที่กิจกรรม' : 'วันที่ถ่ายงาน'}
         optional
         hint={
           eventDate
@@ -822,7 +861,7 @@ function InfoTab({ event }: { event: EventDetail }) {
 
 function HistoryTab({ event }: { event: EventDetail }) {
   if (event.jobs.length === 0) {
-    return <EmptyState title="ยังไม่มีประวัติการประมวลผลของกิจกรรมนี้" description="เมื่อเพิ่มหรือตรวจรูปใหม่ ผลของแต่ละรอบจะถูกเก็บไว้ที่นี่" />;
+    return <EmptyState title={`ยังไม่มีประวัติการประมวลผลของ${KIND[event.kind].noun}นี้`} description="เมื่อเพิ่มหรือตรวจรูปใหม่ ผลของแต่ละรอบจะถูกเก็บไว้ที่นี่" />;
   }
   return (
     <div>

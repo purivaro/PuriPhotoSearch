@@ -2049,6 +2049,7 @@ fn a_v13_library_keeps_every_pick_when_upgraded_to_v14() {
 
     let lib = lib.reopen_after(|base| {
         let conn = rusqlite::Connection::open(base.join("data/library.sqlite")).unwrap();
+        conn.execute_batch(common::BACK_TO_V14).unwrap();
         conn.execute_batch(
             "ALTER TABLE photo_quality DROP COLUMN eyes; ALTER TABLE photo_quality DROP COLUMN eyes_version;
              CREATE TABLE old (
@@ -2061,7 +2062,7 @@ fn a_v13_library_keeps_every_pick_when_upgraded_to_v14() {
         )
         .unwrap();
     });
-    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 14);
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 15);
     assert_eq!(dump(lib.tmp.path()), before);
     let status = lib.call("get_cull_status", json!({ "eventId": event }));
     assert_eq!((status["measured"].as_i64(), status["userFlagged"].as_i64()), (Some(4), Some(1)), "ไม่ต้องวัดใหม่");
@@ -4498,7 +4499,7 @@ fn library_from_alpha12_with_photos_people_and_jobs_upgrades_in_place() {
     let lib = lib.reopen_after(as_alpha12_library);
 
     // เปิดได้ เป็น schema ล่าสุด ข้อมูลเดิมครบ
-    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 14);
+    assert_eq!(lib.call("get_capabilities", json!({}))["schemaVersion"], 15);
     assert_eq!(lib.filenames(json!({})), names);
     assert_eq!(arr(&lib.call("list_events", json!({}))).len(), events);
     assert_eq!(lib.call("list_people", json!({}))[0]["displayName"], "คุณเดิม");

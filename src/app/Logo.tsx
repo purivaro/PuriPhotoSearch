@@ -13,7 +13,7 @@ export function Wordmark({ compact }: { compact?: boolean }) {
       {!compact && (
         <div className="leading-none">
           <div className="text-[26px] font-extrabold tracking-tight text-ink">Puri</div>
-          <div className="mt-1 text-[10.5px] font-semibold tracking-[0.18em] text-ink">PHOTO SEARCH</div>
+          <div className="mt-1 text-[10.5px] font-semibold tracking-[0.18em] whitespace-nowrap text-ink">PHOTO SEARCH</div>
         </div>
       )}
     </div>

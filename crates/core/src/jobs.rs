@@ -398,6 +398,13 @@ fn run_catalog(ctx: &JobCtx) -> Result<Outcome> {
     // ── ขั้นตรวจรายการ: ลงทะเบียนไฟล์ใหม่ และตรวจไฟล์เดิมที่เปลี่ยน
     ctx.stage("discovery")?;
     let scan_stamp = util::now();
+    // จดสภาพโฟลเดอร์ก่อนเดินไฟล์: ไฟล์ที่เข้ามาระหว่างนี้ทำให้รอบตรวจครั้งหน้าเห็นว่าเปลี่ยน (DECISIONS ข้อ 103)
+    for b in &bindings {
+        conn.execute(
+            "UPDATE event_source_bindings SET listing = ?3 WHERE event_id = ?1 AND folder_key = ?2 AND active = 1",
+            params![event_id, util::path_key(&b.folder), crate::event_root::look(&b.folder, b.recursive).listing],
+        )?;
+    }
     let (mut found, mut skipped) = (0i64, 0i64);
     // ไฟล์ RAW รอจับคู่กับ JPEG หลังเดินครบทุกโฟลเดอร์ของกิจกรรม (DECISIONS ข้อ 26): (path, source, รวม RAW)
     let mut raws: Vec<(PathBuf, String, bool)> = vec![];
@@ -535,6 +542,7 @@ fn run_catalog(ctx: &JobCtx) -> Result<Outcome> {
     let total = done + failed + items.len() as i64;
     ctx.progress(total, done, failed, skipped, true)?;
     if items.is_empty() {
+        crate::carry::reconcile(conn, &event_id)?;
         set_cover_if_missing(conn, &event_id)?;
         return Ok(Outcome::Done);
     }
@@ -666,6 +674,8 @@ fn run_catalog(ctx: &JobCtx) -> Result<Outcome> {
         }
     });
 
+    // รูปที่เป็นสำเนาที่แอปส่งออก: ชื่อคนของรูปต้นทางตามมาด้วย (ทำหลังสแกน จึงใส่ชื่อลงกรอบที่ตัวตรวจเจอ)
+    crate::carry::reconcile(conn, &event_id)?;
     set_cover_if_missing(conn, &event_id)?;
     ctx.progress(total, done, failed, skipped, true)?;
     if let Some(e) = first_error {

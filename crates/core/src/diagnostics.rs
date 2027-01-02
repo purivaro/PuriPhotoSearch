@@ -173,7 +173,16 @@ fn library_section(conn: &Connection, app: &App) -> Result<Section> {
     Ok(Section {
         title: "คลัง (จำนวนเท่านั้น)",
         rows: vec![
-            row("กิจกรรม", count(conn, "SELECT COUNT(*) FROM events WHERE catalog_state = 'active'")?.to_string()),
+            row(
+                "กิจกรรม",
+                count(conn, "SELECT COUNT(*) FROM events WHERE catalog_state = 'active' AND kind = 'event'")?
+                    .to_string(),
+            ),
+            row(
+                "งานแต่งภาพ",
+                count(conn, "SELECT COUNT(*) FROM events WHERE catalog_state = 'active' AND kind = 'edit'")?
+                    .to_string(),
+            ),
             row(
                 "กิจกรรมที่นำออกไว้",
                 count(conn, "SELECT COUNT(*) FROM events WHERE catalog_state <> 'active'")?.to_string(),

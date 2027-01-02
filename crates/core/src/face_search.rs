@@ -245,7 +245,7 @@ fn scan(conn: &Connection, space: &str, query: &[f32]) -> Result<(HashMap<String
          JOIN face_embeddings fe ON fe.face_id = f.id AND fe.space = ?1
          WHERE f.status = 'active' AND COALESCE(f.score, 1) >= ?2
            AND EXISTS (SELECT 1 FROM event_photos ep JOIN events e ON e.id = ep.event_id
-                       WHERE ep.photo_id = p.id AND e.catalog_state = 'active')",
+                       WHERE ep.photo_id = p.id AND e.catalog_state = 'active' AND e.kind = 'event')",
     )?;
     let mut rows = stmt.query(params![space, MIN_DETECTION_SCORE])?;
     let mut best: HashMap<String, Hit> = HashMap::new();
@@ -276,7 +276,7 @@ fn coverage(conn: &Connection, space: &str, searched_faces: i64) -> Result<Searc
         "SELECT COUNT(*) FROM photos p JOIN photo_revisions r ON r.id = p.current_revision_id
          WHERE p.catalog_state = 'active' AND r.face_status = 'not_analyzed'
            AND EXISTS (SELECT 1 FROM event_photos ep JOIN events e ON e.id = ep.event_id
-                       WHERE ep.photo_id = p.id AND e.catalog_state = 'active')",
+                       WHERE ep.photo_id = p.id AND e.catalog_state = 'active' AND e.kind = 'event')",
         [],
         |r| r.get(0),
     )?;

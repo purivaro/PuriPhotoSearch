@@ -22,6 +22,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (12, include_str!("../migrations/0012_ai_cull_preset_masks.sql")),
     (13, include_str!("../migrations/0013_event_tags.sql")),
     (14, include_str!("../migrations/0014_cull_eyes.sql")),
+    (15, include_str!("../migrations/0015_edit_jobs.sql")),
 ];
 
 pub fn latest_version() -> i64 {
@@ -38,9 +39,11 @@ fn configure(conn: &Connection) -> Result<()> {
         return Err(AppError::internal("เปิดการบังคับ foreign key ไม่สำเร็จ"));
     }
     // ใบหน้าที่ยังไม่มีคำยืนยัน → บุคคลที่ AI จัดให้ (review::ensure_matches เติม): คำนวณใหม่ได้เสมอ จึงไม่เก็บลงไฟล์คลัง
+    // in_job = ใบหน้าบนรูปของงานแต่งภาพ: แสดงบนรูปนั้นได้ แต่ไม่นับเป็นรูปของบุคคล (DECISIONS ข้อ 102)
     conn.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS ai_matches (
-           face_id TEXT PRIMARY KEY, person_id TEXT NOT NULL, revision_id TEXT NOT NULL) WITHOUT ROWID;
+           face_id TEXT PRIMARY KEY, person_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+           in_job INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS temp.ix_ai_matches_revision ON ai_matches(revision_id, person_id);
          CREATE INDEX IF NOT EXISTS temp.ix_ai_matches_person ON ai_matches(person_id, revision_id);",
     )?;
