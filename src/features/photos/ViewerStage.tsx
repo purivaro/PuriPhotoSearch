@@ -459,12 +459,12 @@ interface FaceFrameProps {
 
 /**
  * กรอบใบหน้าบนภาพ มีสามสถานะที่ต่างกันทั้งรูปแบบเส้นและไอคอน (ไม่ใช่สีอย่างเดียว):
- * ยืนยันแล้ว = เส้นทึบ + เครื่องหมายถูก · AI เสนอ = เส้นประสีแบรนด์ + ไอคอนตามระดับ · ยังไม่ทราบชื่อ = เส้นประสีขาว + ไอคอนสแกน
+ * ยืนยันแล้ว = เส้นทึบ + เครื่องหมายถูกกับชื่อเท่านั้น (ไม่มีคำว่ายืนยันแล้ว — ข้อ 90) · AI เสนอ = เส้นประสีแบรนด์ + ไอคอนตามระดับ · ยังไม่ทราบชื่อ = เส้นประสีขาว + ไอคอนสแกน
  */
 function FaceFrame({ face, selected, inert, naming, busy, onSelect, onNamingChange, onPick, onConfirmSuggestion, onRejectSuggestion }: FaceFrameProps) {
   const confirmed = Boolean(face.person);
   const suggestion = confirmed ? null : face.suggestion;
-  const label = confirmed ? `${face.person?.displayName} · ยืนยันแล้ว` : suggestion ? `${suggestedName(suggestion.level, suggestion.person.displayName)} · ${suggestion.level === 'close' ? 'AI จับคู่ให้' : 'ควรตรวจสอบ'}` : 'ยังไม่ทราบชื่อ';
+  const label = confirmed ? face.person?.displayName : suggestion ? `${suggestedName(suggestion.level, suggestion.person.displayName)} · ${suggestion.level === 'close' ? 'AI จับคู่ให้' : 'ควรตรวจสอบ'}` : 'ยังไม่ทราบชื่อ';
   const frame = (
     <button
       type="button"
