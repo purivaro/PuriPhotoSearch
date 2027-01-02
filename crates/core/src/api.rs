@@ -7,7 +7,7 @@
 use crate::error::{AppError, Result};
 use crate::{
     ai, assets, assistant, availability, backup, catalog, db, diagnostics, edit, export, faces, history, import, jobs,
-    legacy, media, people, platform, preset, relink, review, setup, shrink, split, tags, watermark, App,
+    legacy, media, naming, people, platform, preset, relink, review, setup, shrink, split, tags, watermark, App,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -259,9 +259,14 @@ enum Command {
         destination: String,
         /// ไม่ส่งมา = คัดลอกต้นฉบับ (เหมือนรุ่นก่อน)
         #[serde(default)]
-        resize: export::Resize,
+        resize: export::Sizing,
         #[serde(default)]
         watermark: Option<watermark::WatermarkSpec>,
+        /// โฟลเดอร์ใต้ปลายทาง และชื่อไฟล์ (DECISIONS ข้อ 93) · ไม่ส่งมา = วางที่ปลายทาง ใช้ชื่อเดิม
+        #[serde(default)]
+        folder: naming::Folder,
+        #[serde(default)]
+        naming: Option<naming::Naming>,
     },
     /// ส่งออกแยกโฟลเดอร์ตามบุคคล: ทุกรูปของแต่ละคน (ทั้งคลัง หรือเฉพาะกิจกรรม `event_id`)
     #[serde(rename_all = "camelCase")]
@@ -271,9 +276,11 @@ enum Command {
         event_id: Option<String>,
         destination: String,
         #[serde(default)]
-        resize: export::Resize,
+        resize: export::Sizing,
         #[serde(default)]
         watermark: Option<watermark::WatermarkSpec>,
+        #[serde(default)]
+        naming: Option<naming::Naming>,
     },
     #[serde(rename_all = "camelCase")]
     SavePhotoEdit {
@@ -822,11 +829,13 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         RetryFailedItems { job_id } => ok(jobs::retry_failed(app, &job_id)?),
 
         CreateSelection(p) => ok(catalog::create_selection(app, &p)?),
-        PreviewExport { selection, destination, resize, watermark } => {
-            ok(export::preview(app, &selection, &destination, resize, watermark)?)
+        PreviewExport { selection, destination, resize, watermark, folder, naming } => {
+            let options = export::Options { sizing: resize, watermark, folder, naming };
+            ok(export::preview(app, &selection, &destination, options)?)
         }
-        PreviewPersonExport { person_ids, event_id, destination, resize, watermark } => {
-            ok(export::preview_people(app, &person_ids, event_id.as_deref(), &destination, resize, watermark)?)
+        PreviewPersonExport { person_ids, event_id, destination, resize, watermark, naming } => {
+            let options = export::Options { sizing: resize, watermark, folder: naming::Folder::None, naming };
+            ok(export::preview_people(app, &person_ids, event_id.as_deref(), &destination, options)?)
         }
         SavePhotoEdit { photo_id, settings } => ok(edit::save(app, &photo_id, settings)?),
         ResetPhotoEdit { photo_id } => ok(edit::reset(app, &photo_id)?),
@@ -875,8 +884,8 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         StartShrink { plan_id, request_id } => ok(shrink::start(app, &plan_id, &request_id)?),
         GetShrinkReport { job_id } => ok(shrink::report(&app.db(), &job_id)?),
         RevealExportDestination { job_id } => {
-            let destination = export::report(&app.db(), &job_id)?.destination;
-            ok(platform::reveal(Path::new(&destination))?)
+            let folder = export::report(&app.db(), &job_id)?.output_folder;
+            ok(platform::reveal(Path::new(&folder))?)
         }
 
         PreviewLegacyImport { path } => ok(legacy::dry_run(path.as_deref())?),

@@ -419,6 +419,17 @@ pub fn export_jpeg(
     watermark: Option<&Watermark>,
     edit: Option<&ExportEdit>,
 ) -> Result<Vec<u8>> {
+    export_jpeg_at(bytes, fit, EXPORT_QUALITY, watermark, edit)
+}
+
+/// `quality` = คุณภาพ JPEG ที่ผู้ใช้เลือก (ไม่ใช้กับ `Fit::MaxBytes` ซึ่งหาคุณภาพที่พอดีงบเอง)
+pub fn export_jpeg_at(
+    bytes: &[u8],
+    fit: Fit,
+    quality: u8,
+    watermark: Option<&Watermark>,
+    edit: Option<&ExportEdit>,
+) -> Result<Vec<u8>> {
     let pair = edit.and_then(|e| e.raw);
     // RAW: ล้างภาพเสมอ (แต่งหรือไม่ก็ตาม) · EXIF สร้างใหม่จากข้อมูลในไฟล์ RAW
     let raw = if pair.is_none() && crate::raw::is_raw_bytes(bytes) { Some(crate::raw::info(bytes)?) } else { None };
@@ -472,7 +483,7 @@ pub fn export_jpeg(
             // ไม่ต้องย่อ: ใช้ภาพที่ถอดแล้วต่อเลย ไม่คัดลอกภาพเต็มอีกชุด
             let img = if base.width().max(base.height()) > edge { scaled(&base, edge) } else { base };
             let img = finish(img, orientation, watermark);
-            Ok(splice_metadata(&encode_jpeg(&img, EXPORT_QUALITY)?, &meta))
+            Ok(splice_metadata(&encode_jpeg(&img, quality)?, &meta))
         }
         Fit::MaxBytes(max) => {
             // EXIF ที่ใหญ่ผิดปกติ (เช่น maker note ยาว) กินงบเกินควรเมื่อขอไฟล์เล็กมาก: ยอมตัดข้อมูลแทนการย่อภาพจนเสีย

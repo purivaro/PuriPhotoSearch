@@ -4,6 +4,13 @@
 (async () => {
   if (window.__e2eStarted) return;
   window.__e2eStarted = true;
+  // หน้าต่างจริงจำค่าที่เลือกไว้ในหน้าต่างส่งออกข้ามรอบ: เริ่มเหมือนเครื่องที่ไม่เคยส่งออก
+  const remembered = Object.keys(localStorage).filter((key) => key.startsWith('puriphoto.export'));
+  if (remembered.length > 0) {
+    remembered.forEach((key) => localStorage.removeItem(key));
+    location.reload();
+    return;
+  }
 
   const invoke = window.__TAURI_INTERNALS__.invoke;
   // คำสั่งที่ไม่ตอบเลย (เช่น ฝั่ง Rust ล้มกลางคำสั่ง) ต้องทำให้เทสต์ล้มพร้อมชื่อคำสั่ง ไม่ใช่ค้างเงียบ
@@ -817,6 +824,51 @@
     await click(await see('export-pick-destination'), 'เลือกปลายทาง');
     const plan = await see('export-plan');
     expect(text(plan).includes('__EXPORT__'), 'แผนแสดงปลายทางที่เลือก');
+    // โฟลเดอร์และชื่อไฟล์ของสำเนา (DECISIONS ข้อ 93): แผนตอบกลับตามที่เลือกทันที แล้วกลับเป็นแบบเดิมก่อนเริ่มจริง
+    {
+      const samples = () => tids('export-samples').flatMap((ul) => all('li', ul)).map(text);
+      const settled = () => !tid('export-confirm').disabled;
+      const choose = async (id, value) => {
+        const el = all('select', tid(id)?.parentElement ?? document).find((x) => x.dataset.testid === id);
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, value);
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(60);
+      };
+      await click(await see('export-folder-mode-source'), 'ชื่อเดียวกับงาน');
+      await waitFor(() => settled() && text(tid('export-destination')).includes('งานอบรม AI'), 'ปลายทางมีโฟลเดอร์ชื่อเดียวกับงาน');
+      await click(tid('export-folder-mode-custom'), 'ตั้งเอง');
+      expect(tid('export-folder-name').value.includes('งานอบรม AI'), 'ชื่อเริ่มต้นคือชื่อโฟลเดอร์งาน');
+      await type(tid('export-folder-name'), 'รูปคัดแล้ว');
+      await waitFor(() => settled() && text(tid('export-destination')).endsWith('รูปคัดแล้ว'), 'ปลายทางมีโฟลเดอร์ที่ตั้งเอง');
+      await type(tid('export-folder-name'), ' ');
+      await waitFor(() => !settled() && all('[role="alert"]', tid('export-folder')).length === 1, 'ชื่อว่าง: บอกที่ช่อง และยังเริ่มไม่ได้');
+      await type(tid('export-folder-name'), 'รูปคัดแล้ว');
+      await click(tid('export-naming-mode-custom'), 'ตั้งชื่อใหม่');
+      await waitFor(() => settled() && samples().some((t) => /งานอบรม AI_001\.jpg$/.test(t)) && samples().some((t) => /_002\.jpg$/.test(t)), 'ชื่อโฟลเดอร์งาน + เลขรันสามหลัก');
+      await choose('export-name-digits', '4');
+      await click(tids('export-name-up')[1], 'เลื่อนเลขรันขึ้นก่อน');
+      await choose('export-name-separator', '-');
+      await waitFor(() => settled() && samples().some((t) => /→0001-[^/]*งานอบรม AI\.jpg$/.test(t)), 'เลขสี่หลักอยู่หน้า คั่นด้วยขีด');
+      await click(tids('export-name-remove')[0], 'เอาเลขรันออก');
+      const needsNumber = () => !settled() && all('[role="alert"]', tid('export-naming')).length === 1;
+      await waitFor(needsNumber, 'สองรูปชื่อเดียวกัน: บอกให้ใส่เลข');
+      // ปิดทิ้งไว้ทั้งที่ชื่อยังไม่ครบ: เปิดใหม่ต้องเห็นช่องที่ต้องแก้ ไม่ใช่หน้าต่างที่ไปต่อไม่ได้
+      await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิก');
+      await waitFor(() => !tid('export-plan'), 'หน้าต่างส่งออกปิด');
+      await click(tid('export-button'), 'ส่งออกสำเนาอีกครั้ง');
+      await waitFor(() => tid('export-naming') && needsNumber(), 'เปิดใหม่ยังบอกให้ใส่เลข');
+      await click(tid('export-name-add'), 'เพิ่มส่วน');
+      await choose('export-quality', '80');
+      await waitFor(() => tids('export-name-part').length === 2 && settled(), 'ครบสองส่วน ตรวจแผนแล้ว');
+      await stage('export-naming');
+      await click(tid('export-resize-by-bytes'), 'ขนาดไฟล์ไม่เกิน');
+      await waitFor(() => tid('export-resize-max') && !tid('export-quality') && settled(), 'จำกัดขนาดไฟล์แทนความละเอียดและคุณภาพ');
+      await click(tid('export-resize-by-pixels'), 'ความละเอียด');
+      await choose('export-quality', '90');
+      await click(tid('export-naming-mode-original'), 'ชื่อเดิม');
+      await click(tid('export-folder-mode-none'), 'ไม่สร้างโฟลเดอร์');
+      await waitFor(() => settled() && /[\\/]export$/.test(text(tid('export-destination'))) && samples().every((t) => /IMG_\d+\.jpg$/.test(t)), 'กลับเป็นแบบเดิม');
+    }
     await stage('export-plan');
     await click(tid('export-confirm'), 'เริ่มส่งออก');
     const done = await see('export-report', 'รายงานส่งออก', 30000);
@@ -865,8 +917,11 @@
       await click(tid('people-select-visible'), 'เลือกทั้งหมดที่แสดง');
       await waitFor(() => text(tid('people-selection-count')).includes('2'), 'เลือกครบสองคน');
       await click(tid('people-export-button'), 'ส่งออกสำเนา');
-      await click(await see('export-pick-destination'), 'เลือกปลายทางของโฟลเดอร์บุคคล');
-      await see('export-plan');
+      // จำปลายทางครั้งก่อนไว้: แผนขึ้นเลย แล้วเปลี่ยนเป็นที่อื่นได้
+      await waitFor(() => /[\\/]export$/.test(text(tid('export-destination'))), 'เปิดมาที่ปลายทางเดิม');
+      expect(!tid('export-folder'), 'แยกตามบุคคล: ไม่มีตัวเลือกโฟลเดอร์');
+      await click(tid('export-change-destination'), 'เลือกปลายทางของโฟลเดอร์บุคคล');
+      await waitFor(() => /[\\/]export-people$/.test(text(tid('export-destination'))) && !tid('export-confirm').disabled, 'ปลายทางใหม่');
       await waitFor(() => tids('export-plan-folder').length === 2, 'แผน: โฟลเดอร์ละคน');
       const folders = tids('export-plan-folder').map(text);
       expect(folders.some((f) => f.startsWith('คุณกานต์')) && folders.some((f) => f.startsWith('คุณเมย์')), `โฟลเดอร์ตั้งชื่อตามบุคคล: ${folders}`);
@@ -896,8 +951,8 @@
       await type(tid('event-people-search'), target.person.displayName.replace('คุณ', 'คุณ '));
       await waitFor(() => tids('event-person-row').length === 1 && tids('event-person-row')[0].dataset.personId === target.person.id, 'ค้นชื่อแล้วเหลือคนนั้น');
       await click(tid('event-person-export', tids('event-person-row')[0]), 'ส่งออกรูปของคนนี้ในงานนี้');
-      await click(await see('export-pick-destination'), 'เลือกปลายทาง');
-      await see('export-plan');
+      await click(await see('export-change-destination'), 'เลือกปลายทาง');
+      await waitFor(() => !tid('export-confirm').disabled, 'ตรวจแผนเสร็จ');
       await waitFor(() => tids('export-plan-folder').length === 1, 'แผน: โฟลเดอร์เดียว');
       const folder = text(tids('export-plan-folder')[0]);
       expect(folder.startsWith(`${ai.title}/${target.person.displayName}`), `โฟลเดอร์บุคคลอยู่ใต้โฟลเดอร์ชื่อกิจกรรม: ${folder}`);
@@ -936,8 +991,8 @@
     await click(await see('select-all-results'), 'เลือกผลค้นหาทั้งหมด');
     await waitFor(() => text(tid('selection-count')).includes('2'), 'เลือกผลทั้งหมดสองรูป');
     await click(tid('export-button'), 'ส่งออกสำเนา');
-    await click(await see('export-pick-destination'), 'เลือกปลายทาง');
-    await waitFor(() => tid('export-plan'), 'แผนส่งออกรอบสอง');
+    await click(await see('export-change-destination'), 'เลือกปลายทาง');
+    await waitFor(() => /[\\/]export$/.test(text(tid('export-destination'))) && !tid('export-confirm').disabled, 'แผนส่งออกรอบสอง');
     await click(tid('export-confirm'), 'เริ่มส่งออกรอบสอง');
     await see('export-report', 'รายงานส่งออกรอบสอง', 30000);
     const jobs = await rpc('list_jobs', {});
@@ -1621,9 +1676,9 @@
       expect(Math.abs((await exposureOf(pickedId)) - 0.2) < 1e-6 && Math.abs((await exposureOf(rejectedId)) - 0.2) < 1e-6, 'สองรูปค่าแสงเท่ากัน');
       await stage('film-match-edit');
       await click(tid('film-export', tid('photo-editor')), 'ส่งออกรูปที่เลือก');
-      expect(text(await see('export-intro')).includes('2 รูป'), 'หน้าต่างส่งออกของสองรูปที่เลือก');
+      expect(text(await see('export-confirm')).includes('2 สำเนา'), 'หน้าต่างส่งออกของสองรูปที่เลือก');
       await click(all('[role="dialog"] button').find((b) => text(b) === 'ยกเลิก'), 'ยกเลิก');
-      await waitFor(() => !tid('export-intro') && tid('photo-editor'), 'กลับมาที่หน้าแต่งภาพ');
+      await waitFor(() => !tid('export-plan') && tid('photo-editor'), 'กลับมาที่หน้าแต่งภาพ');
       await click(tid('editor-exit'), 'กลับไปตาราง');
       await waitFor(() => !tid('photo-viewer') && tid('selection-count') && text(tid('selection-count')).includes('2'), 'ตารางยังเลือกสองรูปเดิม');
       await click(tid('selection-clear'), 'ล้างที่เลือก');

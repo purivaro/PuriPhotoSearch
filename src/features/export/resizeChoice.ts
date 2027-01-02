@@ -1,10 +1,14 @@
-import type { ExportResize } from '@/lib/ipc/types';
+import type { ExportSizing } from '@/lib/ipc/types';
 
 export type ResizePreset = 'original' | '2048' | '1600' | '1080' | 'custom' | 'max';
 
 /** ตัวเลือกขนาดของสำเนาตามที่ผู้ใช้กรอก (เก็บค่าที่กรอกไว้แม้ยังไม่ถูกต้อง เพื่อไม่ให้ช่องกระโดด) */
 export interface ResizeChoice {
   preset: ResizePreset;
+  /** ความละเอียดที่เลือกไว้ล่าสุด ให้สลับจาก "ขนาดไฟล์ไม่เกิน" กลับมาได้ค่าเดิม */
+  edgePreset: ResizePreset;
+  /** คุณภาพ JPEG (ใช้กับความละเอียด ไม่ใช้กับขนาดไฟล์ไม่เกิน) */
+  quality: number;
   /** ด้านยาวที่กำหนดเอง (px) */
   customPx: string;
   /** ขนาดไฟล์สูงสุด */
@@ -12,15 +16,27 @@ export interface ResizeChoice {
   maxUnit: 'MB' | 'KB';
 }
 
-export const DEFAULT_RESIZE_CHOICE: ResizeChoice = { preset: 'original', customPx: '1280', maxValue: '1', maxUnit: 'MB' };
+export const DEFAULT_RESIZE_CHOICE: ResizeChoice = { preset: 'original', edgePreset: 'original', quality: 90, customPx: '1280', maxValue: '1', maxUnit: 'MB' };
 
 export const PRESETS: { value: ResizePreset; label: string }[] = [
-  { value: 'original', label: 'ขนาดเดิม (ไม่ย่อ)' },
-  { value: '2048', label: 'ด้านยาว 2048 px — คมชัด เหมาะกับโพสต์และดูบนจอคอม' },
-  { value: '1600', label: 'ด้านยาว 1600 px — เหมาะกับส่งทางแชต เช่น LINE' },
-  { value: '1080', label: 'ด้านยาว 1080 px — ไฟล์เล็ก ดูบนมือถือ' },
+  { value: 'original', label: 'เท่าต้นฉบับ (ไม่ย่อ)' },
+  { value: '2048', label: 'ด้านยาว 2048 px — โพสต์ ดูบนจอคอม' },
+  { value: '1600', label: 'ด้านยาว 1600 px — ส่งทาง LINE' },
+  { value: '1080', label: 'ด้านยาว 1080 px — ดูบนมือถือ' },
   { value: 'custom', label: 'กำหนดด้านยาวเอง…' },
   { value: 'max', label: 'กำหนดขนาดไฟล์ไม่เกิน…' },
+];
+
+/** ค่าตั้งต้นของแอป (Rust: media::EXPORT_QUALITY) — ต่ำกว่านี้ รูปที่ไม่ต้องย่อก็บันทึกใหม่ให้ไฟล์เล็กลง */
+export const QUALITY_DEFAULT = 90;
+
+export const QUALITIES: { value: number; label: string }[] = [
+  { value: 100, label: '100 — สูงสุด' },
+  { value: 95, label: '95 — สูงมาก' },
+  { value: 90, label: '90 — แนะนำ' },
+  { value: 80, label: '80 — เล็กลง 30%' },
+  { value: 70, label: '70 — เล็กลง 45%' },
+  { value: 60, label: '60 — เล็กลงครึ่งหนึ่ง' },
 ];
 
 // ช่วงเดียวกับที่ Rust ตรวจ (export::Resize::validate) · KB/MB ฐาน 1024 ตรงกับ formatBytes
@@ -34,9 +50,11 @@ export interface ResizeOptions {
   presets: { value: ResizePreset; label: string }[];
   pxMin: number;
   bytesMin: number;
+  /** เลือกคุณภาพ JPEG ได้ */
+  quality?: boolean;
 }
 
-export const EXPORT_OPTIONS: ResizeOptions = { presets: PRESETS, pxMin: PX_MIN, bytesMin: BYTES_MIN };
+export const EXPORT_OPTIONS: ResizeOptions = { presets: PRESETS, pxMin: PX_MIN, bytesMin: BYTES_MIN, quality: true };
 
 // ย่อไฟล์ต้นฉบับ: ไม่ต่ำกว่าภาพที่ตัววิเคราะห์ใบหน้าใช้ (Rust: shrink::MIN_EDGE / MIN_BYTES)
 export const SHRINK_OPTIONS: ResizeOptions = {
@@ -50,24 +68,25 @@ export const SHRINK_OPTIONS: ResizeOptions = {
   bytesMin: 300 * 1024,
 };
 
-export const DEFAULT_SHRINK_CHOICE: ResizeChoice = { preset: '2048', customPx: '1600', maxValue: '1', maxUnit: 'MB' };
+export const DEFAULT_SHRINK_CHOICE: ResizeChoice = { preset: '2048', edgePreset: '2048', quality: 90, customPx: '1600', maxValue: '1', maxUnit: 'MB' };
 
 /** แปลงตัวเลือกเป็นคำสั่งที่ส่งให้ Rust; ค่าที่กรอกไม่ถูกต้องคืนข้อความบอกผู้ใช้แทน */
-export function toResize(choice: ResizeChoice, options: ResizeOptions = EXPORT_OPTIONS): { resize: ExportResize } | { error: string } {
+export function toResize(choice: ResizeChoice, options: ResizeOptions = EXPORT_OPTIONS): { resize: ExportSizing } | { error: string } {
+  const quality = options.quality && choice.quality !== QUALITY_DEFAULT ? { quality: choice.quality } : {};
   if (!options.presets.some((p) => p.value === choice.preset)) return { error: 'เลือกขนาดที่จะย่อ' };
   switch (choice.preset) {
     case 'original':
-      return { resize: { mode: 'original' } };
+      return { resize: { mode: 'original', ...quality } };
     case '2048':
     case '1600':
     case '1080':
-      return { resize: { mode: 'long_edge', px: Number(choice.preset) } };
+      return { resize: { mode: 'long_edge', px: Number(choice.preset), ...quality } };
     case 'custom': {
       const px = Number(choice.customPx.trim());
       if (!Number.isInteger(px) || px < options.pxMin || px > PX_MAX) {
         return { error: `ใส่ด้านยาวเป็นจำนวนเต็มระหว่าง ${options.pxMin.toLocaleString('th-TH')} ถึง ${PX_MAX.toLocaleString('th-TH')} px` };
       }
-      return { resize: { mode: 'long_edge', px } };
+      return { resize: { mode: 'long_edge', px, ...quality } };
     }
     case 'max': {
       const value = Number(choice.maxValue.trim().replace(',', '.'));
@@ -85,8 +104,13 @@ export function parseResizeChoice(raw: string | null, fallback = DEFAULT_RESIZE_
   if (!raw) return fallback;
   try {
     const v = JSON.parse(raw) as Partial<ResizeChoice>;
+    const known = (preset: unknown) => options.presets.some((p) => p.value === preset);
+    const preset = known(v.preset) ? (v.preset as ResizePreset) : fallback.preset;
+    const edge = preset === 'max' ? v.edgePreset : preset;
     return {
-      preset: options.presets.some((p) => p.value === v.preset) ? (v.preset as ResizePreset) : fallback.preset,
+      preset,
+      edgePreset: known(edge) && edge !== 'max' ? (edge as ResizePreset) : fallback.edgePreset,
+      quality: QUALITIES.some((q) => q.value === v.quality) ? (v.quality as number) : fallback.quality,
       customPx: typeof v.customPx === 'string' ? v.customPx : fallback.customPx,
       maxValue: typeof v.maxValue === 'string' ? v.maxValue : fallback.maxValue,
       maxUnit: v.maxUnit === 'KB' ? 'KB' : 'MB',

@@ -8,15 +8,17 @@ import { ErrorState, InlineNotice, LoadingBlock, ProgressBar } from '@/component
 import { jobStateLabel } from '@/features/jobs/jobText';
 import { errorMessage, formatBytes, formatCount, isErrorCode, newRequestId } from '@/lib/format';
 import { call } from '@/lib/ipc/client';
-import type { ExportPlan, ExportReport, ExportResize, Id, JobSnapshot, SelectionSpec, WatermarkSpec } from '@/lib/ipc/types';
+import type { ExportFolder, ExportNaming, ExportPlan, ExportReport, ExportSizing, Id, JobSnapshot, SelectionSpec, WatermarkSpec } from '@/lib/ipc/types';
 import { qk } from '@/lib/queries';
 import { useSettings } from '@/stores/settings';
 import { toast } from 'sonner';
 import { ExportModels } from './ExportModels';
+import { FolderPicker, NamingPicker } from './OutputPickers';
 import { ResizePicker, type ResizeHints } from './ResizePicker';
+import { toFolder, toNaming } from './outputChoice';
 import { EXPORT_OPTIONS, toResize } from './resizeChoice';
 import { WatermarkRow, useWatermarks } from './WatermarkDialog';
-import { toWatermarkSpec, watermarkKeyOf } from './watermarkChoice';
+import { toWatermarkSpec } from './watermarkChoice';
 
 /** ส่งออกแยกโฟลเดอร์ตามบุคคล: โฟลเดอร์ละคน ใส่ทุกรูปของคนนั้น — ทั้งคลัง หรือเฉพาะกิจกรรมเดียว */
 export interface PeopleExport {
@@ -42,17 +44,16 @@ const FINISHED: JobSnapshot['state'][] = ['completed', 'completed_with_errors', 
 
 /** คำอธิบายขนาดเมื่อใส่ลายน้ำ: ทุกสำเนาถูกบันทึกใหม่ ไม่มีการคัดลอกไฟล์เดิม */
 const WATERMARK_HINTS: ResizeHints = {
-  original: 'ขนาดภาพเท่าต้นฉบับ บันทึกใหม่เป็น JPEG คุณภาพสูงเพื่อใส่ลายน้ำ เก็บวันที่ถ่ายและข้อมูลกล้องไว้',
-  long_edge: 'ย่อเฉพาะรูปที่ใหญ่กว่านี้ (รูปที่เล็กกว่าคงขนาดเดิม) · ทุกสำเนาบันทึกเป็น JPEG คุณภาพสูงพร้อมลายน้ำ เก็บวันที่ถ่ายไว้',
-  max: 'ย่อเฉพาะรูปที่ไฟล์ใหญ่กว่านี้ ลดขนาดภาพก่อนแล้วใช้คุณภาพสูงสุดที่ยังไม่เกิน · ทุกสำเนามีลายน้ำ',
+  original: 'ขนาดภาพเท่าต้นฉบับ บันทึกใหม่เป็น JPEG เพื่อใส่ลายน้ำ',
+  long_edge: 'ย่อเฉพาะรูปที่ใหญ่กว่านี้ รูปที่เล็กกว่าคงขนาดเดิม',
+  max: 'แอปเลือกความละเอียดและคุณภาพที่ดีที่สุดที่ไฟล์ยังไม่เกินขนาดนี้ให้เอง',
 };
 
-/** ตัวแทนค่าของวิธีย่อ — เทียบด้วยค่า ไม่ใช่ JSON เพราะลำดับ key ที่ Rust ส่งกลับมาไม่เหมือนที่ส่งไป */
-function resizeKeyOf(r: ExportResize | null): string {
-  if (!r) return '';
-  if (r.mode === 'long_edge') return `edge:${r.px}`;
-  if (r.mode === 'max_bytes') return `bytes:${r.bytes}`;
-  return 'original';
+interface ExportOptions {
+  resize: ExportSizing;
+  watermark: WatermarkSpec | null;
+  folder: ExportFolder;
+  naming: ExportNaming | null;
 }
 
 /** S18 — ส่งออกสำเนา: เลือกปลายทาง → ตรวจแผน → คัดลอก → รายงานรายไฟล์ (ต้นฉบับไม่ถูกย้ายหรือแก้) */
@@ -60,8 +61,11 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
   const qc = useQueryClient();
   const choose = useFolderChooser();
   const [plan, setPlan] = useState<ExportPlan | null>(null);
+  /** ตัวเลือกที่แผนนี้คิดไว้ — ไม่ตรงกับที่เลือกอยู่ = ต้องตรวจแผนใหม่ */
+  const [planKey, setPlanKey] = useState<string | null>(null);
   const [jobId, setJobId] = useState<Id | null>(null);
   const requestId = useRef(newRequestId());
+  const triedStored = useRef(false);
   const choice = useSettings((s) => s.exportResize);
   const setChoice = useSettings((s) => s.setExportResize);
   const parsed = toResize(choice);
@@ -74,34 +78,61 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
   // undefined = เปิดลายน้ำไว้แต่ยังเลือกไม่ครบ: ยังตรวจแผนไม่ได้
   const watermark = 'spec' in parsedWatermark ? parsedWatermark.spec : undefined;
   const watermarkError = 'error' in parsedWatermark ? parsedWatermark.error : null;
-  const options = resize && watermark !== undefined ? { resize, watermark } : null;
+  const destination = useSettings((s) => s.exportDestination);
+  const setDestination = useSettings((s) => s.setExportDestination);
+  const folderChoice = useSettings((s) => s.exportFolder);
+  const setFolderChoice = useSettings((s) => s.setExportFolder);
+  const namingChoice = useSettings((s) => s.exportNaming);
+  const setNamingChoice = useSettings((s) => s.setExportNaming);
+  // แยกตามบุคคลมีโฟลเดอร์ละคนอยู่แล้ว ไม่มีตัวเลือกโฟลเดอร์
+  const parsedFolder = people ? { folder: { mode: 'none' as const } } : toFolder(folderChoice, plan?.sourceFolders);
+  const parsedNaming = toNaming(namingChoice, plan?.photoCount ?? count);
+  const folderError = 'error' in parsedFolder ? parsedFolder.error : null;
+  const namingError = 'error' in parsedNaming ? parsedNaming.error : null;
+  const options: ExportOptions | null =
+    resize && watermark !== undefined && 'folder' in parsedFolder && 'naming' in parsedNaming ? { resize, watermark, folder: parsedFolder.folder, naming: parsedNaming.naming } : null;
+  // ชื่อโฟลเดอร์/ชื่อไฟล์ที่จำไว้ยังตั้งไม่ครบ: ตรวจแผนแบบไม่มีสองอย่างนี้ไปก่อน หน้าต่างจึงเปิดมาที่ช่องที่ต้องแก้ ไม่ค้างโดยไม่บอกเหตุ
+  // (เริ่มส่งออกไม่ได้อยู่ดี เพราะแผนไม่ตรงกับ `options`)
+  const drafted: ExportOptions | null = options ?? (resize && watermark !== undefined ? { resize, watermark, folder: { mode: 'none' }, naming: null } : null);
   const pickerOptions = watermarkChoice.enabled ? { options: EXPORT_OPTIONS, hints: WATERMARK_HINTS } : { options: EXPORT_OPTIONS };
 
   useEffect(() => {
     if (open) return;
     // ปิดแล้วเริ่มใหม่รอบหน้า (งานที่เริ่มไปแล้วทำต่อเบื้องหลัง)
     setPlan(null);
+    setPlanKey(null);
     setJobId(null);
+    triedStored.current = false;
     requestId.current = newRequestId();
   }, [open]);
 
   const preview = useMutation({
-    mutationFn: (args: { destination: string; resize: ExportResize; watermark: WatermarkSpec | null }) =>
-      people ? call('preview_person_export', { personIds: people.personIds, eventId: people.eventId ?? null, ...args }) : call('preview_export', { selection, ...args }),
-    onSuccess: (result) => setPlan(result),
+    mutationFn: ({ folder, ...args }: ExportOptions & { destination: string }) =>
+      people ? call('preview_person_export', { personIds: people.personIds, eventId: people.eventId ?? null, ...args }) : call('preview_export', { selection, folder, ...args }),
+    onSuccess: (result, { destination: _, ...used }) => {
+      setPlan(result);
+      setPlanKey(JSON.stringify(used));
+      setDestination(result.destination);
+    },
   });
 
-  // เปลี่ยนขนาดหรือลายน้ำหลังเห็นแผนแล้ว: ตรวจแผนใหม่ (รอพิมพ์/เลื่อนเสร็จสักครู่) เพราะชื่อไฟล์ จำนวนที่ย่อ และขนาดรวมเปลี่ยนตาม
-  const optionsKey = options ? `${resizeKeyOf(options.resize)}|${watermarkKeyOf(options.watermark)}` : '';
+  // เปลี่ยนตัวเลือกหลังเห็นแผนแล้ว: ตรวจแผนใหม่ (รอพิมพ์/เลื่อนเสร็จสักครู่) เพราะชื่อไฟล์ จำนวนที่ย่อ และขนาดรวมเปลี่ยนตาม
+  const optionsKey = options ? JSON.stringify(options) : '';
   const planDestination = plan?.destination;
-  const planKey = plan ? `${resizeKeyOf(plan.resize)}|${watermarkKeyOf(plan.watermark)}` : null;
   const previewMutate = preview.mutate;
   useEffect(() => {
     if (!planDestination || !options || optionsKey === planKey || jobId) return;
-    const timer = window.setTimeout(() => previewMutate({ destination: planDestination, ...options }), 450);
+    const timer = window.setTimeout(() => previewMutate({ destination: planDestination, ...options }), 300);
     return () => window.clearTimeout(timer);
     // ใช้ optionsKey แทน object ที่สร้างใหม่ทุก render จะได้ไม่ตรวจแผนซ้ำโดยค่าไม่เปลี่ยน
   }, [optionsKey, planDestination, planKey, jobId, previewMutate]);
+
+  // เปิดครั้งถัดไป: ใช้ปลายทางเดิมเลย ไม่ต้องเลือกใหม่ทุกครั้ง (เปิดไม่ได้แล้ว = กลับไปให้เลือก พร้อมบอกเหตุ)
+  useEffect(() => {
+    if (!open || plan || jobId || triedStored.current || !destination || !drafted) return;
+    triedStored.current = true;
+    previewMutate({ destination, ...drafted });
+  }, [open, plan, jobId, destination, Boolean(drafted), previewMutate]);
 
   const start = useMutation({
     mutationFn: (planId: Id) => call('start_export', { planId, requestId: requestId.current }),
@@ -136,16 +167,16 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
   const cancel = useMutation({ mutationFn: () => call('cancel_job', { jobId: jobId as Id }), onSuccess: () => void job.refetch() });
 
   const pickDestination = async () => {
-    const destination = await choose({
+    const picked = await choose({
       title: 'เลือกโฟลเดอร์ปลายทาง',
       hint: 'สำเนาจะถูกคัดลอกไปไว้ที่นี่ เลือกโฟลเดอร์ที่อยู่นอกโฟลเดอร์กิจกรรมในคลัง',
     });
-    if (!destination || !options) return;
+    if (!picked || !drafted) return;
     start.reset();
-    preview.mutate({ destination, ...options });
+    preview.mutate({ destination: picked, ...drafted });
   };
   // สร้างไฟล์ใหม่ (ย่อหรือใส่ลายน้ำ) แทนการคัดลอกไฟล์เดิม
-  const converting = (plan?.resize ?? resize)?.mode !== 'original' || Boolean(plan ? plan.watermark : watermark);
+  const converting = plan ? plan.copiedCount < plan.plannedOutputCount : true;
 
   const stale = isErrorCode(start.error, 'PREVIEW_STALE');
   let body: React.ReactNode;
@@ -201,42 +232,66 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
     const outdated = preview.isPending || planKey !== optionsKey;
     // ทุกรูปของแผนรอโมเดล AI อยู่: เริ่มไปก็ไม่ได้สักไฟล์
     const waiting = plan.needsModels !== null && plan.needsModels.photoCount >= plan.photoCount - plan.unavailableInputs;
-    const kept = plan.plannedOutputCount - plan.resizedCount;
-    const sizeNote = plan.resizedCount > 0 ? ` · ย่อ ${formatCount(plan.resizedCount)} รูป` : '';
+    const sizeNotes =
+      plan.plannedOutputCount === 0 || (plan.resize.mode === 'original' && !plan.watermark && plan.resize.quality === undefined)
+        ? []
+        : [
+            plan.watermark && 'ใส่ลายน้ำทุกสำเนา',
+            plan.resizedCount > 0 && `ย่อ ${formatCount(plan.resizedCount)} รูป`,
+            plan.copiedCount > 0 && `${plan.copiedCount === plan.plannedOutputCount ? 'ทุก' : `${formatCount(plan.copiedCount)} `}รูปคัดลอกไฟล์เดิม เพราะไม่ต้องย่อ`,
+          ].filter((note) => typeof note === 'string');
     body = (
       <div className="space-y-4" data-testid="export-plan" aria-busy={preview.isPending || undefined}>
-        <div className="rounded-xl border border-line bg-canvas px-4 py-3">
-          <p className="text-[13px] font-semibold text-muted">โฟลเดอร์ปลายทาง</p>
-          <p className="break-all text-sm text-ink select-text" data-selectable>
-            {plan.destination}
-          </p>
-          <button type="button" onClick={() => void pickDestination()} className="mt-1 text-[13.5px] font-semibold text-action hover:underline">
-            เปลี่ยนปลายทาง
-          </button>
+        <div className="space-y-2.5 rounded-xl border border-line px-4 py-3">
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-semibold text-muted">โฟลเดอร์ปลายทาง</p>
+              <p className="text-sm break-words text-ink select-text" data-selectable data-testid="export-destination">
+                {plan.destination}
+                {plan.jobFolders.length === 1 && <span className="font-semibold text-action">{`${plan.destination.includes('\\') ? '\\' : '/'}${plan.jobFolders[0]}`}</span>}
+              </p>
+              {plan.jobFolders.length > 0 && (
+                <p className="text-[13px] text-muted" data-testid="export-folder-note">
+                  {plan.jobFolders.length > 1
+                    ? `${formatCount(plan.jobFolders.length)} โฟลเดอร์ โฟลเดอร์ละงาน`
+                    : plan.existingFolders > 0
+                      ? 'มีโฟลเดอร์นี้อยู่แล้ว จะเพิ่มไฟล์ลงไป ไม่ทับของเดิม'
+                      : 'สร้างโฟลเดอร์ใหม่'}
+                </p>
+              )}
+            </div>
+            <Button size="sm" onClick={() => void pickDestination()} disabled={!drafted} data-testid="export-change-destination">
+              เปลี่ยน
+            </Button>
+          </div>
+          {!people && <FolderPicker value={folderChoice} onChange={setFolderChoice} sourceFolders={plan.sourceFolders} error={folderError} />}
         </div>
-        <ResizePicker value={choice} onChange={setChoice} error={resizeError} {...pickerOptions} />
-        <WatermarkRow choice={watermarkChoice} onChange={setWatermarkChoice} error={watermarkError} previewPhotoId={previewPhotoId} />
-        <dl className={`grid grid-cols-2 gap-x-6 gap-y-2.5 text-sm transition-opacity sm:grid-cols-3 ${outdated ? 'opacity-50' : ''}`} data-testid="export-plan-stats">
-          {plan.folders.length > 0 ? (
-            <PlanStat label="โฟลเดอร์บุคคล" value={`${formatCount(plan.folders.length)} โฟลเดอร์`} note={`${formatCount(plan.photoCount)} รูป`} />
-          ) : (
-            <PlanStat label="รูปที่เลือก" value={`${formatCount(plan.inputCount)} รูป`} />
+        <NamingPicker value={namingChoice} onChange={setNamingChoice} error={namingError}>
+          {plan.sampleNames.length > 0 && (
+            <ul className={`space-y-0.5 text-[13px] transition-opacity ${outdated ? 'opacity-50' : ''}`} aria-label="ตัวอย่างชื่อไฟล์" data-testid="export-samples">
+              {plan.sampleNames.slice(0, 3).map((sample, index) => (
+                <li key={`${sample.output}-${index}`} className="flex gap-2 text-muted">
+                  <span className="max-w-[40%] shrink-0 truncate">{sample.source}</span>
+                  <span aria-hidden>→</span>
+                  <span className="min-w-0 truncate font-medium text-ink" title={sample.output}>
+                    {plan.folders.length > 0 ? sample.output : sample.output.split('/').pop()}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
-          <PlanStat label="ไฟล์ที่จะสร้าง" value={`${formatCount(plan.plannedOutputCount)} สำเนา`} />
-          <PlanStat
-            label={plan.resize.mode === 'max_bytes' && plan.resizedCount > 0 ? 'ขนาดรวมไม่เกิน' : 'ขนาดรวมโดยประมาณ'}
-            value={plan.plannedOutputCount > 0 ? formatBytes(plan.estimatedBytes) : '—'}
-            note={plan.resizedCount > 0 || plan.watermark ? `ต้นฉบับ ${formatBytes(plan.sourceBytes)}` : undefined}
-          />
-        </dl>
+          {plan.numberFrom !== null && !outdated && (
+            <p className="text-[13px] text-muted" data-testid="export-number-from">
+              เลขก่อนหน้ามีไฟล์อยู่แล้ว จึงเริ่มที่ {plan.numberFrom}
+            </p>
+          )}
+        </NamingPicker>
+        <ResizePicker value={choice} onChange={setChoice} error={resizeError} className="rounded-xl border border-line px-4 py-3" {...pickerOptions} />
+        <WatermarkRow choice={watermarkChoice} onChange={setWatermarkChoice} error={watermarkError} previewPhotoId={previewPhotoId} />
         {plan.folders.length > 0 && <PlanFolders plan={plan} inEvent={Boolean(people?.eventId)} />}
-        {(plan.resize.mode !== 'original' || plan.watermark) && plan.plannedOutputCount > 0 && !outdated && (
+        {sizeNotes.length > 0 && !outdated && (
           <InlineNotice tone="info" icon={<Info aria-hidden />}>
-            {plan.watermark
-              ? `ใส่ลายน้ำทุกสำเนา${sizeNote}`
-              : plan.resizedCount === 0
-                ? 'ทุกรูปเล็กกว่าขนาดที่เลือกอยู่แล้ว จะคัดลอกไฟล์เดิมโดยไม่ย่อ'
-                : `จะย่อ ${formatCount(plan.resizedCount)} รูป${kept > 0 ? ` · อีก ${formatCount(kept)} รูปเล็กพออยู่แล้ว จะคัดลอกไฟล์เดิม` : ''}`}
+            {sizeNotes.join(' · ')}
           </InlineNotice>
         )}
         {preview.isError && (
@@ -261,20 +316,6 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
             มี {formatCount(plan.renamedCount)} ไฟล์ที่ชื่อชนกับไฟล์อื่น จะเติมเลขท้ายชื่อให้ ไม่เขียนทับไฟล์ที่มีอยู่
           </InlineNotice>
         )}
-        {plan.sampleNames.length > 0 && (
-          <div>
-            <p className="mb-1 text-[13px] font-semibold text-muted">ตัวอย่างชื่อไฟล์ปลายทาง</p>
-            <ul className="space-y-0.5 text-[13px]">
-              {plan.sampleNames.slice(0, 5).map((sample, index) => (
-                <li key={`${sample.output}-${index}`} className="flex gap-2 text-muted">
-                  <span className="min-w-0 truncate">{sample.source}</span>
-                  <span aria-hidden>→</span>
-                  <span className="min-w-0 truncate font-medium text-ink">{sample.output}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
         {!plan.canStart && (
           <InlineNotice tone="danger" icon={<CircleAlert aria-hidden />}>
             {plan.blockedReason ?? 'ยังเริ่มส่งออกไม่ได้ กรุณาเลือกปลายทางอื่น'}
@@ -297,13 +338,21 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
         )}
         <p className="flex items-center gap-1.5 text-[13px] text-muted">
           <Info className="size-4 shrink-0" aria-hidden />
-          {plan.watermark ? 'สร้างสำเนาใหม่ที่ใส่ลายน้ำ' : plan.resizedCount === 0 ? 'สร้างสำเนาขนาดเดิม' : 'สร้างสำเนาที่ย่อแล้วเป็นไฟล์ใหม่'}{' '}
           รูปต้นฉบับไม่ถูกย้าย เปลี่ยนชื่อ หรือแก้ไข
         </p>
       </div>
     );
     footer = (
       <>
+        <p className={`mr-auto text-[13px] text-muted transition-opacity ${outdated ? 'opacity-50' : ''}`} data-testid="export-plan-stats">
+          {plan.folders.length > 0 && `${formatCount(plan.folders.length)} โฟลเดอร์ · ${formatCount(plan.photoCount)} รูป · `}
+          {plan.plannedOutputCount > 0 && (
+            <>
+              รวม{plan.resize.mode === 'max_bytes' ? 'ไม่เกิน' : 'ราว'} <span className="text-[15px] font-bold text-ink">{formatBytes(plan.estimatedBytes)}</span>
+              {plan.copiedCount < plan.plannedOutputCount && ` จาก ${formatBytes(plan.sourceBytes)}`}
+            </>
+          )}
+        </p>
         <Button onClick={() => onOpenChange(false)}>ยกเลิก</Button>
         <Button
           variant="primary"
@@ -324,7 +373,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
             ? `แอปจะสร้างโฟลเดอร์ละคน ตั้งชื่อตามชื่อบุคคล แล้วใส่ทุกรูปของคนนั้น${people.eventId ? 'ในกิจกรรมนี้ (อยู่ในโฟลเดอร์ชื่อกิจกรรม)' : ''} — ${formatCount(people.personIds.length)} คน รวม ${formatCount(count)} สำเนา${people.personIds.length > 1 ? ' (รูปที่มีหลายคนที่เลือกมีสำเนาในโฟลเดอร์ของทุกคน)' : ''} เลือกขนาดและโฟลเดอร์ปลายทาง แล้วตรวจแผนก่อนเริ่ม`
             : `เลือกขนาดและโฟลเดอร์ที่จะวางสำเนาของ ${formatCount(count)} รูปที่เลือก แอปจะแสดงแผนให้ตรวจก่อนเริ่ม`}
         </p>
-        <ResizePicker value={choice} onChange={setChoice} error={resizeError} {...pickerOptions} />
+        <ResizePicker value={choice} onChange={setChoice} error={resizeError} className="rounded-xl border border-line px-4 py-3" {...pickerOptions} />
         <WatermarkRow choice={watermarkChoice} onChange={setWatermarkChoice} error={watermarkError} previewPhotoId={previewPhotoId} />
         {preview.isError && (
           <InlineNotice tone="danger" icon={<CircleAlert aria-hidden />}>
@@ -335,7 +384,7 @@ export function ExportDialog({ open, onOpenChange, selection, people, count, pre
           variant="primary"
           size="lg"
           icon={<FolderOpen className="size-5" aria-hidden />}
-          disabled={!options}
+          disabled={!drafted}
           onClick={() => void pickDestination()}
           data-testid="export-pick-destination"
         >
@@ -414,7 +463,7 @@ const ITEM_STATUS: Record<ExportReport['items'][number]['status'], string> = {
 export function ExportReportView({ report }: { report: ExportReport }) {
   const notDone = report.failed + report.unavailable + report.cancelled;
   const problems = report.items.filter((item) => item.status !== 'copied');
-  const resized = report.resize.mode !== 'original' || report.watermark !== null;
+  const resized = report.resize.mode !== 'original' || report.resize.quality !== undefined || report.watermark !== null || report.outputBytes !== report.sourceBytes;
   const saved = report.sourceBytes > 0 ? Math.round((1 - report.outputBytes / report.sourceBytes) * 100) : 0;
   return (
     <div className="space-y-4" data-testid="export-report">
@@ -423,7 +472,7 @@ export function ExportReportView({ report }: { report: ExportReport }) {
           <span className="font-semibold">
             {resized ? 'ส่งออกครบ' : 'คัดลอกครบ'} {formatCount(report.copied)} ไฟล์
           </span>{' '}
-          {report.folderCount > 0 ? `ลง ${formatCount(report.folderCount)} โฟลเดอร์บุคคล` : `จาก ${formatCount(report.inputCount)} รูปที่เลือก`}
+          {report.folderCount > 0 ? `ลง ${formatCount(report.folderCount)} โฟลเดอร์` : `จาก ${formatCount(report.inputCount)} รูปที่เลือก`}
         </InlineNotice>
       ) : (
         <InlineNotice tone="warn" icon={<TriangleAlert aria-hidden />}>
@@ -448,7 +497,7 @@ export function ExportReportView({ report }: { report: ExportReport }) {
       <div className="rounded-xl border border-line bg-canvas px-4 py-3">
         <p className="text-[13px] font-semibold text-muted">โฟลเดอร์ปลายทาง</p>
         <p className="break-all text-sm text-ink select-text" data-selectable>
-          {report.destination}
+          {report.outputFolder}
         </p>
         <Button
           size="sm"
