@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { EditSettings } from '@/lib/ipc/types';
 
-/** การแต่งของรูปหนึ่งที่จะวางให้รูปอื่น · start = ค่าตั้งต้นของไฟล์ RAW (`PhotoDetails.rawStart`) ซึ่งไม่นับว่าแต่ง */
+/** การแต่งของรูปหนึ่งที่จะวางให้รูปอื่น · start = ค่าที่รูปนั้นเริ่มต้น (ไฟล์ RAW หรือค่าจาก Lightroom ของคู่ RAW) ซึ่งไม่นับว่าแต่ง · null = ภาพเดิม */
 export interface EditSource {
   settings: EditSettings;
   filename: string;
