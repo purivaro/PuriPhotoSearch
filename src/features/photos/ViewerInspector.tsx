@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, FolderOpen, Image as ImageIcon, Pencil, ScanFace, ScanSearch, SlidersHorizontal, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
+import { ArrowLeftRight, Calendar, CircleAlert, CircleCheck, CloudOff, Copy, EllipsisVertical, ExternalLink, Eye, EyeOff, FolderOpen, Image as ImageIcon, Pencil, ScanFace, ScanSearch, SlidersHorizontal, Sparkles, UserRound, UserRoundPen, X } from 'lucide-react';
 import { LevelBadge } from '@/features/faces/LevelBadge';
 import { suggestedName } from '@/features/review/reviewModel';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -18,6 +18,7 @@ import type { FaceBox, Id, PhotoDetails } from '@/lib/ipc/types';
 import { useViewer } from '@/app/navigation';
 import { faceSearchPath } from '@/features/search/FaceSearchPage';
 import { useCapabilities } from '@/lib/queries';
+import { isUnclear, shownFaces } from './unclearFaces';
 import { useFaceMutations } from './useFaceMutations';
 import { FILE_MANAGER } from '@/lib/platform';
 
@@ -25,6 +26,9 @@ interface ViewerInspectorProps {
   details: PhotoDetails;
   selectedFaceId: Id | null;
   onSelectFace: (faceId: Id | null) => void;
+  /** แสดงใบหน้าที่เห็นไม่ชัดด้วย (DECISIONS ข้อ 91) */
+  showUnclear: boolean;
+  onShowUnclearChange: (on: boolean) => void;
   drawMode: boolean;
   onDrawModeChange: (on: boolean) => void;
   onReveal: () => void;
@@ -72,8 +76,10 @@ function AiOriginNote({ origin }: { origin: NonNullable<PhotoDetails['aiOrigin']
 }
 
 /** แผงรายละเอียดภาพ: ข้อมูลไฟล์ สถานะต้นฉบับ และคนในรูปพร้อมคำสั่งแก้ระดับใบหน้า */
-export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMode, onDrawModeChange, onReveal, onOpenOriginal, onSetCover, settingCover, onGenerate }: ViewerInspectorProps) {
+export function ViewerInspector({ details, selectedFaceId, onSelectFace, showUnclear, onShowUnclearChange, drawMode, onDrawModeChange, onReveal, onOpenOriginal, onSetCover, settingCover, onGenerate }: ViewerInspectorProps) {
   const taken = formatTakenAt(details.takenAt);
+  const faces = shownFaces(details.faces, showUnclear, selectedFaceId);
+  const unclear = details.faces.filter(isUnclear).length;
   const eventDate = formatThaiDate(details.eventDate);
   // ขนาดหลังแต่งบอกเฉพาะเมื่อถูกตัดจริง (หมุน 90° ไม่นับ)
   const { edit } = details;
@@ -190,16 +196,29 @@ export function ViewerInspector({ details, selectedFaceId, onSelectFace, drawMod
 
       <section aria-labelledby="vi-people" className="border-t border-line pt-4">
         <h2 id="vi-people" className="mb-2 text-lg font-bold text-ink">
-          คนในรูป ({formatCount(details.faces.length)})
+          คนในรูป ({formatCount(faces.length)})
         </h2>
         {details.faces.length === 0 ? (
           <p className="mb-3 text-[13.5px] text-muted">ยังไม่พบใบหน้าในรูปนี้</p>
         ) : (
           <ul className="mb-3 space-y-1.5">
-            {details.faces.map((face) => (
+            {faces.map((face) => (
               <FaceRow key={face.id} face={face} photoId={details.id} selected={face.id === selectedFaceId} onSelect={() => onSelectFace(face.id === selectedFaceId ? null : face.id)} />
             ))}
           </ul>
+        )}
+        {unclear > 0 && (
+          <button
+            type="button"
+            title="หน้าที่เบลอ เกือบหันหลัง หรือถูกบัง แอปไม่ชวนให้ตั้งชื่อ"
+            aria-pressed={showUnclear}
+            onClick={() => onShowUnclearChange(!showUnclear)}
+            className="mb-3 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] text-muted hover:bg-sunken hover:text-ink"
+            data-testid="viewer-unclear-faces"
+          >
+            {showUnclear ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
+            {showUnclear ? 'ซ่อน' : 'แสดง'}หน้าที่เห็นไม่ชัด ({formatCount(unclear)})
+          </button>
         )}
         <Button
           className="w-full"

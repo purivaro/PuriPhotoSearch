@@ -411,12 +411,13 @@ fn low_confidence_detections_are_not_suggested_or_clustered_but_can_be_named() {
     lib.install_model();
     assert_eq!(lib.count("SELECT COUNT(*) FROM faces WHERE score < 0.6"), 3, "ตัววิเคราะห์จำลองให้คะแนนต่ำสามใบ");
 
-    // สองใบเบลอของ "คนเดียวกัน" ไม่ถูกจับเป็นกลุ่ม; ทั้งสามใบยังนับเป็นใบหน้าที่ยังไม่มีชื่อ
+    // สองใบเบลอของ "คนเดียวกัน" ไม่ถูกจับเป็นกลุ่ม และทั้งสามใบไม่นับว่ารอตั้งชื่อ (DECISIONS ข้อ 91)
     let overview = lib.call("get_review_overview", json!({}));
-    assert_eq!(overview["unnamedFaceCount"], 9);
+    assert_eq!(overview["unnamedFaceCount"], 6);
+    assert_eq!(lib.call("get_library_summary", json!({}))["unnamedFaceCount"], 6, "หน้าหลักกับหน้าตรวจสอบบอกเลขเดียวกัน");
     let sizes: Vec<i64> = arr(&overview["clusters"]).iter().map(|c| c["faceCount"].as_i64().unwrap()).collect();
     assert_eq!(sizes, [3, 2], "กลุ่มมีแต่ใบที่ตัวตรวจมั่นใจ");
-    assert_eq!(overview["singleFaceCount"], 4, "C หนึ่งใบ + ใบคะแนนต่ำสามใบ");
+    assert_eq!(overview["singleFaceCount"], 1, "C หนึ่งใบ");
 
     // ตั้งชื่อ A แล้ว: ใบคะแนนต่ำของ A ไม่ได้ข้อเสนอ ทั้งในตัวดูภาพและในคิว
     let a1 = faces_of(&lib, "a1.jpg");
@@ -425,13 +426,111 @@ fn low_confidence_detections_are_not_suggested_or_clustered_but_can_be_named() {
     let kan = named["createdPerson"]["id"].as_str().unwrap().to_string();
     assert_eq!(faces_of(&lib, "a2.jpg")[0]["suggestion"]["person"]["id"], kan.as_str());
     let blur = faces_of(&lib, "a_blur.jpg");
-    assert_eq!(blur.len(), 1, "กรอบยังอยู่ให้เห็นในตัวดูภาพ");
+    assert_eq!(blur.len(), 1, "ใบหน้ายังอยู่ในรูป หน้าจอเป็นคนเลือกว่าจะแสดงไหม");
+    assert_eq!((blur[0]["clear"].as_bool(), faces_of(&lib, "a2.jpg")[0]["clear"].as_bool()), (Some(false), Some(true)));
     assert!(blur[0]["suggestion"].is_null() && blur[0]["person"].is_null());
     assert_eq!(lib.call("get_review_overview", json!({}))["suggested"][0]["faceCount"], 2);
 
     // ผู้ใช้ยังตั้งชื่อใบนั้นเองได้ และค้นเจอทันที
     lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [blur[0]["id"]], "personId": kan }));
     assert_eq!(lib.filenames(json!({ "personIds": [kan] })), ["a1.jpg", "a_blur.jpg"]);
+}
+
+/// "เห็นชัด" ตัดสินจากคะแนน ความแคบของกรอบ และขนาด · มีผลแค่กับการชวนตั้งชื่อ ไม่เปลี่ยนการจับคู่ของ AI (DECISIONS ข้อ 91)
+#[test]
+fn unclear_faces_are_not_queued_for_naming_but_ai_matches_stay() {
+    let lib = Lib::with_ai();
+    party(&lib);
+    lib.install_model();
+    let set = |name: &str, w: f64, h: f64, score: Option<f64>| {
+        let id = faces_of(&lib, name)[0]["id"].as_str().unwrap().to_string();
+        rusqlite::Connection::open(&lib.app.db_path)
+            .unwrap()
+            .execute(
+                "UPDATE faces SET bbox_w = ?2, bbox_h = ?3, score = ?4 WHERE id = ?1",
+                rusqlite::params![id, w, h, score],
+            )
+            .unwrap();
+        faces_of(&lib, name)[0]["clear"].as_bool().unwrap()
+    };
+    let photo = lib.call("get_photo_details", json!({ "photoId": lib.photo_id("a1.jpg") }));
+    let (pw, ph) = (photo["width"].as_f64().unwrap(), photo["height"].as_f64().unwrap());
+    // กรอบสูง `tall` เท่าของด้านยาว กว้าง `aspect` เท่าของความสูง (วัดเป็นพิกเซล ไม่ใช่สัดส่วนของภาพ)
+    let clear = |tall: f64, aspect: f64, score: Option<f64>| {
+        let px = tall * pw.max(ph);
+        set("b1.jpg", px * aspect / pw, px / ph, score)
+    };
+    assert!(clear(0.05, 0.77, Some(0.75)), "หน้าเล็ก หันตรง คะแนนพอ");
+    assert!(!clear(0.05, 0.77, Some(0.69)), "หน้าเล็กที่เบลอหรือถูกบัง");
+    assert!(!clear(0.05, 0.51, Some(0.70)), "กรอบแคบ = เกือบหันหลัง");
+    assert!(!clear(0.05, 0.69, Some(0.73)), "หันข้างและเบลอ");
+    assert!(clear(0.05, 0.62, Some(0.87)), "หันข้างแต่ชัด");
+    assert!(clear(0.10, 0.59, Some(0.70)), "หน้าใหญ่หันข้าง ยังรู้ว่าเป็นใคร");
+    assert!(!clear(0.10, 0.61, Some(0.64)), "หน้าใหญ่แต่ตัวตรวจไม่มั่นใจ");
+    assert!(clear(0.02, 0.30, None), "กรอบที่ผู้ใช้วาดเอง (ไม่มีคะแนน) ชัดเสมอ");
+    clear(0.05, 0.77, Some(0.9));
+
+    // ใบที่ไม่ชัดแต่ AI จับคู่ได้: ยังเป็นรูปของคนนั้น และยังอยู่ในคิวให้กด ใช่/ไม่ใช่
+    let a1 = faces_of(&lib, "a1.jpg")[0]["id"].clone();
+    let named = lib.call("assign_faces", json!({ "requestId": new_id(), "faceIds": [a1], "newPersonName": "คุณกานต์" }));
+    let kan = named["createdPerson"]["id"].clone();
+    let found = || names(&lib.query(json!({ "personIds": [kan], "includeSuggested": true })));
+    assert_eq!(found(), ["a1.jpg", "a2.jpg", "a3.jpg"]);
+    let before = lib.call("get_review_overview", json!({}));
+    assert_eq!(
+        (
+            before["unnamedFaceCount"].as_i64(),
+            before["suggested"][0]["faceCount"].as_i64(),
+            before["singleFaceCount"].as_i64()
+        ),
+        (Some(5), Some(2), Some(1))
+    );
+    assert!(!set("a2.jpg", 0.02, 0.05, Some(0.66)));
+    assert!(!set("c1.jpg", 0.02, 0.05, Some(0.66)));
+    let lib = lib.reopen();
+    assert_eq!(
+        names(&lib.query(json!({ "personIds": [kan], "includeSuggested": true }))),
+        ["a1.jpg", "a2.jpg", "a3.jpg"]
+    );
+    let after = lib.call("get_review_overview", json!({}));
+    assert_eq!(
+        (
+            after["unnamedFaceCount"].as_i64(),
+            after["suggested"][0]["faceCount"].as_i64(),
+            after["singleFaceCount"].as_i64()
+        ),
+        (Some(3), Some(2), Some(0)),
+        "a2 กับ c1 ไม่นับว่ารอตั้งชื่อ แต่ข้อเสนอของ a2 ยังอยู่"
+    );
+    assert_eq!(lib.call("get_library_summary", json!({}))["unnamedFaceCount"], 3);
+}
+
+/// วาดกรอบทับใบหน้าที่ตัวตรวจพบไว้แล้ว (ใบที่ไม่ชัดไม่มีกรอบบนจอ) = ตั้งชื่อใบนั้น ไม่เกิดกรอบซ้อน
+#[test]
+fn drawing_over_a_detected_face_names_it_instead_of_adding_another() {
+    let lib = Lib::with_ai();
+    party(&lib);
+    lib.install_model();
+    let found = faces_of(&lib, "b1.jpg")[0].clone();
+    let b = &found["bbox"];
+    let near = json!({ "x": b["x"].as_f64().unwrap() + 0.01, "y": b["y"], "w": b["w"], "h": b["h"] });
+    let draw = |bbox: Value, name: &str| {
+        lib.call(
+            "create_manual_face",
+            json!({ "requestId": new_id(), "photoId": lib.photo_id("b1.jpg"), "bbox": bbox, "newPersonName": name }),
+        )
+    };
+    draw(near.clone(), "คุณบี");
+    let faces = faces_of(&lib, "b1.jpg");
+    assert_eq!(
+        (faces.len(), &faces[0]["id"], faces[0]["person"]["displayName"].as_str()),
+        (1, &found["id"], Some("คุณบี"))
+    );
+    // ใบที่มีชื่อแล้วไม่ถูกแย่ง และกรอบที่อื่นยังเป็นใบใหม่
+    draw(near, "คุณซี");
+    draw(json!({ "x": 0.7, "y": 0.1, "w": 0.1, "h": 0.1 }), "คุณดี");
+    assert_eq!(faces_of(&lib, "b1.jpg").len(), 3);
+    assert_eq!(faces_of(&lib, "b1.jpg").iter().filter(|f| f["person"]["displayName"] == "คุณบี").count(), 1);
 }
 
 #[test]

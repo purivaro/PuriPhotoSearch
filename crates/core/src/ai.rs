@@ -405,7 +405,10 @@ pub fn from_blob(b: &[u8]) -> Vec<f32> {
     b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
-fn iou(a: &BBox, b: &BBox) -> f64 {
+/// กรอบสองกรอบเป็นใบหน้าเดียวกันเมื่อทับกันตั้งแต่เท่านี้ (ตอนบันทึกผลวิเคราะห์ และตอนผู้ใช้วาดกรอบเอง)
+pub(crate) const SAME_FACE_IOU: f64 = 0.5;
+
+pub(crate) fn iou(a: &BBox, b: &BBox) -> f64 {
     let (x1, y1) = (a.x.max(b.x), a.y.max(b.y));
     let (x2, y2) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
     let inter = (x2 - x1).max(0.0) * (y2 - y1).max(0.0);
@@ -438,7 +441,7 @@ pub(crate) fn save_analysis(
         if !(b.w > 0.0 && b.h > 0.0) {
             continue;
         }
-        let face_id = match existing.iter().find(|(_, e)| iou(e, &b) >= 0.5) {
+        let face_id = match existing.iter().find(|(_, e)| iou(e, &b) >= SAME_FACE_IOU) {
             Some((id, _)) => id.clone(),
             None => {
                 let id = util::new_id();

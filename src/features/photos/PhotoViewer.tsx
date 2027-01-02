@@ -63,6 +63,7 @@ export function PhotoViewer() {
   const [inspectorOpen, setInspectorOpen] = useRemembered('viewer.inspector', true);
   const [selectedFaceId, setSelectedFaceId] = useState<Id | null>(null);
   const showFaces = facesOn || drawMode || selectedFaceId !== null;
+  const [showUnclear, setShowUnclear] = useRemembered('viewer.unclearFaces', false);
   const [zoom, setZoom] = useState(1);
   // zoom ที่เป็น 100% ของรูปนี้ (null = ยังไม่รู้ขนาด) — ตัวเลขบนปุ่มเป็นร้อยละของพิกเซลจริง แบบ Lightroom
   const [actual, setActual] = useState<number | null>(null);
@@ -539,6 +540,7 @@ export function PhotoViewer() {
               photoId={photoId}
               details={data}
               showFaces={showFaces}
+              showUnclear={showUnclear}
               drawMode={drawMode}
               onDrawModeChange={setDrawMode}
               selectedFaceId={selectedFaceId}
@@ -595,6 +597,8 @@ export function PhotoViewer() {
                 details={data}
                 selectedFaceId={selectedFaceId}
                 onSelectFace={setSelectedFaceId}
+                showUnclear={showUnclear}
+                onShowUnclearChange={setShowUnclear}
                 drawMode={drawMode}
                 onDrawModeChange={setDrawMode}
                 onReveal={() => reveal.mutate()}

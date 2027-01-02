@@ -26,6 +26,7 @@ import {
   type Point,
   type Size,
 } from './geometry';
+import { shownFaces } from './unclearFaces';
 import { useFaceMutations } from './useFaceMutations';
 import { usePixelRatio } from './usePixelRatio';
 
@@ -40,6 +41,8 @@ interface ViewerStageProps {
   photoId: Id;
   details: PhotoDetails | undefined;
   showFaces: boolean;
+  /** แสดงใบหน้าที่เห็นไม่ชัดด้วย (ปกติไม่ขึ้นกรอบ — DECISIONS ข้อ 91) */
+  showUnclear: boolean;
   drawMode: boolean;
   onDrawModeChange: (on: boolean) => void;
   selectedFaceId: Id | null;
@@ -54,7 +57,7 @@ interface ViewerStageProps {
  * (พิกัดเป็นสัดส่วนบนภาพที่หมุนตาม EXIF แล้ว ซึ่งตรงกับที่ WebView วาด)
  */
 export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(function ViewerStage(
-  { photoId, details, showFaces, drawMode, onDrawModeChange, selectedFaceId, onSelectFace, onZoomChange },
+  { photoId, details, showFaces, showUnclear, drawMode, onDrawModeChange, selectedFaceId, onSelectFace, onZoomChange },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -266,7 +269,7 @@ export const ViewerStage = forwardRef<ViewerStageHandle, ViewerStageProps>(funct
   const original = Boolean(details?.originalAvailable) && !fullFailed;
   const draft = drag ? boxFromDrag(drag.start, drag.current) : pending;
   // ใบหน้าที่อยู่นอกกรอบตัดไม่วาดบนภาพ (ยังอยู่ในรายการคนในรูป)
-  const faces = (details?.faces ?? []).filter((face) => !face.outsideCrop);
+  const faces = shownFaces(details?.faces ?? [], showUnclear, selectedFaceId).filter((face) => !face.outsideCrop);
   const thumbVersion = details?.editId ?? details?.revisionId;
   // ภาพที่โหลดมาเล็กกว่าขนาดจริง (รูป RAW / รูปที่แต่ง) และขยายจนพิกเซลของจอมากกว่าพิกเซลของภาพนั้น → โหลดภาพเต็มขนาด
   // (โหลดแล้วใช้ต่อจนเปลี่ยนรูป แม้ย่อกลับ)

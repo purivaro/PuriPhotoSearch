@@ -140,6 +140,8 @@ struct Unnamed {
     face_id: String,
     revision_id: String,
     vector: Arc<[f32]>,
+    /// เห็นชัดพอจะชวนให้ตั้งชื่อ (`faces::CLEAR_FACE`) — ไม่มีผลกับการจับคู่
+    clear: bool,
 }
 
 /// เวกเตอร์ (normalize แล้ว) ของใบหน้าที่อ่านจากคลังแล้ว เวกเตอร์ของใบหน้าหนึ่งไม่เปลี่ยน จึงเก็บข้ามรอบคำนวณได้
@@ -155,12 +157,13 @@ fn load_unnamed(
     event_id: Option<&str>,
     revision_id: Option<&str>,
 ) -> Result<Vec<Unnamed>> {
-    let ids: Vec<(String, String)> = conn
-        .prepare(
+    let ids: Vec<(String, String, bool)> = conn
+        .prepare(&format!(
             // ไม่ join ตารางเวกเตอร์ตรงนี้: แถวละ 2 KB ทำให้แค่ตรวจว่ามีเวกเตอร์ก็กินเกือบครึ่งวินาทีที่ 76,000 ใบ
             // ใบที่ไม่มีเวกเตอร์ใน space นี้ถูกคัดออกตอนอ่านเวกเตอร์ด้านล่างแทน
-            "SELECT f.id, f.photo_revision_id FROM faces f
+            "SELECT f.id, f.photo_revision_id, {} FROM faces f
              JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
+             JOIN photo_revisions r ON r.id = f.photo_revision_id
              JOIN event_photos ep ON ep.photo_id = p.id
              JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
              WHERE f.status = 'active'
@@ -168,8 +171,9 @@ fn load_unnamed(
                AND (?1 IS NULL OR ep.event_id = ?1) AND (?2 IS NULL OR f.photo_revision_id = ?2)
                AND COALESCE(f.score, 1) >= ?3
              ORDER BY COALESCE(f.score, 1) DESC, f.id",
-        )?
-        .query_map(params![event_id, revision_id, MIN_DETECTION_SCORE], |r| Ok((r.get(0)?, r.get(1)?)))?
+            crate::faces::CLEAR_FACE
+        ))?
+        .query_map(params![event_id, revision_id, MIN_DETECTION_SCORE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
 
     let mut cache = app.face_vectors.lock().unwrap_or_else(|e| e.into_inner());
@@ -193,9 +197,9 @@ fn load_unnamed(
     }
     Ok(ids
         .into_iter()
-        .filter_map(|(face_id, revision_id)| {
+        .filter_map(|(face_id, revision_id, clear)| {
             let vector = cache.get(&face_id)?.clone();
-            Some(Unnamed { face_id, revision_id, vector })
+            Some(Unnamed { face_id, revision_id, vector, clear })
         })
         .collect())
 }
@@ -237,7 +241,10 @@ pub struct ReviewData {
     revision: i64,
     decisions: i64,
     event_id: Option<String>,
+    /// ใบหน้าที่เห็นชัดและยังไม่มีชื่อ · ในจำนวนนี้ AI เสนอชื่อแล้ว `suggested_clear` ใบ
+    /// (ใบที่ไม่ชัดแต่ AI เสนอชื่อได้อยู่ใน `suggested` ให้กด ใช่/ไม่ใช่ ได้ตามเดิม แต่ไม่ถูกนับว่ารอตั้งชื่อ)
     unnamed: usize,
+    suggested_clear: usize,
     suggested: Vec<(String, Vec<Suggested>)>,
     /// ผลจับคู่ของใบหน้าในกิจกรรมที่โฟลเดอร์เปิดไม่ได้ตอนนี้ (DECISIONS ข้อ 68): ไม่อยู่ในคิวตรวจสอบ
     /// แต่ยังนับเป็นรูปที่ AI จัดให้บุคคล (`ensure_matches`) — ถอดไดรฟ์แล้วจำนวนรูปของบุคคลไม่เปลี่ยน
@@ -279,9 +286,9 @@ impl ReviewData {
             let mut groups: Vec<Vec<String>> = clusters.into_iter().map(|c| c.1).collect();
             groups.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a[0].cmp(&b[0])));
             let clusters: Vec<Vec<String>> = groups.into_iter().filter(|g| g.len() >= 2).take(MAX_CLUSTERS).collect();
-            let named = self.suggested.iter().map(|s| s.1.len()).sum::<usize>();
-            let singles =
-                self.unnamed.saturating_sub(named + clusters.iter().map(Vec::len).sum::<usize>() + self.unexamined);
+            let singles = self
+                .unnamed
+                .saturating_sub(self.suggested_clear + clusters.iter().map(Vec::len).sum::<usize>() + self.unexamined);
             Grouped { clusters, singles }
         })
     }
@@ -303,13 +310,18 @@ pub(crate) struct MatchState {
 
 fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<ReviewData> {
     let revision = db::identity_revision(conn)?;
-    let unnamed_total: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM faces f
+    let unnamed_clear: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM faces f
          JOIN photos p ON p.current_revision_id = f.photo_revision_id AND p.catalog_state = 'active'
+         JOIN photo_revisions r ON r.id = f.photo_revision_id
          JOIN event_photos ep ON ep.photo_id = p.id JOIN events e ON e.id = ep.event_id AND e.catalog_state = 'active'
          WHERE f.status = 'active' AND (?1 IS NULL OR ep.event_id = ?1)
            AND e.id NOT IN (SELECT event_id FROM temp.unavailable_events)
-           AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)",
+           AND NOT EXISTS (SELECT 1 FROM face_assignments a WHERE a.face_id = f.id AND a.revoked_at IS NULL)
+           AND {}",
+            crate::faces::CLEAR_FACE
+        ),
         [event_id],
         |r| r.get(0),
     )?;
@@ -317,7 +329,8 @@ fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<Revie
         revision,
         decisions: db::decision_revision(conn)?,
         event_id: event_id.map(str::to_string),
-        unnamed: unnamed_total as usize,
+        unnamed: unnamed_clear as usize,
+        suggested_clear: 0,
         suggested: vec![],
         hidden_matches: vec![],
         unknown: vec![],
@@ -359,9 +372,13 @@ fn compute(app: &App, conn: &Connection, event_id: Option<&str>) -> Result<Revie
     for (face, m) in faces.iter().zip(&matches) {
         let shown = !hidden.contains(&face.face_id);
         match m {
-            Some((i, score)) if shown => by_person.entry(*i).or_default().push((face, *score)),
+            Some((i, score)) if shown => {
+                data.suggested_clear += usize::from(face.clear);
+                by_person.entry(*i).or_default().push((face, *score));
+            }
             Some((i, score)) => by_person_hidden.entry(*i).or_default().push((face, *score)),
-            None if shown => unknown.push(face),
+            // ไม่ชัดและไม่ตรงกับใคร: ไม่ชวนให้ตั้งชื่อ (DECISIONS ข้อ 91)
+            None if shown && face.clear => unknown.push(face),
             None => {}
         }
     }
