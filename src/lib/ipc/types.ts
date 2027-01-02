@@ -986,6 +986,21 @@ export interface FaceLook {
   mouthSize?: number;
   /** ยิ้ม */
   smile?: number;
+  /** ลิปสติก — ตั้งแต่แถบนี้ลงไปคือเมคอัพ (DECISIONS ข้อ 100) · สี = 0xRRGGBB */
+  lips?: number;
+  lipColor?: number;
+  /** ปัดแก้ม */
+  blush?: number;
+  blushColor?: number;
+  /** อายแชโดว์ */
+  eyeShadow?: number;
+  eyeShadowColor?: number;
+  /** อายไลเนอร์ */
+  eyeLiner?: number;
+  /** คิ้ว */
+  brows?: number;
+  /** คอนทัวร์ */
+  contour?: number;
 }
 
 /** แต่งหน้าและรูปร่าง: แถบของทุกคนที่มีกรอบใบหน้า */
@@ -1010,6 +1025,8 @@ export interface EditParts {
   masks: boolean;
   /** รีทัชใบหน้า — ใช้ใบหน้าของแต่ละรูปเอง */
   retouch: boolean;
+  /** เมคอัพ — ทุกคนในรูปที่วางได้เหมือนกัน */
+  makeup: boolean;
   /** ฟิลเตอร์และความแรง */
   filter: boolean;
   /** เพิ่ม Mask ของค่าที่วาง (แทนอันที่รหัสเดียวกัน) โดยไม่ลบ Mask อื่นของรูป — ใช้ preset ที่มี Mask ตัวคน */

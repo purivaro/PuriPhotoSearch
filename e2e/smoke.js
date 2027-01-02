@@ -1641,9 +1641,10 @@
     await click(tid('retouch-tool-teeth'), 'เลือกฟันขาว');
     await see('beauty-unsupported', 'เหตุที่ใช้ฟันขาวไม่ได้');
     expect(['natural', 'glow', 'full'].every((k) => tid(`beauty-auto-${k}`).disabled), 'แบบอัตโนมัติกดไม่ได้เมื่อไม่มีตัวหาจุด');
-    for (const key of ['eyeSize', 'smile', 'mouthSize', 'chinLength', 'noseSlim']) {
+    for (const key of ['eyeSize', 'smile', 'mouthSize', 'lips', 'blush', 'eyeShadow', 'eyeLiner', 'brows', 'contour', 'chinLength', 'noseSlim']) {
       await click(tid(`retouch-tool-${key}`), `เลือก ${key}`);
-      expect(!!tid('beauty-unsupported') && !tid(`retouch-${key}-slider`), `${key} บอกเหตุที่ใช้ไม่ได้`);
+      await see(`retouch-${key}`, `แถบปรับของ ${key}`);
+      expect(!!tid('beauty-unsupported') && !tid(`retouch-${key}-slider`) && !tid(`retouch-${key}-color`), `${key} บอกเหตุที่ใช้ไม่ได้`);
     }
     await click(tid('retouch-tool-thin'), 'เลือกหน้าผอม');
     expect(tids('beauty-person').length === 2 && text(tid('beauty-person-name')).includes('ทุกคน'), 'เลือกแต่งทีละคนได้ เริ่มที่ทุกคน');

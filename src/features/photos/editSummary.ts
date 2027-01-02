@@ -1,10 +1,10 @@
 import { formatCount } from '@/lib/format';
-import type { EditMask, EditSettings, PersonPart, PhotoDetails } from '@/lib/ipc/types';
+import type { EditMask, EditParts, EditSettings, PersonPart, PhotoDetails } from '@/lib/ipc/types';
 import { gradingIsActive, hasCurves, hasDenoise, hasHsl, hasLevels, hasSharpen, hasVignette, type Adjust, type SliderKey } from './adjust';
 import { isGeometryIdentity } from './editGeometry';
 import { describeFilter } from './filters';
 import { maskIsActive } from './masks';
-import { describeRetouch, sharedIsActive } from './retouch';
+import { describeRetouch, sharedIsActive, sharedMakeupIsActive } from './retouch';
 
 /** ชื่อของบริเวณที่ปรับ (แผงปรับเฉพาะส่วน · สรุปการแต่ง) */
 /** ชื่อส่วนของคน (Mask ส่วนของคน — DECISIONS ข้อ 43) */
@@ -54,8 +54,11 @@ export const editStart = (d: PhotoDetails): EditSettings | null => (d.edit?.sett
 // ช่องของ "สี" ในการวางการแต่ง — ที่เหลือของ adjust คือ "แสง" (แบ่งเหมือน `EditParts::merge` ใน Rust)
 const COLOR_KEYS: (keyof Adjust)[] = ['temperature', 'tint', 'vibrance', 'saturation', 'hue', 'sat', 'lum', 'grading'];
 
-/** ส่วนที่แต่งต่างจากค่าตั้งต้นของรูปนั้นจริง ๆ = ส่วนที่ติ๊กไว้ให้เมื่อวางการแต่ง — ไม่ทับค่าของรูปอื่นด้วยค่าที่ผู้ใช้ไม่ได้แตะ */
-export function touchedParts(s: EditSettings, start: EditSettings | null) {
+/**
+ * ส่วนที่ติ๊กไว้ให้เมื่อวางการแต่ง = ส่วนที่แต่งต่างจากค่าตั้งต้นของรูปนั้นจริง ๆ — ไม่ทับค่าของรูปอื่นด้วยค่าที่ผู้ใช้ไม่ได้แตะ (DECISIONS ข้อ 97)
+ * · เมคอัพและการตัด/หมุนติ๊กให้เมื่อเป็นอย่างเดียวที่แต่ง: แต่ละรูปมักตัดต่างกัน และเมคอัพใส่ให้ทุกคนในรูปที่วาง (ข้อ 100)
+ */
+export function touchedParts(s: EditSettings, start: EditSettings | null): EditParts {
   const d = describeEdit(s);
   const part = (a: Adjust, color: boolean) =>
     JSON.stringify(
@@ -64,7 +67,9 @@ export function touchedParts(s: EditSettings, start: EditSettings | null) {
         .sort(([x], [y]) => x.localeCompare(y)),
     );
   const differs = (color: boolean) => (start ? part(s.adjust, color) !== part(start.adjust, color) : Boolean(color ? d.color : d.light));
-  return { light: differs(false), color: differs(true), masks: Boolean(d.masks), retouch: sharedIsActive(s.retouch), filter: Boolean(d.filter) };
+  const touched = { light: differs(false), color: differs(true), masks: Boolean(d.masks), retouch: sharedIsActive(s.retouch), filter: Boolean(d.filter) };
+  const makeup = !Object.values(touched).some(Boolean) && sharedMakeupIsActive(s.retouch);
+  return { ...touched, makeup, geometry: !makeup && !Object.values(touched).some(Boolean) };
 }
 
 /**

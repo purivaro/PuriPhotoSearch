@@ -1,9 +1,9 @@
 //! ปรับรูปตา จมูก คาง ปาก (DECISIONS ข้อ 99): ขยับเนื้อภาพรอบจุดบนใบหน้าแบบนุ่ม หมดลงก่อนถึงส่วนอื่นของหน้า
 //!
-//! - คิดในกรอบของใบหน้าเอง: จุดเริ่มกลางตาสองข้าง แกนนอนตามแนวตา หน่วย = ระยะระหว่างตา — หน้าเอียง หน้าใกล้ หน้าไกล ได้ผลแบบเดียวกัน
+//! - คิดในกรอบของใบหน้าเอง ([`Frame`]): หน้าเอียง หน้าใกล้ หน้าไกล ได้ผลแบบเดียวกัน
 //! - ทุกสูตรบอกว่าจุดในภาพผล**นำสีมาจาก**จุดไหน และชันไม่ถึง 1 เนื้อภาพจึงไม่พับทับกัน (มีเทสต์ที่ค่าสุดทุกแถบพร้อมกัน)
 
-use crate::face_shape::{CONTOUR, EYES, LIPS, NOSTRILS};
+use crate::face_shape::{mean, Frame, CONTOUR, EYES, LIPS, NOSTRILS};
 use crate::retouch::{smoothstep, Look};
 
 type Point = [f64; 2];
@@ -84,10 +84,7 @@ impl Move {
 
 /// การขยับทั้งหมดของใบหน้าหนึ่งใบ
 pub(crate) struct Features {
-    /// กลางตาสองข้าง และแกนตามแนวตา (หน่วยความสูงของภาพเดิม)
-    at: Point,
-    axis: Point,
-    gap: f64,
+    frame: Frame,
     moves: Vec<Move>,
 }
 
@@ -97,22 +94,8 @@ impl Features {
         if !look.reshapes() {
             return None;
         }
-        let mean = |p: &[Point], of: &[usize]| {
-            let n = of.len() as f64;
-            [of.iter().map(|&i| p[i][0]).sum::<f64>() / n, of.iter().map(|&i| p[i][1]).sum::<f64>() / n]
-        };
-        let (l, r) = (mean(points, &EYES[0]), mean(points, &EYES[1]));
-        let gap = (r[0] - l[0]).hypot(r[1] - l[1]);
-        if gap <= 1e-6 {
-            return None;
-        }
-        let mut f = Features {
-            at: [(l[0] + r[0]) / 2.0, (l[1] + r[1]) / 2.0],
-            axis: [(r[0] - l[0]) / gap, (r[1] - l[1]) / gap],
-            gap,
-            moves: vec![],
-        };
-        let p: Vec<Point> = points.iter().map(|p| f.inside(*p)).collect();
+        let mut f = Features { frame: Frame::of(points)?, moves: vec![] };
+        let p: Vec<Point> = points.iter().map(|p| f.frame.inside(*p)).collect();
         let [eye_size, nose_slim, chin_length, mouth_size, smile] =
             [look.eye_size, look.nose_slim, look.chin_length, look.mouth_size, look.smile].map(|v| v / 100.0);
         let low = |of: &[usize]| of.iter().map(|&i| p[i][1]).fold(f64::MIN, f64::max);
@@ -164,26 +147,15 @@ impl Features {
         (!f.moves.is_empty()).then_some(f)
     }
 
-    /// จุดบนภาพ → กรอบของใบหน้า
-    fn inside(&self, p: Point) -> Point {
-        let (d, [ax, ay]) = ([p[0] - self.at[0], p[1] - self.at[1]], self.axis);
-        [(d[0] * ax + d[1] * ay) / self.gap, (d[1] * ax - d[0] * ay) / self.gap]
-    }
-
-    fn outside(&self, [x, y]: Point) -> Point {
-        let [ax, ay] = self.axis;
-        [self.at[0] + (x * ax - y * ay) * self.gap, self.at[1] + (x * ay + y * ax) * self.gap]
-    }
-
     /// จุดในภาพผลนำสีมาจากจุดไหน (หน่วยความสูงของภาพเดิม)
     pub(crate) fn source(&self, p: Point) -> Point {
-        let here = self.inside(p);
+        let here = self.frame.inside(p);
         let from = self.moves.iter().fold(here, |q, m| m.source(q));
         // ไม่ขยับ = จุดเดิมเป๊ะ ไม่ผ่านการแปลงไปกลับ
         if from == here {
             p
         } else {
-            self.outside(from)
+            self.frame.outside(from)
         }
     }
 
@@ -194,12 +166,12 @@ impl Features {
         for m in &self.moves {
             let [x0, y0, x1, y1] = m.extent().0;
             for q in [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] {
-                let [x, y] = self.outside(q);
-                let grow = reach * self.gap;
+                let [x, y] = self.frame.outside(q);
+                let grow = reach * self.frame.gap;
                 out = [out[0].min(x - grow), out[1].min(y - grow), out[2].max(x + grow), out[3].max(y + grow)];
             }
         }
-        (out, reach * self.gap)
+        (out, reach * self.frame.gap)
     }
 }
 

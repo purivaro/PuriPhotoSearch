@@ -606,6 +606,9 @@ pub struct EditParts {
     /// รีทัชใบหน้า (DECISIONS ข้อ 31) — ใช้ใบหน้าของแต่ละรูปเอง
     #[serde(default)]
     pub retouch: bool,
+    /// เมคอัพ (DECISIONS ข้อ 100) — แยกจากรีทัช: ทุกคนในรูปที่วางได้สีเดียวกัน จึงต้องเลือกเอง
+    #[serde(default)]
+    pub makeup: bool,
     /// ฟิลเตอร์และความแรง (DECISIONS ข้อ 97)
     #[serde(default)]
     pub filter: bool,
@@ -623,8 +626,14 @@ impl EditParts {
             let added: Vec<_> = from.masks.iter().map(|m| m.on_faces(faces)).collect();
             base.masks = crate::masks::add(&base.masks, &added);
         }
-        if self.retouch {
-            base.retouch = from.retouch.as_ref().map(|r| r.on_faces(faces));
+        if self.retouch || self.makeup {
+            base.retouch = crate::retouch::Retouch::paste(
+                base.retouch.as_ref(),
+                from.retouch.as_ref(),
+                faces,
+                self.retouch,
+                self.makeup,
+            );
         }
         if self.filter {
             base.filter = from.filter.clone();
@@ -679,6 +688,7 @@ pub fn apply_many(
         || parts.color
         || parts.masks
         || parts.retouch
+        || parts.makeup
         || parts.filter
         || parts.add_masks)
     {
@@ -706,7 +716,7 @@ pub fn apply_many(
             let stored = old.as_ref().map(|o| &o.settings);
             let origin = origin(&tx, &row.photo_id, stored)?;
             let base = origin.current(stored);
-            let faces: Vec<[f64; 4]> = if parts.masks || parts.retouch || parts.add_masks {
+            let faces: Vec<[f64; 4]> = if parts.masks || parts.retouch || parts.makeup || parts.add_masks {
                 crate::faces::for_revision(&tx, &row.revision_id)?
                     .iter()
                     .map(|f| [f.bbox.x, f.bbox.y, f.bbox.w, f.bbox.h])

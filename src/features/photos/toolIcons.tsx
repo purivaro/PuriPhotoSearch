@@ -135,6 +135,53 @@ export const SmileIcon = () => (
     <path d="M5 8V4.4M3.5 5.8 5 4.2l1.5 1.6M19 8V4.4m-1.5 1.4L19 4.2l1.5 1.6" strokeWidth={1.3} />
   </Line>
 );
+/** ลิปสติก: แท่งลิปสติก */
+export const LipstickIcon = () => (
+  <Line>
+    <path d="M8.2 13h7.6v7.8H8.2zM9.6 13V7.4l4.8-4V13" />
+    <path d="M9.6 7.4l4.8-4V13H9.6Z" fill="currentColor" stroke="none" />
+  </Line>
+);
+/** ปัดแก้ม: สีบนแก้มสองข้าง */
+export const BlushIcon = () => (
+  <Line>
+    <path d={FACE} />
+    <ellipse cx="8.9" cy="12.4" rx="1.7" ry="1.4" fill="currentColor" stroke="none" />
+    <ellipse cx="15.1" cy="12.4" rx="1.7" ry="1.4" fill="currentColor" stroke="none" />
+    <path d="M10.4 16.2c1 .7 2.2.7 3.2 0" strokeWidth={1.3} />
+  </Line>
+);
+/** อายแชโดว์: สีบนเปลือกตา */
+export const EyeShadowIcon = () => (
+  <Line>
+    <path d="M2.8 14.2C4.6 8.4 8 5.4 12 5.4s7.4 3 9.2 8.8c-2.4-3.3-5.6-5-9.2-5s-6.8 1.7-9.2 5Z" fill="currentColor" stroke="none" />
+    <path d="M2.8 14.2c2.4-3.3 5.6-5 9.2-5s6.8 1.7 9.2 5c-2.4 3.2-5.6 4.8-9.2 4.8s-6.8-1.6-9.2-4.8Z" />
+    <circle cx="12" cy="14" r="2.2" />
+  </Line>
+);
+/** อายไลเนอร์: เส้นขอบตาบนหนา หางตวัดขึ้น */
+export const EyeLinerIcon = () => (
+  <Line>
+    <path d="M2.6 14.2c2.3-4 5.4-6 9-6 3.2 0 5.9 1.5 7.9 4.2l2.2-3.6" strokeWidth={2.8} />
+    <path d="M4.2 15.4c2 2.1 4.4 3.2 7.2 3.2s5.6-1.4 7.8-4.4" strokeWidth={1.3} />
+    <circle cx="11.5" cy="13.6" r="2.2" />
+  </Line>
+);
+/** คิ้ว */
+export const BrowIcon = () => (
+  <Line>
+    <path d="M2.8 11.6c3.6-5 10.4-6.8 18.4-2.8-6.7-1-12.3-.3-16.9 3.4-.9.7-2.1.2-1.5-.6Z" fill="currentColor" strokeWidth={1} />
+    <path d="M5 17.6c1.9-2.4 4.2-3.6 7-3.6s5.1 1.2 7 3.6" strokeWidth={1.3} />
+  </Line>
+);
+/** คอนทัวร์: เงาข้างแก้มและกราม แสงบนสันจมูก */
+export const ContourIcon = () => (
+  <Line>
+    <path d={FACE} />
+    <path d="M6 9.8c.1 4.7 2.5 9.6 4.9 10.8-1.3-2.7-1.6-6.2-4.9-10.8ZM18 9.8c-.1 4.7-2.5 9.6-4.9 10.8 1.3-2.7 1.6-6.2 4.9-10.8Z" fill="currentColor" strokeWidth={1} />
+    <path d="M12 8v5" strokeWidth={1.3} />
+  </Line>
+);
 /** ผม */
 export const HairIcon = () => (
   <Line>

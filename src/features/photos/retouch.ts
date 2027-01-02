@@ -1,10 +1,12 @@
 import type { FaceBox, FaceLook, Retouch } from '@/lib/ipc/types';
 
 /**
- * แต่งหน้าและรูปร่าง (DECISIONS ข้อ 31, 41, 98, 99) ฝั่ง UI — ภาพคิดใน Rust (`crates/core/src/retouch.rs` `beauty.rs` `face_warp.rs`) ทั้งตัวอย่างสดและไฟล์ที่บันทึก
+ * แต่งหน้าและรูปร่าง (DECISIONS ข้อ 31, 41, 98, 99, 100) ฝั่ง UI — ภาพคิดใน Rust (`crates/core/src/retouch.rs` `beauty.rs` `beauty/makeup.rs` `face_warp.rs`) ทั้งตัวอย่างสดและไฟล์ที่บันทึก
  */
 
-export type RetouchKey = keyof FaceLook;
+/** สีของเมคอัพแต่ละอย่าง (0xRRGGBB) */
+type TintKey = 'lipColor' | 'blushColor' | 'eyeShadowColor';
+export type RetouchKey = Exclude<keyof FaceLook, TintKey>;
 type Box = Retouch['faces'][number];
 
 /** ระดับสำเร็จรูป ไม่/เบา/กลาง/มาก (เบา กลาง มาก เท่ากับ retouch::LEVELS ใน Rust) */
@@ -23,6 +25,8 @@ interface RetouchItem {
   needs?: 'skin' | 'points';
   /** ปรับได้สองทาง −100 ถึง 100: คำของแต่ละทาง [ลบ, บวก] */
   ways?: [string, string];
+  /** เมคอัพที่เลือกสีได้ · `standard` = สีที่ Rust ใช้เมื่อไม่ได้ระบุ (`beauty/makeup.rs`) */
+  tint?: { key: TintKey; standard: number; colors: { label: string; value: number }[] };
 }
 
 /** ปุ่มระดับของแถบหนึ่ง */
@@ -52,16 +56,78 @@ export const SHAPE_ITEMS: RetouchItem[] = [
   { key: 'noseSlim', label: 'จมูกเรียว', description: 'ปีกจมูกแคบลง', needs: 'points' },
 ];
 export const RETOUCH_ITEMS: RetouchItem[] = [...SKIN_ITEMS, ...EYE_ITEMS, ...SHAPE_ITEMS];
+/** เมคอัพ (DECISIONS ข้อ 100) — แยกจากรีทัช: แบบอัตโนมัติไม่เพิ่มหรือลบ และวางไปรูปอื่นเมื่อเลือกเองเท่านั้น · ที่เก็บคือตัวสี จานสีจึงเปลี่ยนได้ */
+export const MAKEUP_ITEMS: RetouchItem[] = [
+  {
+    key: 'lips',
+    label: 'ลิปสติก',
+    description: 'ทาสีริมฝีปาก ฟันไม่ติดสี',
+    needs: 'points',
+    tint: {
+      key: 'lipColor',
+      standard: 0xb8475a,
+      colors: [
+        { label: 'ชมพูนู้ด', value: 0xc77b78 },
+        { label: 'ชมพู', value: 0xd4607f },
+        { label: 'กุหลาบ', value: 0xb8475a },
+        { label: 'คอรัล', value: 0xd9614f },
+        { label: 'แดง', value: 0xb3202e },
+        { label: 'เบอร์รี', value: 0x8e2a4b },
+        { label: 'อิฐ', value: 0x9e3b2e },
+        { label: 'น้ำตาลนู้ด', value: 0xa65b4b },
+      ],
+    },
+  },
+  {
+    key: 'blush',
+    label: 'ปัดแก้ม',
+    description: 'แก้มมีเลือดฝาด',
+    needs: 'points',
+    tint: {
+      key: 'blushColor',
+      standard: 0xee8095,
+      colors: [
+        { label: 'พีช', value: 0xf0957a },
+        { label: 'ชมพู', value: 0xee8095 },
+        { label: 'คอรัล', value: 0xf07f66 },
+        { label: 'กุหลาบ', value: 0xd9687a },
+        { label: 'เบอร์รี', value: 0xc45a78 },
+      ],
+    },
+  },
+  {
+    key: 'eyeShadow',
+    label: 'อายแชโดว์',
+    description: 'ทาสีเปลือกตา',
+    needs: 'points',
+    tint: {
+      key: 'eyeShadowColor',
+      standard: 0x8a5a44,
+      colors: [
+        { label: 'น้ำตาล', value: 0x8a5a44 },
+        { label: 'ทอง', value: 0xc99a62 },
+        { label: 'ส้มอิฐ', value: 0xa9553a },
+        { label: 'ชมพูกุหลาบ', value: 0xb56a70 },
+        { label: 'ม่วง', value: 0x7d5a86 },
+        { label: 'เทาควัน', value: 0x55504f },
+      ],
+    },
+  },
+  { key: 'eyeLiner', label: 'อายไลเนอร์', description: 'ขอบตาบนคมขึ้น', needs: 'points' },
+  { key: 'brows', label: 'คิ้ว', description: 'คิ้วเข้มและเต็มขึ้น', needs: 'points' },
+  { key: 'contour', label: 'คอนทัวร์', description: 'หน้ามีมิติ สันจมูกสว่าง ข้างแก้มและกรามเข้มลง', needs: 'points' },
+];
 
 /** เรียงตามที่ Rust เก็บ (`Look`) — ค่าที่เก็บไว้กับค่าบนจอจึงเทียบกันได้ตรง ๆ */
 const ALWAYS = ['smooth', 'wrinkles', 'slim', 'thin'] as const;
 const SHAPES = ['eyeSize', 'noseSlim', 'chinLength', 'mouthSize', 'smile'] as const;
 const OPTIONAL = ['spots', 'even', 'shine', 'bright', 'underEye', 'eyes', 'teeth', ...SHAPES] as const;
+const MAKEUP: [RetouchKey, TintKey?][] = [['lips', 'lipColor'], ['blush', 'blushColor'], ['eyeShadow', 'eyeShadowColor'], ['eyeLiner'], ['brows'], ['contour']];
 
 export const NO_LOOK: FaceLook = { smooth: 0, wrinkles: 0, slim: 0, thin: 0 };
 export const NO_RETOUCH: Retouch = { faces: [], ...NO_LOOK };
 
-/** แต่งให้ในคลิกเดียว: แทนทุกแถบของใบหน้า (ตัวผอมไม่เปลี่ยน) */
+/** แต่งให้ในคลิกเดียว: แทนทุกแถบของใบหน้า (เมคอัพและตัวผอมไม่เปลี่ยน) */
 export const AUTO_LOOKS: { key: string; label: string; look: FaceLook }[] = [
   { key: 'natural', label: 'ธรรมชาติ', look: { ...NO_LOOK, smooth: 25, spots: 50, even: 25, shine: 20, underEye: 30, eyes: 15, teeth: 20 } },
   { key: 'glow', label: 'สวยใส', look: { ...NO_LOOK, smooth: 45, wrinkles: 25, spots: 70, even: 45, shine: 35, bright: 30, underEye: 50, eyes: 35, teeth: 40 } },
@@ -74,9 +140,18 @@ export const valueOf = (look: FaceLook, key: RetouchKey): number => look[key] ??
 function plain(look: FaceLook): FaceLook {
   const out: FaceLook = { smooth: look.smooth, wrinkles: look.wrinkles, slim: look.slim, thin: look.thin };
   for (const key of OPTIONAL) if (valueOf(look, key) !== 0) out[key] = look[key];
+  for (const [key, tint] of MAKEUP) {
+    if (valueOf(look, key) === 0) continue;
+    out[key] = valueOf(look, key);
+    if (tint && look[tint]) out[tint] = look[tint];
+  }
   return out;
 }
-export const sameLook = (a: FaceLook, b: FaceLook) => [...ALWAYS, ...OPTIONAL].every((key) => valueOf(a, key) === valueOf(b, key));
+/** ทุกแถบยกเว้นเมคอัพ */
+export const sameBeauty = (a: FaceLook, b: FaceLook) => [...ALWAYS, ...OPTIONAL].every((key) => valueOf(a, key) === valueOf(b, key));
+const sameMakeup = (a: FaceLook, b: FaceLook) =>
+  MAKEUP.every(([key, tint]) => valueOf(a, key) === valueOf(b, key) && (!tint || valueOf(a, key) === 0 || (a[tint] ?? 0) === (b[tint] ?? 0)));
+export const sameLook = (a: FaceLook, b: FaceLook) => sameBeauty(a, b) && sameMakeup(a, b);
 const lookIsActive = (look: FaceLook) => !sameLook(look, NO_LOOK);
 
 /** ตัวผอม (DECISIONS ข้อ 41) — ระดับเดียวกับรีทัชใบหน้า */
@@ -90,14 +165,15 @@ const looksOf = (r: Retouch | null | undefined): FaceLook[] => (r ? r.faces.map(
 /** มีผลกับภาพ (ตัวผอมไม่ต้องมีกรอบใบหน้า) */
 export const retouchIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && (looksOf(r).some(lookIsActive) || bodyAmount(r) > 0);
 
-/** วางให้รูปอื่นได้: ค่าของทุกคนหรือตัวผอม (ที่ตั้งแยกทีละคนเป็นของคนในรูปนี้เท่านั้น) */
-export const sharedIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && ((r.faces.length > 0 && lookIsActive(r)) || bodyAmount(r) > 0);
+/** วางให้รูปอื่นได้: ค่าของทุกคนหรือตัวผอม (ที่ตั้งแยกทีละคนเป็นของคนในรูปนี้เท่านั้น) — เมคอัพแยกไปอีกส่วน */
+export const sharedIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && ((r.faces.length > 0 && !sameBeauty(r, NO_LOOK)) || bodyAmount(r) > 0);
+export const sharedMakeupIsActive = (r: Retouch | null | undefined): r is Retouch => !!r && r.faces.length > 0 && !sameMakeup(r, NO_LOOK);
 
 /** ขยับเนื้อภาพ (รูปหน้า ตา จมูก ปาก ตัวผอม) */
 export const retouchMoves = (r: Retouch | null | undefined) => looksOf(r).some((l) => l.slim > 0 || l.thin > 0 || SHAPES.some((key) => valueOf(l, key) !== 0)) || bodyAmount(r) > 0;
 
 /** ใช้เครื่องมือที่ต้องมีตัวหาจุดบนใบหน้า */
-export const lookNeedsPoints = (look: Partial<FaceLook>) => OPTIONAL.some((key) => (look[key] ?? 0) !== 0);
+export const lookNeedsPoints = (look: Partial<FaceLook>) => OPTIONAL.some((key) => (look[key] ?? 0) !== 0) || MAKEUP.some(([key]) => (look[key] ?? 0) !== 0);
 export const needsPoints = (r: Retouch | null | undefined) => looksOf(r).some(lookNeedsPoints);
 
 /** กรอบของใบหน้าทุกหน้าของรูป (บนภาพเดิม) */
@@ -152,7 +228,7 @@ export function setBody(r: Retouch | null, boxes: Box[], body: number): Retouch 
   return retouchIsActive(next) ? tidy(next) : null;
 }
 
-const listed = (look: FaceLook, items = RETOUCH_ITEMS) =>
+const listed = (look: FaceLook, items: RetouchItem[]) =>
   items.flatMap(({ key, label, ways }) => {
     const v = valueOf(look, key);
     return v === 0 ? [] : [`${label}${ways ? ways[v < 0 ? 0 : 1] : ''} ${Math.abs(v)}`];
@@ -164,11 +240,14 @@ const brief = (parts: string[]) => (parts.length > MAX_LISTED + 1 ? [...parts.sl
 /** ค่าของกลุ่มเครื่องมือ เช่น "ผิวเนียน 50 · ผิวเสมอ 25" */
 export const describeLook = (look: FaceLook, items: RetouchItem[]): string | null => listed(look, items).join(' · ') || null;
 
-/** สรุปเป็นภาษาผู้ใช้ เช่น "ผิวเนียน 50 · หน้าเรียว 25" · `shared` = เฉพาะส่วนที่วางให้รูปอื่นได้ */
+/** สรุปเป็นภาษาผู้ใช้ เช่น "ผิวเนียน 50 · หน้าเรียว 25" · `shared` = เฉพาะส่วน "แต่งหน้าและรูปร่าง" ที่วางให้รูปอื่นได้ */
 export function describeRetouch(r: Retouch | null | undefined, shared = false): string | null {
   if (!(shared ? sharedIsActive(r) : retouchIsActive(r))) return null;
-  const parts = r!.faces.length > 0 ? listed(r!) : [];
+  const parts = r!.faces.length > 0 ? listed(r!, shared ? RETOUCH_ITEMS : [...RETOUCH_ITEMS, ...MAKEUP_ITEMS]) : [];
   if (bodyAmount(r) > 0) parts.push(`ตัวผอม ${bodyAmount(r)}`);
   const own = shared ? 0 : (r!.own?.filter(Boolean).length ?? 0);
   return [brief(parts), own > 0 && `ปรับแยก ${own} คน`].filter(Boolean).join(' · ');
 }
+
+/** เมคอัพของทุกคนที่วางให้รูปอื่นได้ เช่น "ลิปสติก 50 · ปัดแก้ม 25" */
+export const describeMakeup = (r: Retouch | null | undefined): string | null => (sharedMakeupIsActive(r) ? brief(listed(r, MAKEUP_ITEMS)) : null);

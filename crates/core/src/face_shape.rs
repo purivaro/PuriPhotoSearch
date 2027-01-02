@@ -32,7 +32,7 @@ pub const MOUTH: [usize; 8] = [65, 66, 62, 70, 69, 57, 60, 54];
 /// รูจมูก: ฐานจมูกจากปีกซ้ายไปขวา
 pub const NOSTRILS: [usize; 7] = [77, 78, 79, 80, 85, 84, 83];
 /// ปลายจมูก
-const NOSE_TIP: usize = 86;
+pub const NOSE_TIP: usize = 86;
 
 /// จุดของใบหน้าหนึ่งใบ — สัดส่วนบนภาพเดิม
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -99,7 +99,39 @@ impl Check {
     }
 }
 
-fn mean(p: &[[f64; 2]], of: &[usize]) -> [f64; 2] {
+/// กรอบของใบหน้าเอง: จุดเริ่มกลางตาสองข้าง แกนนอนตามแนวตา หน่วย = ระยะระหว่างตา — หน้าเอียง หน้าใกล้ หน้าไกล ใช้ตัวเลขเดียวกันได้
+pub(crate) struct Frame {
+    at: [f64; 2],
+    axis: [f64; 2],
+    /// ระยะระหว่างตา (หน่วยเดียวกับจุดที่ให้มา)
+    pub gap: f64,
+}
+
+impl Frame {
+    /// None = ตาสองข้างอยู่ที่เดียวกัน
+    pub(crate) fn of(points: &[[f64; 2]]) -> Option<Frame> {
+        let (l, r) = (mean(points, &EYES[0]), mean(points, &EYES[1]));
+        let gap = dist(l, r);
+        (gap > 1e-6).then(|| Frame {
+            at: [(l[0] + r[0]) / 2.0, (l[1] + r[1]) / 2.0],
+            axis: [(r[0] - l[0]) / gap, (r[1] - l[1]) / gap],
+            gap,
+        })
+    }
+
+    /// จุดบนภาพ → กรอบของใบหน้า (y ลงไปทางคาง)
+    pub(crate) fn inside(&self, p: [f64; 2]) -> [f64; 2] {
+        let (d, [ax, ay]) = ([p[0] - self.at[0], p[1] - self.at[1]], self.axis);
+        [(d[0] * ax + d[1] * ay) / self.gap, (d[1] * ax - d[0] * ay) / self.gap]
+    }
+
+    pub(crate) fn outside(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [ax, ay] = self.axis;
+        [self.at[0] + (x * ax - y * ay) * self.gap, self.at[1] + (x * ay + y * ax) * self.gap]
+    }
+}
+
+pub(crate) fn mean(p: &[[f64; 2]], of: &[usize]) -> [f64; 2] {
     let n = of.len() as f64;
     [of.iter().map(|&i| p[i][0]).sum::<f64>() / n, of.iter().map(|&i| p[i][1]).sum::<f64>() / n]
 }

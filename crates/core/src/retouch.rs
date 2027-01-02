@@ -96,10 +96,38 @@ pub struct Look {
     /// ยิ้ม (มุมปากยกขึ้น)
     #[serde(skip_serializing_if = "zero")]
     pub smile: f64,
+    /// ลิปสติก — ตั้งแต่แถบนี้ลงไปคือเมคอัพ ([`crate::beauty::makeup`] DECISIONS ข้อ 100) · สี = 0xRRGGBB (0 = ไม่ได้เลือก)
+    #[serde(skip_serializing_if = "zero")]
+    pub lips: f64,
+    #[serde(skip_serializing_if = "unset")]
+    pub lip_color: u32,
+    /// ปัดแก้ม
+    #[serde(skip_serializing_if = "zero")]
+    pub blush: f64,
+    #[serde(skip_serializing_if = "unset")]
+    pub blush_color: u32,
+    /// อายแชโดว์
+    #[serde(skip_serializing_if = "zero")]
+    pub eye_shadow: f64,
+    #[serde(skip_serializing_if = "unset")]
+    pub eye_shadow_color: u32,
+    /// อายไลเนอร์
+    #[serde(skip_serializing_if = "zero")]
+    pub eye_liner: f64,
+    /// คิ้ว (เข้มและเต็มขึ้น)
+    #[serde(skip_serializing_if = "zero")]
+    pub brows: f64,
+    /// คอนทัวร์ (หน้ามีมิติ)
+    #[serde(skip_serializing_if = "zero")]
+    pub contour: f64,
 }
 
 fn zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+fn unset(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Look {
@@ -114,6 +142,27 @@ impl Look {
     /// เครื่องมือที่ใช้จุดบนใบหน้า
     pub(crate) fn paints(&self) -> bool {
         [self.spots, self.even, self.shine, self.bright, self.under_eye, self.eyes, self.teeth].iter().any(|v| *v > 0.0)
+            || self.made_up()
+    }
+
+    pub(crate) fn made_up(&self) -> bool {
+        [self.lips, self.blush, self.eye_shadow, self.eye_liner, self.brows, self.contour].iter().any(|v| *v > 0.0)
+    }
+
+    /// แถบเดิม แต่เมคอัพเป็นของ `of`
+    pub(crate) fn with_makeup(self, of: &Look) -> Look {
+        Look {
+            lips: of.lips,
+            lip_color: of.lip_color,
+            blush: of.blush,
+            blush_color: of.blush_color,
+            eye_shadow: of.eye_shadow,
+            eye_shadow_color: of.eye_shadow_color,
+            eye_liner: of.eye_liner,
+            brows: of.brows,
+            contour: of.contour,
+            ..self
+        }
     }
 
     /// ขยับเนื้อภาพรอบจุดบนใบหน้า
@@ -133,10 +182,14 @@ impl Look {
     fn valid(&self) -> bool {
         let Look { smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth, .. } = *self;
         let Look { eye_size, nose_slim, chin_length, mouth_size, smile, .. } = *self;
+        let Look { lips, blush, eye_shadow, eye_liner, brows, contour, .. } = *self;
+        let Look { lip_color, blush_color, eye_shadow_color, .. } = *self;
         [smooth, wrinkles, slim, thin, spots, even, shine, bright, under_eye, eyes, teeth, eye_size, nose_slim, smile]
             .into_iter()
             .all(amount)
             && [chin_length, mouth_size].into_iter().all(|v| amount(v.abs()))
+            && [lips, blush, eye_shadow, eye_liner, brows, contour].into_iter().all(amount)
+            && [lip_color, blush_color, eye_shadow_color].into_iter().all(|c| c <= 0xFF_FFFF)
     }
 }
 
@@ -229,9 +282,35 @@ impl Retouch {
         Retouch { own, ..self.on_faces(&faces) }
     }
 
-    /// รีทัชเดียวกันสำหรับรูปอื่น (วางการแต่ง): ใช้ใบหน้าของรูปนั้น ด้วยแถบของทุกคน (ไม่รู้ว่าใครเป็นใครในอีกรูป)
+    /// รีทัชเดียวกันสำหรับรูปอื่น: ใช้ใบหน้าของรูปนั้น ด้วยแถบของทุกคน (ไม่รู้ว่าใครเป็นใครในอีกรูป)
     pub fn on_faces(&self, faces: &[[f64; 4]]) -> Retouch {
         Retouch { faces: faces.to_vec(), look: self.look, body: self.body, ..Default::default() }
+    }
+
+    /// วางรีทัชของ `from` ให้รูปที่มีใบหน้า `faces` และแต่งไว้แล้วแบบ `here` · `beauty` = ทุกแถบยกเว้นเมคอัพ รวมตัวผอม ·
+    /// `makeup` = เมคอัพ (DECISIONS ข้อ 100) — ส่วนที่ไม่ได้เลือกเป็นของรูปนั้นตามเดิม รวมที่ตั้งแยกไว้ทีละคน
+    pub fn paste(
+        here: Option<&Retouch>,
+        from: Option<&Retouch>,
+        faces: &[[f64; 4]],
+        beauty: bool,
+        makeup: bool,
+    ) -> Option<Retouch> {
+        let here = here.cloned().unwrap_or_default().with_faces(faces.to_vec());
+        let from = from.cloned().unwrap_or_default();
+        let mix = |now: &Look| {
+            let look = if beauty { from.look } else { *now };
+            look.with_makeup(if makeup { &from.look } else { now })
+        };
+        let look = mix(&here.look);
+        let mut own: Vec<Option<Look>> =
+            here.own.iter().map(|o| o.as_ref().map(mix).filter(|own| *own != look)).collect();
+        if own.iter().all(Option::is_none) {
+            own.clear();
+        }
+        let body = if beauty { from.body } else { here.body };
+        let next = Retouch { own, body, look, ..here };
+        next.is_active().then_some(next)
     }
 }
 
@@ -672,5 +751,33 @@ mod tests {
         let other = r.on_faces(&[[0.2, 0.2, 0.2, 0.2]]);
         assert_eq!((other.look.smooth, other.own.len()), (25.0, 0));
         assert!(other.warp(1.0).is_none());
+    }
+
+    #[test]
+    fn makeup_is_pasted_only_when_asked_and_each_part_keeps_what_the_other_photo_had() {
+        let (a, b) = ([0.1, 0.1, 0.2, 0.3], [0.6, 0.1, 0.2, 0.3]);
+        let red = Look { lips: 60.0, lip_color: 0xB3202E, ..Default::default() };
+        let from = Retouch { faces: vec![a], look: Look { smooth: 50.0, ..red }, body: 30.0, ..Default::default() };
+        // รูปปลายทาง: ผิวเนียน 10 ทุกคน · คนที่สองปัดแก้ม
+        let pink = Look { smooth: 10.0, blush: 40.0, blush_color: 0xEE8095, ..Default::default() };
+        let here = Retouch {
+            faces: vec![a, b],
+            look: Look { smooth: 10.0, ..Default::default() },
+            own: vec![None, Some(pink)],
+            ..Default::default()
+        };
+        let paste = |beauty, makeup| Retouch::paste(Some(&here), Some(&from), &[a, b], beauty, makeup).unwrap();
+
+        let r = paste(true, false);
+        assert_eq!((r.look.smooth, r.look.lips, r.body), (50.0, 0.0, 30.0), "ไม่ทาปากให้ใครเอง");
+        assert_eq!(r.own, [None, Some(Look { smooth: 50.0, ..pink })], "เมคอัพที่ตั้งไว้ทีละคนยังอยู่");
+        let r = paste(false, true);
+        assert_eq!((r.look.smooth, r.look.lips, r.look.lip_color, r.body), (10.0, 60.0, 0xB3202E, 0.0));
+        assert!(r.own.is_empty(), "เมคอัพเดียวกันทุกคน");
+        let r = paste(true, true);
+        assert_eq!((r.look, r.own.len(), r.body), (from.look, 0, 30.0));
+        // ต้นทางไม่ได้แต่ง = ล้างส่วนที่เลือก
+        assert!(Retouch::paste(Some(&from), None, &[a], true, true).is_none());
+        assert_eq!(Retouch::paste(Some(&from), None, &[a], true, false).unwrap().look, red);
     }
 }

@@ -302,6 +302,7 @@ fn develop(
         color: true,
         masks: false,
         retouch: false,
+        makeup: false,
         add_masks: !preset.masks.is_empty(),
         filter: false,
     };

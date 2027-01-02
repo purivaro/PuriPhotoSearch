@@ -251,6 +251,9 @@ fn the_assistant_beautifies_faces_and_keeps_other_edits() {
     let out =
         tools.call("beautify_faces", json!({ "photo_ids": [id], "values": { "smooth": 30, "chin_length": -20 } }));
     assert!(!out.is_error, "{}", text(&out));
+    let paint = |color: &str| json!({ "photo_ids": [id], "values": { "lips": 50, "lip_color": color } });
+    assert!(tools.call("beautify_faces", paint("red")).is_error);
+    assert!(!tools.call("beautify_faces", paint("#c2455a")).is_error);
     let s = lib.call("get_photo_details", json!({ "photoId": id }))["edit"]["settings"].clone();
     assert_eq!(
         (&s["retouch"]["teeth"], &s["retouch"]["underEye"], &s["retouch"]["smooth"]),
@@ -258,6 +261,7 @@ fn the_assistant_beautifies_faces_and_keeps_other_edits() {
         "{s}"
     );
     assert_eq!(s["retouch"]["chinLength"], -20.0);
+    assert_eq!((&s["retouch"]["lips"], &s["retouch"]["lipColor"]), (&json!(50.0), &json!(0xC2455A)));
     assert_eq!(s["adjust"]["exposure"], 0.1, "ค่าอื่นเท่าเดิม");
     assert_eq!(s["retouch"]["faces"].as_array().unwrap().len(), 1);
     assert!(yellow(&view(&lib, &id)) < 45);
