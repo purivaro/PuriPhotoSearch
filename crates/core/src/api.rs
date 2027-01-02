@@ -291,10 +291,13 @@ enum Command {
     ResetPhotoEdit {
         photo_id: String,
     },
+    #[serde(rename_all = "camelCase")]
     ApplyPhotoEdits {
         selection: export::SelectionSpec,
         settings: edit::EditSettings,
         parts: edit::EditParts,
+        /// รูปที่คัดลอกการแต่งมา (ค่าแต่งหน้าที่ตั้งแยกไว้ตามคนเดิมไป)
+        from_photo_id: Option<String>,
     },
     ListEditPresets {},
     /// ตั้ง preset ตัวโปรดของ “แต่งให้เลย” (DECISIONS ข้อ 79)
@@ -846,7 +849,9 @@ pub fn dispatch(app: &App, cmd: &str, args: Value) -> Result<Value> {
         }
         SavePhotoEdit { photo_id, settings } => ok(edit::save(app, &photo_id, settings)?),
         ResetPhotoEdit { photo_id } => ok(edit::reset(app, &photo_id)?),
-        ApplyPhotoEdits { selection, settings, parts } => ok(edit::apply_many(app, &selection, &settings, parts)?),
+        ApplyPhotoEdits { selection, settings, parts, from_photo_id } => {
+            ok(edit::apply_many(app, &selection, &settings, parts, from_photo_id.as_deref())?)
+        }
         ListEditPresets {} => ok(preset::list(&app.db())?),
         SetFavoritePreset { id } => ok(preset::set_favorite(app, id.as_deref())?),
         GetAutoEditStatus { event_id } => ok(crate::auto_edit::status(app, &event_id)?),

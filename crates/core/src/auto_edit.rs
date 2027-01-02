@@ -308,7 +308,7 @@ fn develop(
     };
     let from = EditSettings { adjust: preset.adjust.clone(), masks: preset.masks.clone(), ..Default::default() };
     let boxes: Vec<[f64; 4]> = faces.iter().map(|b| [b.x, b.y, b.w, b.h]).collect();
-    let mut next = parts.merge(current.clone(), &from, &boxes);
+    let mut next = parts.merge(current.clone(), &from, &boxes, &[]);
     // preset ที่ไม่ได้ตั้งความคมหรือลดนอยส์: คงค่าตั้งต้นของ RAW ไว้ ไม่ให้ภาพนุ่มลงทั้งงาน
     if !preset.adjust.sharpen.is_active() {
         next.adjust.sharpen = current.adjust.sharpen;

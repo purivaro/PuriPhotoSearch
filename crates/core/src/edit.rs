@@ -8,10 +8,12 @@
 
 use crate::error::{AppError, Result};
 use crate::faces::BBox;
+use crate::retouch::Look;
 use crate::{catalog, db, media, util, App};
 use image::{DynamicImage, ImageBuffer, Pixel};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// สี่เหลี่ยมเป็นสัดส่วน 0–1
@@ -618,8 +620,15 @@ pub struct EditParts {
 }
 
 impl EditParts {
-    /// การแต่งเดิมของรูป แทนเฉพาะส่วนที่เลือกด้วยค่าจาก `from` · `faces` = กรอบใบหน้าของรูปนั้น (บนภาพเดิม)
-    pub fn merge(self, mut base: EditSettings, from: &EditSettings, faces: &[[f64; 4]]) -> EditSettings {
+    /// การแต่งเดิมของรูป แทนเฉพาะส่วนที่เลือกด้วยค่าจาก `from` · `faces` = กรอบใบหน้าของรูปนั้น (บนภาพเดิม) ·
+    /// `theirs` = ค่าแต่งหน้าที่ `from` ตั้งแยกไว้ให้คนเดียวกับใบหน้านั้น ([`crate::retouch::Retouch::paste`])
+    pub fn merge(
+        self,
+        mut base: EditSettings,
+        from: &EditSettings,
+        faces: &[[f64; 4]],
+        theirs: &[Option<Look>],
+    ) -> EditSettings {
         if self.masks {
             base.masks = from.masks.iter().map(|m| m.on_faces(faces)).collect();
         } else if self.add_masks && !from.masks.is_empty() {
@@ -631,6 +640,7 @@ impl EditParts {
                 base.retouch.as_ref(),
                 from.retouch.as_ref(),
                 faces,
+                theirs,
                 self.retouch,
                 self.makeup,
             );
@@ -675,12 +685,31 @@ pub struct ApplyResult {
     pub not_ready: usize,
 }
 
-/// วางการแต่งให้หลายรูปพร้อมกัน — เก็บค่าอย่างเดียว ภาพที่แต่งสร้างเมื่อถูกเปิดดู ไฟล์ต้นฉบับไม่ถูกแตะ
+fn rect(b: &BBox) -> [f64; 4] {
+    [b.x, b.y, b.w, b.h]
+}
+
+/// ค่าแต่งหน้าที่ตั้งแยกไว้ของแต่ละคนที่ยืนยันชื่อแล้วในรูปต้นทาง (DECISIONS ข้อ 101)
+fn looks_by_person(conn: &Connection, photo_id: &str, settings: &EditSettings) -> Result<HashMap<String, Look>> {
+    let Some(retouch) = settings.retouch.as_ref().filter(|r| r.own.iter().any(Option::is_some)) else {
+        return Ok(HashMap::new());
+    };
+    let revision: Option<String> = conn
+        .query_row("SELECT current_revision_id FROM photos WHERE id = ?1", [photo_id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let faces = revision.map_or(Ok(vec![]), |r| crate::faces::for_revision(conn, &r))?;
+    Ok(faces.into_iter().filter_map(|f| Some((f.person?.id, retouch.own_at(&rect(&f.bbox))?))).collect())
+}
+
+/// วางการแต่งให้หลายรูปพร้อมกัน — เก็บค่าอย่างเดียว ภาพที่แต่งสร้างเมื่อถูกเปิดดู ไฟล์ต้นฉบับไม่ถูกแตะ ·
+/// `from_photo` = รูปที่คัดลอกการแต่งมา: ค่าแต่งหน้าที่ตั้งแยกไว้ทีละคนตามคนนั้นไป (None = ใช้ค่าของทุกคนอย่างเดียว)
 pub fn apply_many(
     app: &App,
     selection: &crate::export::SelectionSpec,
     settings: &EditSettings,
     parts: EditParts,
+    from_photo: Option<&str>,
 ) -> Result<ApplyResult> {
     settings.validate()?;
     if !(parts.geometry
@@ -707,6 +736,7 @@ pub fn apply_many(
     {
         let conn = app.db();
         let tx = conn.unchecked_transaction()?;
+        let people = from_photo.map_or(Ok(HashMap::new()), |id| looks_by_person(&tx, id, settings))?;
         for row in rows {
             if row.width == 0 || row.height == 0 {
                 result.not_ready += 1;
@@ -716,15 +746,15 @@ pub fn apply_many(
             let stored = old.as_ref().map(|o| &o.settings);
             let origin = origin(&tx, &row.photo_id, stored)?;
             let base = origin.current(stored);
-            let faces: Vec<[f64; 4]> = if parts.masks || parts.retouch || parts.makeup || parts.add_masks {
+            let faces = if parts.masks || parts.retouch || parts.makeup || parts.add_masks {
                 crate::faces::for_revision(&tx, &row.revision_id)?
-                    .iter()
-                    .map(|f| [f.bbox.x, f.bbox.y, f.bbox.w, f.bbox.h])
-                    .collect()
             } else {
                 vec![]
             };
-            let mut next = parts.merge(base.clone(), settings, &faces);
+            let boxes: Vec<_> = faces.iter().map(|f| rect(&f.bbox)).collect();
+            let theirs: Vec<_> =
+                faces.iter().map(|f| f.person.as_ref().and_then(|p| people.get(&p.id)).copied()).collect();
+            let mut next = parts.merge(base.clone(), settings, &boxes, &theirs);
             next.from_raw = origin.from_raw;
             if next == base {
                 result.unchanged += 1;
@@ -901,12 +931,12 @@ mod tests {
             ..with("mono-bold", 100.0)
         };
         let light = EditParts { light: true, color: true, ..Default::default() };
-        let merged = light.merge(with("saffron", 80.0), &brighter, &[]);
+        let merged = light.merge(with("saffron", 80.0), &brighter, &[], &[]);
         assert_eq!((merged.filter, merged.adjust.exposure), (with("saffron", 80.0).filter, 0.5));
         let filter = EditParts { filter: true, ..Default::default() };
-        let merged = filter.merge(with("saffron", 80.0), &brighter, &[]);
+        let merged = filter.merge(with("saffron", 80.0), &brighter, &[], &[]);
         assert_eq!((merged.filter, merged.adjust.exposure), (brighter.filter.clone(), 0.0));
-        assert_eq!(filter.merge(with("saffron", 80.0), &EditSettings::default(), &[]).filter, None);
+        assert_eq!(filter.merge(with("saffron", 80.0), &EditSettings::default(), &[], &[]).filter, None);
     }
 
     fn close(a: (f64, f64), b: (f64, f64)) -> bool {
